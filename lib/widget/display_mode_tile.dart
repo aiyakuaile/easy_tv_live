@@ -17,7 +17,11 @@ class DisplayModeTile extends StatelessWidget {
     final detected = EnvUtil.detectedTV ? '电视' : '手机/桌面';
     return ListTile(
       title: const Text('显示模式'),
-      subtitle: Text(EnvUtil.isForcedByDefine ? '当前安装包已固定模式' : '自动识别结果：$detected，识别不准可手动切换'),
+      subtitle: Text(
+        EnvUtil.isForcedByDefine
+            ? '当前安装包已固定模式'
+            : '自动识别结果：$detected${EnvUtil.detectedInfo.isEmpty ? '' : '（${EnvUtil.detectedInfo}）'}，识别不准可手动切换',
+      ),
       leading: const Icon(Icons.tv),
       trailing: EnvUtil.isForcedByDefine
           ? null

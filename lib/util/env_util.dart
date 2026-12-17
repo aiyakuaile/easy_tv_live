@@ -36,6 +36,7 @@ class EnvUtil {
 
   static bool? _isMobile;
   static bool _detectedTV = false;
+  static String _detectedInfo = '';
   static DisplayMode _displayMode = DisplayMode.auto;
 
   static const List<String> proxyList = ['', 'https://easytv.suntengfei.top/', 'http://ghp.keleyaa.com/'];
@@ -49,7 +50,14 @@ class EnvUtil {
     }
     if (Platform.isAndroid) {
       try {
-        _detectedTV = await _deviceChannel.invokeMethod<bool>('isTelevision') ?? false;
+        final info = await _deviceChannel.invokeMapMethod<String, dynamic>('deviceInfo');
+        _detectedTV = info?['isTelevision'] as bool? ?? false;
+        final width = info?['widthPixels'];
+        final height = info?['heightPixels'];
+        final diagonal = (info?['diagonalInches'] as num?)?.toDouble() ?? 0;
+        if (width != null && height != null) {
+          _detectedInfo = '屏幕 $width×$height${diagonal > 0 ? '，约 ${diagonal.toStringAsFixed(1)} 英寸' : ''}';
+        }
       } on PlatformException {
         _detectedTV = false;
       } on MissingPluginException {
@@ -62,6 +70,9 @@ class EnvUtil {
 
   /// 原生层识别结果（不含手动覆盖），设置页展示用。
   static bool get detectedTV => _detectedTV;
+
+  /// 识别依据（屏幕尺寸等），设置页展示用。
+  static String get detectedInfo => _detectedInfo;
 
   static bool get isForcedByDefine => _forcedIsTV.isNotEmpty;
 
