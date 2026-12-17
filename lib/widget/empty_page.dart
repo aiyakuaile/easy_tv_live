@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
 import '../util/env_util.dart';
@@ -16,21 +16,19 @@ class EmptyPage extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            '⚠️',
-            style: TextStyle(fontSize: 50),
-          ),
+          const Text('⚠️', style: TextStyle(fontSize: 50)),
           const Text(
             '╮(╯▽╰)╭',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 20, color: Colors.white),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.redAccent,
-            ),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
             onPressed: onRefresh,
-            child: Text('      ${EnvUtil.isTV() ? S.current.okRefresh : S.current.refresh}      ', style: const TextStyle(color: Colors.white)),
+            child: Text(
+              '      ${EnvUtil.isTV() ? S.current.okRefresh : S.current.refresh}      ',
+              style: const TextStyle(color: Colors.white),
+            ),
           ),
           if (!EnvUtil.isMobile)
             Padding(

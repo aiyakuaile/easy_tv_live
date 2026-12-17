@@ -4,7 +4,7 @@ import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
 import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:easy_tv_live/widget/volume_brightness_widget.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:video_player/video_player.dart';
@@ -45,7 +45,10 @@ class TableVideoWidget extends StatefulWidget {
   State<TableVideoWidget> createState() => _TableVideoWidgetState();
 }
 
-class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener {
+class _TableVideoWidgetState extends State<TableVideoWidget> {
+  Window? _window;
+  ListenerId? _windowListenerId;
+  bool _isFullScreen = false;
   bool _isShowMenuBar = true;
 
   bool _isShowOpView = true;
@@ -54,43 +57,37 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
   @override
   void initState() {
     super.initState();
-    if (!EnvUtil.isMobile) windowManager.addListener(this);
+    if (!EnvUtil.isMobile) {
+      _window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
+      _window?.aspectRatio = 16 / 9;
+      _isFullScreen = _window?.isFullScreen ?? false;
+      _windowListenerId = _window?.addListener((event) {
+        switch (event) {
+          case WindowResizedEvent(:final newSize):
+            final show = newSize.toSize().width >= 600;
+            if (show != _isShowOpView && mounted) {
+              setState(() => _isShowOpView = show);
+            }
+          case WindowEnteredFullScreenEvent():
+            if (mounted) setState(() => _isFullScreen = true);
+          case WindowExitedFullScreenEvent():
+            if (mounted) setState(() => _isFullScreen = false);
+          default:
+            break;
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
-    if (!EnvUtil.isMobile) windowManager.removeListener(this);
-    // _timer?.cancel();
+    if (_windowListenerId != null) {
+      _window?.removeListener(_windowListenerId!);
+    }
     super.dispose();
   }
 
-  // @override
-  // void onWindowEnterFullScreen() {
-  //   super.onWindowEnterFullScreen();
-  //   windowManager.setTitleBarStyle(TitleBarStyle.normal, windowButtonVisibility: true);
-  // }
-  //
-  // @override
-  // void onWindowLeaveFullScreen() {
-  //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
-  // }
-
-  @override
-  void onWindowResize() async {
-    final size = await windowManager.getSize();
-    await windowManager.setAspectRatio(16/9);
-    if (size.width < 600) {
-      if (!_isShowOpView) return;
-      _isShowOpView = false;
-      setState(() {});
-    } else {
-      if (_isShowOpView) return;
-      _isShowOpView = true;
-      setState(() {});
-    }
-  }
-
-  _pushSettingPage(BuildContext context) async {
+  Future<void> _pushSettingPage(BuildContext context) async {
     widget.controller?.pause();
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
@@ -101,14 +98,14 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
     }
   }
 
-  _pushChannelDrawer(BuildContext context) {
+  void _pushChannelDrawer(BuildContext context) {
     setState(() {
       _isShowMenuBar = false;
     });
     Scaffold.of(context).openDrawer();
   }
 
-  _nextChannel() {
+  void _nextChannel() {
     setState(() {
       _isShowMenuBar = false;
     });
@@ -116,14 +113,14 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
     widget.onNextChannel();
   }
 
-  _previousChannel() {
+  void _previousChannel() {
     setState(() {
       _isShowMenuBar = false;
     });
     widget.onPreviousChannel();
   }
 
-  _toggleLine() {
+  void _toggleLine() {
     setState(() {
       _isShowMenuBar = false;
     });
@@ -152,9 +149,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
           onHover: (bool isHover) {
             // if (isHover) {
             //   _timer?.cancel();
-            //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true);
             //   _timer = Timer(const Duration(seconds: 8), () {
-            //     windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
             //   });
             // }
           },
@@ -329,25 +324,15 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
                     if (!EnvUtil.isMobile)
                       IconButton(
                         tooltip: S.current.fullScreen,
-                        onPressed: () async {
-                          final isFullScreen = await windowManager.isFullScreen();
-                          LogUtil.v('isFullScreen:::::$isFullScreen');
-                          windowManager.setFullScreen(!isFullScreen);
+                        onPressed: () {
+                          LogUtil.v('isFullScreen:::::$_isFullScreen');
+                          _window?.isFullScreen = !_isFullScreen;
                         },
                         style: IconButton.styleFrom(
                           backgroundColor: Colors.black87,
                           side: const BorderSide(color: Colors.white),
                         ),
-                        icon: FutureBuilder<bool>(
-                          future: windowManager.isFullScreen(),
-                          builder: (context, snapshot) {
-                            if (snapshot.hasData) {
-                              return Icon(snapshot.data! ? Icons.close_fullscreen : Icons.fit_screen_outlined, color: Colors.white);
-                            } else {
-                              return const Icon(Icons.fit_screen_outlined, color: Colors.white);
-                            }
-                          },
-                        ),
+                        icon: Icon(_isFullScreen ? Icons.close_fullscreen : Icons.fit_screen_outlined, color: Colors.white),
                       ),
                   ],
                 ),

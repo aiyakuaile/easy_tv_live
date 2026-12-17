@@ -6,11 +6,11 @@ import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/latency_checker_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
 import 'package:easy_tv_live/widget/focus_button.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:provider/provider.dart';
-import 'package:responsive_builder/responsive_builder.dart';
+import 'package:dpad/dpad.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -48,14 +48,19 @@ class _LiveHomePageState extends State<LiveHomePage> {
   bool isBuffering = false;
 
   bool isPlaying = false;
-  double aspectRatio = 16/9;
+  double aspectRatio = 16 / 9;
 
   bool _drawerIsOpen = false;
 
   int _channelSerialNum = 1;
+  int _playGeneration = 0;
+  bool _errorHandling = false;
+  Orientation? _lastOrientation;
 
-  _playVideo(String entMsg) async {
-    if (_currentChannel == null) return;
+  Future<void> _playVideo(String entMsg) async {
+    if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) return;
+    final generation = ++_playGeneration;
+    _errorHandling = false;
     _channelSerialNum = _currentChannel!.serialNum ?? 1;
     int timeoutNum = 15;
     if (mounted) {
@@ -91,20 +96,27 @@ class _LiveHomePageState extends State<LiveHomePage> {
         ),
         httpHeaders: httpHeader,
       )..setVolume(1.0);
-      await _playerController!.initialize().timeout(
+      final controller = _playerController!;
+      await controller.initialize().timeout(
         Duration(seconds: timeoutNum),
         onTimeout: () {
           LogUtil.v('视频初始化超时');
           throw TimeoutException('Video initialization timeout', Duration(seconds: timeoutNum));
         },
       );
-      _playerController!.addListener(_videoListener);
-      _playerController!.play();
+      if (generation != _playGeneration) {
+        // 快速切台时旧播放器初始化完成已过期，直接释放避免串台/泄漏
+        await controller.dispose();
+        return;
+      }
+      controller.addListener(_videoListener);
+      unawaited(controller.play());
       setState(() {
         toastString = S.current.loading;
-        aspectRatio = _playerController?.value.aspectRatio ?? 16/9;
+        aspectRatio = _playerController?.value.aspectRatio ?? 16 / 9;
       });
     } catch (e) {
+      if (generation != _playGeneration) return;
       LogUtil.v('播放出错:::::$e');
       _sourceIndex += 1;
       if (_sourceIndex > _currentChannel!.urls!.length - 1) {
@@ -117,15 +129,17 @@ class _LiveHomePageState extends State<LiveHomePage> {
           toastString = S.current.switchLine(_sourceIndex + 1);
         });
         await Future.delayed(const Duration(seconds: 2));
-        _playVideo('错误拦截后再次进入，并触发切换线路');
+        unawaited(_playVideo('错误拦截后再次进入，并触发切换线路'));
       }
     }
   }
 
-  _videoListener() async {
-    if (_playerController == null) return;
+  Future<void> _videoListener() async {
+    if (_playerController == null || _currentChannel == null) return;
     // LogUtil.v('播放状态:::::${_playerController!.value.toString()}');
     if (_playerController!.value.hasError && !_playerController!.value.isCompleted) {
+      if (_errorHandling) return;
+      _errorHandling = true;
       _sourceIndex += 1;
       if (_sourceIndex > _currentChannel!.urls!.length - 1) {
         if (_playerController!.value.errorDescription != null) {
@@ -138,14 +152,14 @@ class _LiveHomePageState extends State<LiveHomePage> {
             toastString = S.current.playReconnect;
           });
           await Future.delayed(const Duration(seconds: 2));
-          _playVideo('videoListener事件监听进入:触发播放重连:::');
+          unawaited(_playVideo('videoListener事件监听进入:触发播放重连:::'));
         }
       } else {
         setState(() {
           toastString = '${S.current.switchLine(_sourceIndex + 1)}...';
         });
         await Future.delayed(const Duration(seconds: 2));
-        _playVideo('videoListener事件监听进入:触发切换线路:::');
+        unawaited(_playVideo('videoListener事件监听进入:触发切换线路:::'));
       }
       return;
     }
@@ -162,7 +176,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
     }
   }
 
-  _onTapChannel(Channel? model) {
+  void _onTapChannel(Channel? model) {
     _currentChannel = model;
     _sourceIndex = 0;
     if (_channelListModel != null && model != null) {
@@ -170,7 +184,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playChannelIndex = model.channelIndex;
     }
     LogUtil.v('切换频道:::::${_currentChannel?.toJson()}');
-    _playVideo('onTapChannel方法进入');
+    unawaited(_playVideo('onTapChannel方法进入'));
   }
 
   @override
@@ -181,11 +195,10 @@ class _LiveHomePageState extends State<LiveHomePage> {
       ..indicatorColor = Colors.black
       ..textColor = Colors.black
       ..backgroundColor = Colors.white70;
-    // if (!EnvUtil.isMobile) windowManager.setTitleBarStyle(TitleBarStyle.hidden);
     Future.delayed(Duration.zero, _loadData);
   }
 
-  _loadData() async {
+  Future<void> _loadData() async {
     await RemoteUtil.getRemoteData(context);
     await _parseData(true);
     if (mounted) {
@@ -206,14 +219,15 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   @override
-  dispose() {
-    WakelockPlus.disable();
+  @override
+  void dispose() {
+    unawaited(WakelockPlus.disable());
     _playerController?.removeListener(_videoListener);
-    _playerController?.dispose();
+    unawaited(_playerController?.dispose() ?? Future.value());
     super.dispose();
   }
 
-  _parseData([bool isSkipRestSerialNum = false]) async {
+  Future<void> _parseData([bool isSkipRestSerialNum = false]) async {
     final resMap = await M3uUtil.getDefaultM3uData();
     _channelListModel = resMap;
     _sourceIndex = 0;
@@ -227,7 +241,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
         _onTapChannel(channel ?? M3uUtil.serialNumMap['1']);
         if (_channelListModel!.type == PlayListType.m3u) {
           if (_channelListModel?.epgUrl != null && _channelListModel?.epgUrl != '') {
-            EpgUtil.loadEPGXML(_channelListModel!.epgUrl!);
+            unawaited(EpgUtil.loadEPGXML(_channelListModel!.epgUrl!));
           }
         }
       }
@@ -258,26 +272,29 @@ class _LiveHomePageState extends State<LiveHomePage> {
       );
     }
     return Material(
-      child: OrientationLayoutBuilder(
-        portrait: (context) {
-          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-          return MobileVideoWidget(
-            toastString: toastString,
-            controller: _playerController,
-            changeChannelSources: _changeChannelSources,
-            isLandscape: false,
-            isBuffering: isBuffering,
-            isPlaying: isPlaying,
-            aspectRatio: aspectRatio,
-            onChangeSubSource: _parseData,
-            drawChild: ChannelDrawerPage(channelListModel: _channelListModel, onTapChannel: _onTapChannel, isLandscape: false),
-            onPreviousChannel: _previousChannel,
-            onNextChannel: _nextChannel,
-            onSwitchSource: _switchSource,
-          );
-        },
-        landscape: (context) {
-          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      child: OrientationBuilder(
+        builder: (context, orientation) {
+          if (_lastOrientation != orientation) {
+            _lastOrientation = orientation;
+            final mode = orientation == Orientation.portrait ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky;
+            WidgetsBinding.instance.addPostFrameCallback((_) => SystemChrome.setEnabledSystemUIMode(mode));
+          }
+          if (orientation == Orientation.portrait) {
+            return MobileVideoWidget(
+              toastString: toastString,
+              controller: _playerController,
+              changeChannelSources: _changeChannelSources,
+              isLandscape: false,
+              isBuffering: isBuffering,
+              isPlaying: isPlaying,
+              aspectRatio: aspectRatio,
+              onChangeSubSource: _parseData,
+              drawChild: ChannelDrawerPage(channelListModel: _channelListModel, onTapChannel: _onTapChannel, isLandscape: false),
+              onPreviousChannel: _previousChannel,
+              onNextChannel: _nextChannel,
+              onSwitchSource: _switchSource,
+            );
+          }
           return PopScope(
             canPop: false,
             onPopInvokedWithResult: (didPop, _) {
@@ -319,9 +336,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
                               onTap: _parseData,
                               // onHover: (bool isHover) {
                               //   if (isHover) {
-                              //     windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true);
                               //   } else {
-                              //     windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
                               //   }
                               // },
                               child: EmptyPage(
@@ -357,10 +372,10 @@ class _LiveHomePageState extends State<LiveHomePage> {
     );
   }
 
-  Future<void> _changeChannelSources([FocusNode? videoNode]) async {
+  Future<void> _changeChannelSources() async {
     LogUtil.v('_changeChannelSources:::::::::::');
-    videoNode?.unfocus();
-    List<String> sources = _currentChannel!.urls!;
+    final sources = _currentChannel?.urls ?? const <String>[];
+    if (sources.isEmpty) return;
     final selectedIndex = await showModalBottomSheet(
       context: context,
       useRootNavigator: true,
@@ -368,59 +383,63 @@ class _LiveHomePageState extends State<LiveHomePage> {
       backgroundColor: Colors.black87,
       builder: (BuildContext context) {
         return SingleChildScrollView(
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 40),
-            color: Colors.transparent,
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: List.generate(sources.length, (index) {
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    FocusButton(
-                      autofocus: _sourceIndex == index,
-                      onTap: _sourceIndex == index
-                          ? null
-                          : () {
-                              Navigator.pop(context, index);
-                            },
-                      title: S.current.lineIndex(index + 1),
-                      selected: _sourceIndex == index,
-                    ),
-                    Positioned(
-                      top: -2,
-                      right: 8,
-                      child: FutureBuilder<Color>(
-                        future: LatencyCheckerUtil.checkLatencies(sources[index]),
-                        initialData: Colors.transparent,
-                        builder: (BuildContext context, AsyncSnapshot<Color> snapshot) {
-                          return Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(color: snapshot.data, borderRadius: BorderRadius.circular(4)),
-                          );
-                        },
+          child: DpadRegion(
+            debugLabel: 'line-sources',
+            horizontalEdge: DpadEdgeBehavior.lineWrap,
+            verticalEdge: DpadEdgeBehavior.stop,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 40),
+              color: Colors.transparent,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: List.generate(sources.length, (index) {
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      FocusButton(
+                        autofocus: _sourceIndex == index,
+                        onTap: _sourceIndex == index
+                            ? null
+                            : () {
+                                Navigator.pop(context, index);
+                              },
+                        title: S.current.lineIndex(index + 1),
+                        selected: _sourceIndex == index,
                       ),
-                    ),
-                  ],
-                );
-              }),
+                      Positioned(
+                        top: -2,
+                        right: 8,
+                        child: FutureBuilder<Color>(
+                          future: LatencyCheckerUtil.checkLatencies(sources[index]),
+                          initialData: Colors.transparent,
+                          builder: (BuildContext context, AsyncSnapshot<Color> snapshot) {
+                            return Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(color: snapshot.data, borderRadius: BorderRadius.circular(4)),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+              ),
             ),
           ),
         );
       },
     );
-    videoNode?.requestFocus();
     if (selectedIndex != null && _sourceIndex != selectedIndex) {
       _sourceIndex = selectedIndex;
       LogUtil.v('切换线路:====线路${_sourceIndex + 1}');
-      _playVideo('changeChannelSources方法进入');
+      unawaited(_playVideo('changeChannelSources方法进入'));
     }
   }
 
-  _nextChannel() async {
+  void _nextChannel() {
     if (toastString == 'UNKNOWN') return;
     final lastIndex = _channelSerialNum + 1;
     final channel = M3uUtil.serialNumMap[lastIndex.toString()];
@@ -433,7 +452,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
     }
   }
 
-  _previousChannel() async {
+  void _previousChannel() {
     if (toastString == 'UNKNOWN') return;
     final lastIndex = _channelSerialNum - 1;
     final channel = M3uUtil.serialNumMap[lastIndex.toString()];
@@ -446,28 +465,28 @@ class _LiveHomePageState extends State<LiveHomePage> {
     }
   }
 
-  _switchSource() async {
+  void _switchSource() {
     if (toastString == 'UNKNOWN') return;
     _sourceIndex = (_sourceIndex + 1) % _currentChannel!.urls!.length;
     if (_currentChannel!.urls!.length == 1) {
       EasyLoading.showToast('🤣没有更多线路！');
     }
-    _playVideo('switchSource点击屏幕切换线路方法进入');
+    unawaited(_playVideo('switchSource点击屏幕切换线路方法进入'));
   }
 
-  _pushSettingPage(BuildContext context) async {
+  Future<void> _pushSettingPage(BuildContext context) async {
     LogUtil.v('设置：：：：');
     _playerController?.pause();
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
     if (isChange) {
-      _parseData();
+      unawaited(_parseData());
     } else {
       _playerController?.play();
     }
   }
 
-  _pushChannelDrawer(BuildContext context) {
+  void _pushChannelDrawer(BuildContext context) {
     if (toastString == 'UNKNOWN') return;
     LogUtil.v('节目菜单：：：：');
     Scaffold.of(context).openDrawer();

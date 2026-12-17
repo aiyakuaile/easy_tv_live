@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:easy_tv_live/util/log_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
 class LatencyCheckerUtil {
@@ -17,10 +17,7 @@ class LatencyCheckerUtil {
     final client = http.Client();
     try {
       final stopwatch = Stopwatch()..start();
-      await client.get(
-        Uri.parse(url),
-        headers: {'Connection': 'close', 'Range': 'bytes=0-99'},
-      ).timeout(timeoutDuration);
+      await client.get(Uri.parse(url), headers: {'Connection': 'close', 'Range': 'bytes=0-99'}).timeout(timeoutDuration);
       stopwatch.stop();
       final duration = stopwatch.elapsed.inMilliseconds;
       LogUtil.v('url:::成功:::$url::\n:::>>>>$duration');

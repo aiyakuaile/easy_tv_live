@@ -74,15 +74,16 @@ class Channel {
   int? groupIndex;
   int? channelIndex;
 
-  Channel copyWith({String? id, String? logo, String? title, List<String>? urls, int? serialNum, int? groupIndex, int? channelIndex}) => Channel(
-    id: id ?? this.id,
-    logo: logo ?? this.logo,
-    title: title ?? this.title,
-    urls: urls ?? this.urls,
-    serialNum: serialNum ?? this.serialNum,
-    groupIndex: groupIndex ?? this.groupIndex,
-    channelIndex: channelIndex ?? this.channelIndex,
-  );
+  Channel copyWith({String? id, String? logo, String? title, List<String>? urls, int? serialNum, int? groupIndex, int? channelIndex}) =>
+      Channel(
+        id: id ?? this.id,
+        logo: logo ?? this.logo,
+        title: title ?? this.title,
+        urls: urls ?? this.urls,
+        serialNum: serialNum ?? this.serialNum,
+        groupIndex: groupIndex ?? this.groupIndex,
+        channelIndex: channelIndex ?? this.channelIndex,
+      );
 
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{};

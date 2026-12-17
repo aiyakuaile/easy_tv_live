@@ -1,10 +1,11 @@
 import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
+import '../widget/display_mode_tile.dart';
 
 class SettingPage extends StatefulWidget {
   const SettingPage({super.key});
@@ -109,6 +110,7 @@ class _SettingPageState extends State<SettingPage> {
               Navigator.pushNamed(context, RouterKeys.settingRemote);
             },
           ),
+          const DisplayModeTile(),
           SwitchListTile(
             autofocus: true,
             title: const Text('背景美化'),

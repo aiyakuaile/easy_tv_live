@@ -10,9 +10,11 @@ import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
 import 'package:easy_tv_live/widget/focus_card.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:sp_util/sp_util.dart';
 
@@ -53,7 +55,7 @@ class _SubScribePageState extends State<SubScribePage> {
     _addLifecycleListen();
   }
 
-  _bindRemoteIP() async {
+  Future<void> _bindRemoteIP() async {
     if (EnvUtil.isTV() || _remoteIP == null || _remoteIP == '') return;
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/ip', data: {'ip': _ip});
     if (response != null) {
@@ -66,7 +68,7 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  _addLifecycleListen() {
+  void _addLifecycleListen() {
     if (EnvUtil.isTV()) return;
     _appLifecycleListener = AppLifecycleListener(
       onStateChange: (state) {
@@ -78,9 +80,10 @@ class _SubScribePageState extends State<SubScribePage> {
     );
   }
 
-  _pasteClipboard() async {
+  Future<void> _pasteClipboard() async {
     if (EnvUtil.isTV()) return;
     final clipData = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     final clipText = clipData?.text;
     if (clipText != null && clipText.startsWith('http') && !clipText.endsWith('.json')) {
       final res = await showDialog<bool>(
@@ -115,7 +118,7 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  _localNet() async {
+  Future<void> _localNet() async {
     _ip = await RemoteUtil.getCurrentIP();
     if (_ip == null || _ip == '') {
       EasyLoading.showToast('无法获取本机IP');
@@ -167,7 +170,7 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  _handleRootPost(HttpRequest request, Map<String, dynamic> data) async {
+  Future<void> _handleRootPost(HttpRequest request, Map<String, dynamic> data) async {
     String rMsg = S.current.tvParseParma;
     if (data.containsKey('url')) {
       final url = data['url'] as String?;
@@ -191,7 +194,7 @@ class _SubScribePageState extends State<SubScribePage> {
       ..close();
   }
 
-  _handleSyncPost(HttpRequest request, Map<String, dynamic> data) async {
+  Future<void> _handleSyncPost(HttpRequest request, Map<String, dynamic> data) async {
     request.response
       ..statusCode = HttpStatus.ok
       ..headers.contentType = ContentType.json
@@ -201,7 +204,7 @@ class _SubScribePageState extends State<SubScribePage> {
     _getData();
   }
 
-  _handleIpPost(HttpRequest request, Map<String, dynamic> data) async {
+  Future<void> _handleIpPost(HttpRequest request, Map<String, dynamic> data) async {
     _remoteIP = data['ip'] as String?;
     setState(() {});
     request.response
@@ -211,13 +214,13 @@ class _SubScribePageState extends State<SubScribePage> {
       ..close();
   }
 
-  _handleIpExitPost() {
+  void _handleIpExitPost() {
     _remoteIP = null;
     setState(() {});
     EasyLoading.showToast('连接已断开');
   }
 
-  _getData() async {
+  Future<void> _getData() async {
     final res = await M3uUtil.getLocalData();
     setState(() {
       _m3uList = res;
@@ -377,10 +380,17 @@ class _SubScribePageState extends State<SubScribePage> {
     );
   }
 
-  _addLocalM3u() async {
-    FilePickerResult? result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['m3u', 'm3u8', 'txt']);
-    if (result != null) {
-      File file = File(result.files.single.path!);
+  Future<void> _addLocalM3u() async {
+    final picked = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['m3u', 'm3u8', 'txt']);
+    if (picked != null) {
+      // 把文件拷进应用支持目录再存路径：系统文件选择器给的可能是缓存副本，
+      // 缓存被清后订阅源会失效，拷一份自己的才长期可用。
+      final supportDir = await getApplicationSupportDirectory();
+      final localDir = Directory(p.join(supportDir.path, 'local_m3u'));
+      await localDir.create(recursive: true);
+      final target = File(p.join(localDir.path, picked.name));
+      await target.writeAsBytes(await picked.readAsBytes(), flush: true);
+      final file = target;
       LogUtil.v('添加本地订阅源::::：${file.path}');
       final hasIndex = _m3uList.indexWhere((element) => element.link == file.path);
       LogUtil.v('添加:hasIndex:::：$hasIndex');
@@ -410,7 +420,7 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  _addM3uSource() async {
+  Future<void> _addM3uSource() async {
     final textController = TextEditingController();
     final res = await showModalBottomSheet<String>(
       context: context,
@@ -466,7 +476,7 @@ class _SubScribePageState extends State<SubScribePage> {
     _pareUrl(res);
   }
 
-  _pareUrl(String res) async {
+  Future<void> _pareUrl(String res) async {
     LogUtil.v('添加网络订阅源::::：$res');
     final hasIndex = _m3uList.indexWhere((element) => element.link == res);
     LogUtil.v('添加:hasIndex:::：$hasIndex');
@@ -499,7 +509,7 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  _showSyncBottomSheet() async {
+  Future<void> _showSyncBottomSheet() async {
     final res = await showModalBottomSheet<int>(
       context: context,
       builder: (context) {
@@ -543,15 +553,23 @@ class _SubScribePageState extends State<SubScribePage> {
     _syncData(res);
   }
 
-  _syncData(int type) async {
+  Future<void> _syncData(int type) async {
+    if (!mounted) return;
     EasyLoading.show(status: '开始同步');
-    Map<String, dynamic> params = switch (type) {
-      0 => await DeviceSyncUtil.syncAllSettings(context),
-      1 => await DeviceSyncUtil.syncVideoList(),
-      2 => await DeviceSyncUtil.syncFont(context),
-      3 => await DeviceSyncUtil.syncPrettify(context),
-      _ => {},
-    };
+    final Map<String, dynamic> params;
+    if (type == 0) {
+      params = await DeviceSyncUtil.syncAllSettings(context);
+    } else if (type == 1) {
+      params = await DeviceSyncUtil.syncVideoList();
+    } else if (type == 2) {
+      if (!mounted) return;
+      params = await DeviceSyncUtil.syncFont(context);
+    } else if (type == 3) {
+      if (!mounted) return;
+      params = await DeviceSyncUtil.syncPrettify(context);
+    } else {
+      params = {};
+    }
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/sync', data: params, isShowLoading: false);
     if (response != null) {
       EasyLoading.showSuccess('同步成功');

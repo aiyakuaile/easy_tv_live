@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV 主屏 banner（320x180 比例）。矢量图避免新增二进制资源；
+     后续如有正式设计稿，可替换为 drawable-xhdpi/banner.png。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#111111"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#FF1744"
+        android:pathData="M0,132h320v48h-320z" />
+    <!-- 电视框 -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:fillColor="#00000000"
+        android:pathData="M96,34h128v78h-128z" />
+    <!-- 播放三角 -->
+    <path
+        android:fillColor="#FF1744"
+        android:pathData="M148,52l42,21l-42,21z" />
+    <!-- 支架 -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:fillColor="#00000000"
+        android:pathData="M160,112v14M128,126h64" />
+</vector>

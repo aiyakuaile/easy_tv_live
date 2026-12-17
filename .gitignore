@@ -46,3 +46,8 @@ app.*.map.json
 /android/app/release
 /windows/out
 /windows/.vs
+.build/
+.swiftpm/
+migrate_working_dir/
+/coverage/
+.widget_preview/

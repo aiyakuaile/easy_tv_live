@@ -22,8 +22,8 @@ class RemoteModel {
   RemoteModel.fromJson(dynamic json) {
     dtaId = json['dtaId'];
     List<String> channel = json['channels'] != null ? json['channels'].cast<String>() : [];
-    if (channel!.isNotEmpty) {
-      channels = channel!
+    if (channel.isNotEmpty) {
+      channels = channel
           .map(
             (ca) => SubScribeModel(
               time: DateUtil.formatDateMs(dtaId!, format: DateFormats.full),

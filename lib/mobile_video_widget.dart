@@ -5,7 +5,7 @@ import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/table_video_widget.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/widget/empty_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -59,7 +59,9 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
           icon: const Icon(Icons.qr_code_scanner),
           onPressed: () async {
             widget.controller?.pause();
-            final res = await Navigator.of(context).pushNamed(RouterKeys.settingQrScan);
+            final navigator = Navigator.of(context);
+            final res = await navigator.pushNamed(RouterKeys.settingQrScan);
+            if (!context.mounted) return;
             if (res != null && res != '') {
               widget.controller?.pause();
               final uri = Uri.parse(res.toString());
@@ -67,7 +69,7 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
                 launchUrl(uri, mode: LaunchMode.externalApplication);
                 return;
               }
-              await Navigator.of(context).push(
+              await navigator.push(
                 MaterialPageRoute(
                   builder: (ctx) {
                     return SubScribePage(remoteIp: uri.host, isTV: false);
@@ -87,7 +89,6 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
           IconButton(
             onPressed: () async {
               // if (!EnvUtil.isMobile) {
-              //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
               // }
               final isPlaying = widget.controller?.value.isPlaying ?? false;
               if (isPlaying) {
@@ -101,7 +102,6 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
                 widget.controller?.play();
               }
               // if (!EnvUtil.isMobile) {
-              //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true);
               // }
             },
             icon: const Icon(Icons.add),
@@ -109,13 +109,11 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
           IconButton(
             onPressed: () async {
               // if (!EnvUtil.isMobile) {
-              //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
               // }
               widget.controller?.pause();
               await Navigator.of(context).pushNamed(RouterKeys.setting);
               widget.controller?.play();
               // if (!EnvUtil.isMobile) {
-              //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true);
               // }
             },
             icon: const Icon(Icons.settings_outlined),

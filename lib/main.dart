@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dpad/dpad.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/setting/qr_scan_page.dart';
 import 'package:easy_tv_live/setting/reward_page.dart';
@@ -9,11 +11,10 @@ import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:fvp/fvp.dart' as fvp;
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -25,31 +26,32 @@ import 'provider/download_provider.dart';
 import 'router_keys.dart';
 import 'setting/setting_page.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!EnvUtil.isMobile) {
-    await windowManager.ensureInitialized();
-    WindowOptions windowOptions = const WindowOptions(
-      size: Size(900, 900 * 9 / 16),
-      minimumSize: Size(300, 300 * 9 / 16),
-      center: true,
-      backgroundColor: Colors.transparent,
-      skipTaskbar: false,
-      titleBarStyle: TitleBarStyle.normal,
-      title: '极简TV',
-    );
-    windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.show();
-      await windowManager.focus();
-    });
-  }
-  WakelockPlus.enable();
   LogUtil.init(isDebug: kDebugMode, tag: 'EasyTV');
   await SpUtil.getInstance();
+  // 单包手机+电视：启动时识别设备类型（或读用户手动设置的显示模式）
+  await EnvUtil.init();
+  LogUtil.v('设备识别: detectedTV=${EnvUtil.detectedTV}, displayMode=${EnvUtil.displayMode}, isTV=${EnvUtil.isTV()}');
+  if (!EnvUtil.isMobile) {
+    final window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
+    window
+      ?..title = '极简TV'
+      ..titleBarStyle = TitleBarStyle.normal
+      ..backgroundColor = Colors.transparent.toNative()
+      ..isVisibleInTaskbar = true
+      ..minimumSize = const Size(300, 300 * 9 / 16).toNative()
+      ..setSize(const Size(900, 900 * 9 / 16).toNative(), false)
+      ..center()
+      ..show()
+      ..focus();
+  }
+  unawaited(WakelockPlus.enable());
   fvp.registerWith(
     options: {
       'platforms': ['android', 'ios', 'windows', 'linux', 'macos'],
-      'video.decoders': ['D3D11', 'NVDEC', 'FFmpeg'],
+      // 不写死解码器列表：用各平台默认（Android AMediaCodec、Apple VT、
+      // Windows MFT/D3D11、Linux VAAPI 等），保证硬解生效、播放更流畅。
       'player': {'cc': '0', 'buffer': '3000+60000'},
       'global': {'logLevel': 'Error'},
     },
@@ -73,8 +75,9 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<ThemeProvider, ({String fontFamily, double textScaleFactor})>(
-      selector: (_, provider) => (fontFamily: provider.fontFamily, textScaleFactor: provider.textScaleFactor),
+    return Selector<ThemeProvider, ({String fontFamily, double textScaleFactor, DisplayMode displayMode})>(
+      selector: (_, provider) =>
+          (fontFamily: provider.fontFamily, textScaleFactor: provider.textScaleFactor, displayMode: provider.displayMode),
       builder: (context, data, child) {
         String? fontFamily = data.fontFamily;
         if (fontFamily == 'system') {
@@ -94,7 +97,6 @@ class MyApp extends StatelessWidget {
               scrolledUnderElevation: 0,
               centerTitle: true,
             ),
-            useMaterial3: true,
           ),
           routes: {
             RouterKeys.subScribe: (BuildContext context) => const SubScribePage(),
@@ -104,12 +106,7 @@ class MyApp extends StatelessWidget {
             RouterKeys.settingQrScan: (BuildContext context) => const QrScanPage(),
             RouterKeys.settingRemote: (BuildContext context) => const SettingRemote(),
           },
-          localizationsDelegates: const [
-            S.delegate,
-            GlobalMaterialLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-          ],
+          localizationsDelegates: [S.delegate, ...GlobalMaterialLocalizations.delegates],
           supportedLocales: S.delegate.supportedLocales,
           localeResolutionCallback: (locale, supportedLocales) {
             if (locale == null) {
@@ -128,11 +125,26 @@ class MyApp extends StatelessWidget {
             return const Locale('en', 'US');
           },
           debugShowCheckedModeBanner: false,
-          home: Platform.isWindows || Platform.isLinux ? const DragToResizeArea(child: DragToMoveArea(child: LiveHomePage())) : const LiveHomePage(),
+          home: Platform.isWindows || Platform.isLinux
+              ? const DragToResizeArea(child: DragToMoveArea(child: LiveHomePage()))
+              : const LiveHomePage(),
           builder: (context, child) {
-            return MediaQuery(
-              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
-              child: FlutterEasyLoading(child: child),
+            // dpad 全局遥控焦点导航：包住 Navigator，路由/dialog/sheet 都覆盖。
+            // 效果色显式给红（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
+            return Dpad(
+              keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
+              theme: const DpadThemeData(
+                effects: [
+                  DpadScaleEffect(scale: 1.05),
+                  DpadBorderEffect(color: Colors.redAccent, width: 2.5, borderRadius: BorderRadius.all(Radius.circular(8))),
+                ],
+                scrollPadding: 24,
+              ),
+              debugOverlay: kDebugMode,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
+                child: FlutterEasyLoading(child: child),
+              ),
             );
           },
         );

@@ -5,7 +5,7 @@ import 'package:easy_tv_live/generated/l10n.dart';
 import 'package:easy_tv_live/tv/html_string.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:gap/gap.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
@@ -30,7 +30,7 @@ class _SettingRemoteState extends State<SettingRemote> {
 
   late final _controller = TextEditingController(text: context.read<ThemeProvider>().remoteControlLink ?? '');
 
-  _localNet() async {
+  Future<void> _localNet() async {
     if (!EnvUtil.isTV()) return;
     _ip = await RemoteUtil.getCurrentIP();
     if (_ip == null || _ip == '') {
@@ -68,7 +68,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     }
   }
 
-  _handleRootPost(HttpRequest request, Map<String, dynamic> data) async {
+  Future<void> _handleRootPost(HttpRequest request, Map<String, dynamic> data) async {
     String rMsg = S.current.tvParseParma;
     if (data.containsKey('url')) {
       final url = data['url'] as String?;
@@ -94,7 +94,7 @@ class _SettingRemoteState extends State<SettingRemote> {
       ..close();
   }
 
-  _applyRemoteSetting() async {
+  Future<void> _applyRemoteSetting() async {
     EasyLoading.show(status: '处理远程配置');
     final isApply = await RemoteUtil.getRemoteData(context, false);
     if (isApply) {

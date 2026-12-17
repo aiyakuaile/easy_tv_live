@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:easy_tv_live/widget/update_download_btn.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -12,23 +12,35 @@ import 'http_util.dart';
 import 'log_util.dart';
 
 class CheckVersionUtil {
-  static const version = '2.9.9';
+  static const version = '3.0.0';
   static final releaseLink = EnvUtil.sourceReleaseHost();
   static final homeLink = EnvUtil.sourceHomeHost();
   static VersionEntity? latestVersionEntity;
   static bool isTV = EnvUtil.isTV();
 
+  /// 语义化版本比较：逐段比数字，返回 >0 表示 a 比 b 新。
+  static int compareVersion(String a, String b) {
+    List<int> parse(String v) => v.replaceFirst(RegExp(r'^v'), '').split(RegExp(r'[.+-]')).map((part) => int.tryParse(part) ?? 0).toList();
+    final pa = parse(a);
+    final pb = parse(b);
+    for (var i = 0; i < pa.length || i < pb.length; i++) {
+      final va = i < pa.length ? pa[i] : 0;
+      final vb = i < pb.length ? pb[i] : 0;
+      if (va != vb) return va.compareTo(vb);
+    }
+    return 0;
+  }
+
   static Future<String?> checkVersionAndAutoUpdate() async {
     final latestVersionEntity = await checkRelease(false, false);
     if (latestVersionEntity != null) {
-      final url =
-          '${EnvUtil.sourceDownloadHost()}/${latestVersionEntity.latestVersion}/easyTV-${latestVersionEntity.latestVersion}${isTV ? '-tv' : ''}.apk';
+      final url = '${EnvUtil.sourceDownloadHost()}/${latestVersionEntity.latestVersion}/easyTV-${latestVersionEntity.latestVersion}.apk';
       return url;
     }
     return null;
   }
 
-  static checkLightVersion() async {
+  static Future<void> checkLightVersion() async {
     final latestVersionEntity = await checkRelease(false, false);
     if (latestVersionEntity != null) {
       EasyLoading.showToast('发现新版本，请及时更新哦！', toastPosition: EasyLoadingToastPosition.top);
@@ -43,7 +55,7 @@ class CheckVersionUtil {
         final resMap = json.decode(res);
         final latestVersion = resMap['latest_version'] as String?;
         final latestMsg = (resMap['update_log'] as List?)?.join('\n');
-        if (latestVersion != null && latestVersion.compareTo(version) > 0) {
+        if (latestVersion != null && compareVersion(latestVersion, version) > 0) {
           latestVersionEntity = VersionEntity(latestVersion: latestVersion, latestMsg: latestMsg);
           return latestVersionEntity;
         } else {
@@ -113,8 +125,7 @@ class CheckVersionUtil {
                 ),
                 UpdateDownloadBtn(
                   apkUrl:
-                      '${EnvUtil.sourceDownloadHost()}/${latestVersionEntity!.latestVersion}/easyTV-${latestVersionEntity!.latestVersion}${isTV ? '-tv' : ''}'
-                      '.apk',
+                      '${EnvUtil.sourceDownloadHost()}/${latestVersionEntity!.latestVersion}/easyTV-${latestVersionEntity!.latestVersion}.apk',
                 ),
                 const SizedBox(height: 30),
               ],
@@ -125,7 +136,7 @@ class CheckVersionUtil {
     );
   }
 
-  static checkVersion(BuildContext context, [bool isShowLoading = true, isShowLatestToast = true]) async {
+  static Future<void> checkVersion(BuildContext context, [bool isShowLoading = true, isShowLatestToast = true]) async {
     final res = await checkRelease(isShowLoading, isShowLatestToast);
     if (res != null && context.mounted) {
       final isUpdate = await showUpdateDialog(context);
@@ -135,7 +146,7 @@ class CheckVersionUtil {
     }
   }
 
-  static launchBrowserUrl(String url) async {
+  static Future<void> launchBrowserUrl(String url) async {
     launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 }

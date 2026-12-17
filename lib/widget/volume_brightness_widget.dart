@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 
@@ -23,11 +23,18 @@ class _VolumeBrightnessWidgetState extends State<VolumeBrightnessWidget> {
     super.initState();
   }
 
-  _loadSystemData() async {
+  Future<void> _loadSystemData() async {
     _brightness = await ScreenBrightness().application;
     _volume = await FlutterVolumeController.getVolume() ?? 0.5;
     await FlutterVolumeController.updateShowSystemUI(false);
-    setState(() {});
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    // 恢复系统音量 UI，避免全局状态泄漏到其他页面
+    FlutterVolumeController.updateShowSystemUI(true);
+    super.dispose();
   }
 
   @override

@@ -3,6 +3,7 @@ import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../util/env_util.dart';
 import '../util/font_util.dart';
 
 class ThemeProvider extends ChangeNotifier {
@@ -18,6 +19,7 @@ class ThemeProvider extends ChangeNotifier {
   int _timeoutSwitchLine = 15;
   String? _remoteControlLink = '';
 
+  bool get useLeftRightSelect => _useLeftRightSelect;
   bool get useAutoUpdate => _useAutoUpdate;
   bool get useLightVersionCheck => _useLightVersionCheck;
   int get useDataValueProxy => _useDataValueProxy;
@@ -27,6 +29,7 @@ class ThemeProvider extends ChangeNotifier {
   bool get isBingBg => _isBingBg;
   int get prePlaySerialNum => _prePlaySerialNum;
   int get timeoutSwitchLine => _timeoutSwitchLine;
+  DisplayMode get displayMode => EnvUtil.displayMode;
   bool get isOpenRemoteControl => _remoteControlLink != null && _remoteControlLink!.isNotEmpty;
   String? get remoteControlLink => _remoteControlLink;
 
@@ -44,6 +47,11 @@ class ThemeProvider extends ChangeNotifier {
     if (_fontFamily != 'system') {
       FontUtil().loadFont(_fontUrl, _fontFamily);
     }
+  }
+
+  Future<void> setDisplayMode(DisplayMode mode) async {
+    await EnvUtil.setDisplayMode(mode);
+    notifyListeners();
   }
 
   void setFontFamily(String fontFamilyName, [String fontFullUrl = '']) {

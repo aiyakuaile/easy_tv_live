@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 class QrScanPage extends StatefulWidget {
@@ -11,7 +11,7 @@ class QrScanPage extends StatefulWidget {
 }
 
 class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
-  final MobileScannerController controller = MobileScannerController(formats: [BarcodeFormat.qrCode]);
+  final MobileScannerController controller = MobileScannerController(autoStart: false, formats: [BarcodeFormat.qrCode]);
 
   String? _code;
 
@@ -23,27 +23,34 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
   }
 
   @override
-  Future<void> dispose() async {
+  void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(controller.dispose());
     super.dispose();
-    await controller.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('扫一扫'),
-      ),
+      appBar: AppBar(title: Text('扫一扫')),
       body: MobileScanner(
         controller: controller,
+        errorBuilder: (context, error) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('相机不可用：${error.errorCode.name}\n请检查相机权限后重试', textAlign: TextAlign.center),
+            ),
+          );
+        },
         onDetect: (result) async {
           if (_code != null && _code!.isNotEmpty) return;
+          if (result.barcodes.isEmpty) return;
           _code = result.barcodes.first.displayValue;
           if (_code != null && _code!.isNotEmpty) {
             await controller.stop();
             debugPrint('onCapture::::$_code');
-            Navigator.pop(context, _code);
+            if (context.mounted) Navigator.pop(context, _code);
           }
         },
       ),
@@ -52,7 +59,7 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!controller.value.isInitialized) {
+    if (!controller.value.hasCameraPermission) {
       return;
     }
     switch (state) {
@@ -61,7 +68,9 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
       case AppLifecycleState.paused:
         return;
       case AppLifecycleState.resumed:
-        unawaited(controller.start());
+        if (!controller.value.isStarting) {
+          unawaited(controller.start());
+        }
       case AppLifecycleState.inactive:
         unawaited(controller.stop());
     }

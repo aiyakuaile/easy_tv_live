@@ -1,6 +1,7 @@
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
 import 'dart:async';
 
 class TvAppreciatePage extends StatefulWidget {
@@ -36,9 +37,8 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
     super.dispose();
   }
 
-  _loadReward() async {
-    final res =
-        await HttpUtil().getRequest(EnvUtil.rewardLink(), isShowLoading: false);
+  Future<void> _loadReward() async {
+    final res = await HttpUtil().getRequest(EnvUtil.rewardLink(), isShowLoading: false);
     if (mounted && res != null && res != '') {
       setState(() {
         rewardText = res.toString();
@@ -95,11 +95,7 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF1E2022),
-      appBar: AppBar(
-        leading: const SizedBox.shrink(),
-        title: const Text('使用微信扫一扫，为我打赏！'),
-        backgroundColor: const Color(0xFF1E2022),
-      ),
+      appBar: AppBar(leading: const SizedBox.shrink(), title: const Text('使用微信扫一扫，为我打赏！'), backgroundColor: const Color(0xFF1E2022)),
       body: Row(
         children: [
           Image.asset('assets/images/appreciate.png'),
@@ -109,19 +105,12 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
               child: Column(
                 children: [
                   const SizedBox(height: 10.0),
-                  const Text(
-                    '💝 赞赏榜 💝',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                  ),
+                  const Text('💝 赞赏榜 💝', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                   const Divider(),
                   Expanded(
                     child: SingleChildScrollView(
                       controller: _scrollController,
-                      child: Text(
-                        rewardText,
-                        style: const TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w500),
-                      ),
+                      child: Text(rewardText, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
                     ),
                   ),
                   Row(
@@ -153,11 +142,11 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
                         ),
                       ),
                     ],
-                  )
+                  ),
                 ],
               ),
             ),
-          )
+          ),
         ],
       ),
     );

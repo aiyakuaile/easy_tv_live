@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
@@ -11,7 +11,7 @@ import 'm3u_util.dart';
 class DeviceSyncUtil {
   DeviceSyncUtil._();
 
-  static applyAllSettings(BuildContext context, Map<String, dynamic> syncMap) async {
+  static Future<void> applyAllSettings(BuildContext context, Map<String, dynamic> syncMap) async {
     EasyLoading.show(status: '正在处理');
     final textScaleFactor = syncMap['textScaleFactor'];
     final fontFamily = syncMap['fontFamily'];
@@ -48,7 +48,13 @@ class DeviceSyncUtil {
     final fontUrl = context.read<ThemeProvider>().fontUrl;
     final isBingBg = context.read<ThemeProvider>().isBingBg;
     final source = await _getVideoSource();
-    final msg = {'textScaleFactor': textScaleFactor, 'fontFamily': fontFamily, 'fontUrl': fontUrl, 'isBingBg': isBingBg, 'videoSource': source};
+    final msg = {
+      'textScaleFactor': textScaleFactor,
+      'fontFamily': fontFamily,
+      'fontUrl': fontUrl,
+      'isBingBg': isBingBg,
+      'videoSource': source,
+    };
     return msg;
   }
 

@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      # window_manager 的 nativeapi 构建钩子在 Linux 上需要 GTK/X11/Xi 开发包
+      - run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev ninja-build clang pkg-config
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

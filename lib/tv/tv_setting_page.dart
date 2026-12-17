@@ -4,7 +4,7 @@ import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/tv/tv_appreciate_page.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:easy_tv_live/util/env_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../setting/setting_beautify_page.dart';
 
@@ -85,7 +85,11 @@ class _TvSettingPageState extends State<TvSettingPage> {
                     ],
                   ),
                 ),
-                Container(alignment: Alignment.centerLeft, padding: const EdgeInsets.only(left: 16), child: Text('V${CheckVersionUtil.version}')),
+                Container(
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.only(left: 16),
+                  child: Text('V${CheckVersionUtil.version}'),
+                ),
               ],
             ),
           ),

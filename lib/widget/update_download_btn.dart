@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:easy_tv_live/provider/download_provider.dart';
 import 'package:easy_tv_live/util/env_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
