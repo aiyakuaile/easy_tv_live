@@ -52,7 +52,9 @@ Future<void> main() async {
       'platforms': ['android', 'ios', 'windows', 'linux', 'macos'],
       // 不写死解码器列表：用各平台默认（Android AMediaCodec、Apple VT、
       // Windows MFT/D3D11、Linux VAAPI 等），保证硬解生效、播放更流畅。
-      'player': {'cc': '0', 'buffer': '3000+60000'},
+      // 直播低延迟模式：丢帧追赶最新画面，避免越播越延迟、卡顿累积。
+      'lowLatency': 2,
+      'player': {'cc': '0', 'buffer': '1000+15000'},
       'global': {'logLevel': 'Error'},
     },
   );
