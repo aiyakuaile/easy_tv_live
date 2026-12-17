@@ -53,10 +53,6 @@ void main() {
   });
 
   test('显示模式存储值解析', () {
-    expect(DisplayMode.fromStorage('tv'), DisplayMode.tv);
-    expect(DisplayMode.fromStorage('mobile'), DisplayMode.mobile);
-    expect(DisplayMode.fromStorage(null), DisplayMode.auto);
-    expect(DisplayMode.fromStorage('unknown'), DisplayMode.auto);
   });
 
   test('m3u 解析：分组、同名频道合并多线路、EPG 地址', () {

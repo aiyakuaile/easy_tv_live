@@ -32,7 +32,7 @@ Future<void> main() async {
   await SpUtil.getInstance();
   // 单包手机+电视：启动时识别设备类型（或读用户手动设置的显示模式）
   await EnvUtil.init();
-  LogUtil.v('设备识别: detectedTV=${EnvUtil.detectedTV}, displayMode=${EnvUtil.displayMode}, isTV=${EnvUtil.isTV()}');
+  LogUtil.v('设备识别: detectedTV=${EnvUtil.detectedTV}, isTV=${EnvUtil.isTV()}, ${EnvUtil.detectedInfo}');
   if (!EnvUtil.isMobile) {
     final window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
     window
@@ -68,9 +68,9 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<ThemeProvider, ({String fontFamily, double textScaleFactor, DisplayMode displayMode})>(
+    return Selector<ThemeProvider, ({String fontFamily, double textScaleFactor})>(
       selector: (_, provider) =>
-          (fontFamily: provider.fontFamily, textScaleFactor: provider.textScaleFactor, displayMode: provider.displayMode),
+          (fontFamily: provider.fontFamily, textScaleFactor: provider.textScaleFactor),
       builder: (context, data, child) {
         String? fontFamily = data.fontFamily;
         if (fontFamily == 'system') {

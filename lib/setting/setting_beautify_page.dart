@@ -1,6 +1,5 @@
 import 'package:easy_tv_live/provider/download_provider.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
-import 'package:easy_tv_live/widget/display_mode_tile.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -19,8 +18,7 @@ class SettingBeautifyPage extends StatelessWidget {
           alignment: Alignment.center,
           child: ListView(
             children: [
-              const DisplayModeTile(),
-              SwitchListTile(
+                  SwitchListTile(
                 autofocus: true,
                 title: const Text('背景美化'),
                 value: context.watch<ThemeProvider>().isBingBg,

@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
-import '../widget/display_mode_tile.dart';
 
 class SettingPage extends StatefulWidget {
   const SettingPage({super.key});
@@ -110,7 +109,6 @@ class _SettingPageState extends State<SettingPage> {
               Navigator.pushNamed(context, RouterKeys.settingRemote);
             },
           ),
-          const DisplayModeTile(),
           SwitchListTile(
             autofocus: true,
             title: const Text('背景美化'),
