@@ -13,7 +13,7 @@ import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
-import 'package:fvp/fvp.dart' as fvp;
+import 'package:easy_tv_live/util/player_kernel_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
@@ -47,17 +47,8 @@ Future<void> main() async {
       ..focus();
   }
   unawaited(WakelockPlus.enable());
-  fvp.registerWith(
-    options: {
-      'platforms': ['android', 'ios', 'windows', 'linux', 'macos'],
-      // 不写死解码器列表：用各平台默认（Android AMediaCodec、Apple VT、
-      // Windows MFT/D3D11、Linux VAAPI 等），保证硬解生效、播放更流畅。
-      // 直播低延迟模式：丢帧追赶最新画面，避免越播越延迟、卡顿累积。
-      'lowLatency': 2,
-      'player': {'cc': '0', 'buffer': '1000+15000'},
-      'global': {'logLevel': 'Error'},
-    },
-  );
+  // 双内核：桌面 fvp，安卓/iOS 默认原生，播放时按源协议动态切换（见 PlayerKernelUtil）
+  PlayerKernelUtil.registerInitial();
   runApp(
     MultiProvider(
       providers: [

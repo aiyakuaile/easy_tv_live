@@ -25,6 +25,7 @@ import 'util/env_util.dart';
 import 'util/epg_util.dart';
 import 'util/log_util.dart';
 import 'util/m3u_util.dart';
+import 'util/player_kernel_util.dart';
 import 'widget/empty_page.dart';
 
 class LiveHomePage extends StatefulWidget {
@@ -55,6 +56,10 @@ class _LiveHomePageState extends State<LiveHomePage> {
   int _channelSerialNum = 1;
   int _playGeneration = 0;
   bool _errorHandling = false;
+  // 双内核兜底状态：当前线路是否已用 fvp 重试过、全部线路失败后是否已 fvp 兜底过
+  bool _fvpRetriedCurrentLine = false;
+  bool _fvpFallbackTried = false;
+  bool _forceFvp = false;
   Orientation? _lastOrientation;
 
   Future<void> _playVideo(String entMsg) async {
@@ -87,6 +92,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
       if (_channelListModel != null && _channelListModel!.uaHint != null && _channelListModel!.uaHint!.isNotEmpty) {
         httpHeader['User-Agent'] = _channelListModel!.uaHint!;
       }
+      final useFvp = _forceFvp || PlayerKernelUtil.needsFvp(url);
+      PlayerKernelUtil.ensureKernel(useFvp: useFvp);
+      LogUtil.v('播放内核: ${useFvp ? 'fvp' : '原生'} url=$url');
       _playerController = VideoPlayerController.networkUrl(
         Uri.parse(url),
         videoPlayerOptions: VideoPlayerOptions(
@@ -118,20 +126,67 @@ class _LiveHomePageState extends State<LiveHomePage> {
     } catch (e) {
       if (generation != _playGeneration) return;
       LogUtil.v('播放出错:::::$e');
-      _sourceIndex += 1;
-      if (_sourceIndex > _currentChannel!.urls!.length - 1) {
-        _sourceIndex = _currentChannel!.urls!.length - 1;
+      final handled = await _handlePlayFailure(e.toString());
+      if (!handled && mounted) {
         setState(() {
           toastString = S.current.playError(_currentChannel!.title ?? '');
         });
-      } else {
-        setState(() {
-          toastString = S.current.switchLine(_sourceIndex + 1);
-        });
-        await Future.delayed(const Duration(seconds: 2));
-        unawaited(_playVideo('错误拦截后再次进入，并触发切换线路'));
       }
     }
+  }
+
+  /// 播放失败处理：格式不支持先 fvp 重试同一条线路；网络类切线路；
+  /// 全部线路失败后用 fvp 兜底重试第一条。返回 true 表示已安排重试。
+  Future<bool> _handlePlayFailure(String? errorDescription) async {
+    final urls = _currentChannel!.urls!;
+    final currentUrl = urls[_sourceIndex > urls.length - 1 ? 0 : _sourceIndex].toString();
+    final usingFvp = _forceFvp || PlayerKernelUtil.needsFvp(currentUrl);
+    // 格式不支持且还没用 fvp 试过这条线路：同线路切 fvp 重试
+    if (!usingFvp && !_fvpRetriedCurrentLine && PlayerKernelUtil.isFormatError(errorDescription)) {
+      _fvpRetriedCurrentLine = true;
+      _forceFvp = true;
+      LogUtil.v('格式不支持，切 fvp 重试当前线路: $errorDescription');
+      await Future.delayed(const Duration(seconds: 1));
+      unawaited(_playVideo('格式不支持切fvp重试'));
+      return true;
+    }
+    _forceFvp = false;
+    _fvpRetriedCurrentLine = false;
+    _sourceIndex += 1;
+    if (_sourceIndex > urls.length - 1) {
+      // 全部线路失败：还没 fvp 兜底过则用 fvp 试第一条
+      if (!_fvpFallbackTried && !PlayerKernelUtil.needsFvp(urls.first.toString())) {
+        _fvpFallbackTried = true;
+        _forceFvp = true;
+        _sourceIndex = 0;
+        LogUtil.v('全部线路失败，fvp 兜底重试第一条');
+        setState(() {
+          toastString = S.current.playReconnect;
+        });
+        await Future.delayed(const Duration(seconds: 2));
+        unawaited(_playVideo('全部线路失败fvp兜底'));
+        return true;
+      }
+      // 无明确错误描述（多为直播流中断）：保持原有自动重连行为
+      if (errorDescription == null) {
+        _fvpFallbackTried = false;
+        _sourceIndex = 0;
+        setState(() {
+          toastString = S.current.playReconnect;
+        });
+        await Future.delayed(const Duration(seconds: 2));
+        unawaited(_playVideo('播放中断自动重连'));
+        return true;
+      }
+      _sourceIndex = urls.length - 1;
+      return false;
+    }
+    setState(() {
+      toastString = S.current.switchLine(_sourceIndex + 1);
+    });
+    await Future.delayed(const Duration(seconds: 2));
+    unawaited(_playVideo('播放失败切换线路'));
+    return true;
   }
 
   Future<void> _videoListener() async {
@@ -140,26 +195,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
     if (_playerController!.value.hasError && !_playerController!.value.isCompleted) {
       if (_errorHandling) return;
       _errorHandling = true;
-      _sourceIndex += 1;
-      if (_sourceIndex > _currentChannel!.urls!.length - 1) {
-        if (_playerController!.value.errorDescription != null) {
-          setState(() {
-            toastString = S.current.playError(_currentChannel!.title ?? '');
-          });
-        } else {
-          _sourceIndex = 0;
-          setState(() {
-            toastString = S.current.playReconnect;
-          });
-          await Future.delayed(const Duration(seconds: 2));
-          unawaited(_playVideo('videoListener事件监听进入:触发播放重连:::'));
-        }
-      } else {
+      final handled = await _handlePlayFailure(_playerController!.value.errorDescription);
+      if (!handled && mounted) {
         setState(() {
-          toastString = '${S.current.switchLine(_sourceIndex + 1)}...';
+          toastString = S.current.playError(_currentChannel!.title ?? '');
         });
-        await Future.delayed(const Duration(seconds: 2));
-        unawaited(_playVideo('videoListener事件监听进入:触发切换线路:::'));
       }
       return;
     }
@@ -179,6 +219,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
   void _onTapChannel(Channel? model) {
     _currentChannel = model;
     _sourceIndex = 0;
+    _fvpRetriedCurrentLine = false;
+    _fvpFallbackTried = false;
+    _forceFvp = false;
     if (_channelListModel != null && model != null) {
       _channelListModel!.playGroupIndex = model.groupIndex;
       _channelListModel!.playChannelIndex = model.channelIndex;
