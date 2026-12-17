@@ -50,7 +50,7 @@ double _centeredTabOffset({
 
 /// 影视首页：激活影视订阅后显示。三种形态两套规则（见 [VodForm]）：
 /// 手机竖屏触摸优先（文字源 Tab 即标题栏、搜索/设置固定在右侧、
-/// 栏目每行三张海报、下拉刷新）；
+/// 栏目横向滑动行、下拉刷新）；
 /// 手机横屏 / 安卓 TV 大屏布局（左侧栏导航、遥控焦点）。
 /// 多仓顶部 Tab 切源，单仓直接进；按源能力动态显示入口。
 class VodHomePage extends StatefulWidget {
@@ -1092,7 +1092,7 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
         return VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh);
       }
       if (form.isPortrait) {
-        // 竖屏新设计：栏目纵向滚动，每栏只展示一行三张海报，
+        // 竖屏新设计：栏目纵向滚动，每栏一行海报可左右滑动看全部，
         // 无轮播、无分类行、无「更多」；下拉刷新保留。
         final visibleSections = sections.where((section) => section.items.isNotEmpty).toList();
         if (visibleSections.isEmpty) {
@@ -1108,7 +1108,6 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
             itemCount: visibleSections.length,
             itemBuilder: (context, index) {
               final section = visibleSections[index];
-              final items = section.items.take(3).toList();
               return Padding(
                 padding: EdgeInsets.only(bottom: index == visibleSections.length - 1 ? 0 : 18),
                 child: Column(
@@ -1133,22 +1132,28 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var i = 0; i < 3; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: i < items.length
-                                ? VodPosterCard(
-                                    item: items[i],
-                                    portraitHome: true,
-                                    onTap: () => openVodDetail(context, widget.session, items[i]),
-                                  )
-                                : const SizedBox.shrink(),
+                    // 栏目内全部条目横向滑动：卡宽约三列，第四张露出一点边提示可滑。
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cardWidth = (constraints.maxWidth - 16) / 3.15;
+                        return SizedBox(
+                          height: cardWidth * 1.5 + 40,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            itemCount: section.items.length,
+                            separatorBuilder: (_, _) => const SizedBox(width: 8),
+                            itemBuilder: (context, itemIndex) => SizedBox(
+                              width: cardWidth,
+                              child: VodPosterCard(
+                                item: section.items[itemIndex],
+                                portraitHome: true,
+                                onTap: () => openVodDetail(context, widget.session, section.items[itemIndex]),
+                              ),
+                            ),
                           ),
-                        ],
-                      ],
+                        );
+                      },
                     ),
                   ],
                 ),
