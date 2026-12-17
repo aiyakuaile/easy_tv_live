@@ -205,8 +205,8 @@ class M3uUtil {
           if (tvgId.isEmpty) tvgId = paramValue(params, 'tvg-id=');
           tempGroupTitle = groupTitle;
           tempChannelName = lineList.last;
-          if (isNoticeChannel(tempChannelName)) {
-            // 公告频道整条跳过，含其后的链接行
+          if (isNoticeChannel(tempChannelName) || isNoticeChannel(tempGroupTitle)) {
+            // 公告频道/公告分组整条跳过，含其后的链接行
             tempChannelName = '';
             continue;
           }
@@ -230,17 +230,19 @@ class M3uUtil {
       }
     } else {
       var tempGroup = defaultGroup;
+      var tempGroupIsNotice = false;
       for (var i = 0; i < lines.length - 1; i++) {
         final lineList = lines[i].split(',');
         if (lineList.length < 2) continue;
         final groupTitle = lineList[0];
         final channelLink = lineList[1];
         if (isLiveLink(channelLink)) {
-          if (isNoticeChannel(groupTitle)) continue;
+          if (tempGroupIsNotice || isNoticeChannel(groupTitle)) continue;
           addUrls(channelOf(tempGroup, groupTitle, id: groupTitle), channelLink);
         } else {
           tempGroup = groupTitle == '' ? '$defaultGroup${i + 1}' : groupTitle;
-          groupOf(tempGroup);
+          tempGroupIsNotice = isNoticeChannel(tempGroup);
+          if (!tempGroupIsNotice) groupOf(tempGroup);
         }
       }
     }

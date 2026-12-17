@@ -99,6 +99,26 @@ void main() {
     final txtModel = M3uUtil.parsePlaylist(txt, '', '默认');
     expect(txtModel.playList![0].channel!.length, 1);
     expect(txtModel.playList![0].channel![0].title, 'CCTV1');
+
+    // 组名含“更新/支持”时整组过滤（频道名本身不带也要过滤）
+    const m3uNoticeGroup =
+        '#EXTM3U\n'
+        '#EXTINF:-1 group-title="更新通知",CCTV1\n'
+        'http://example.com/notice-group\n'
+        '#EXTINF:-1 group-title="央视",CCTV2\n'
+        'http://example.com/cctv2\n';
+    final groupModel = M3uUtil.parsePlaylist(m3uNoticeGroup, '', '默认');
+    expect(groupModel.playList!.length, 1);
+    expect(groupModel.playList![0].group, '央视');
+
+    const txtNoticeGroup =
+        '感谢支持,#genre#\n'
+        'CCTV1,http://example.com/notice-group\n'
+        '央视,#genre#\n'
+        'CCTV2,http://example.com/cctv2\n';
+    final txtGroupModel = M3uUtil.parsePlaylist(txtNoticeGroup, '', '默认');
+    expect(txtGroupModel.playList!.length, 1);
+    expect(txtGroupModel.playList![0].group, '央视');
   });
 
   test('txt 解析：分组标题行 + 频道行', () {
