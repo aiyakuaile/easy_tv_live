@@ -3,7 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart';
-import 'vod_home_page.dart' show VodPosterCard, openVodDetail;
+import 'episode_groups.dart';
+import 'favorites.dart';
+import 'playback_history.dart';
+import 'vod_home_page.dart' show VodPosterCard, openVodDetail, showVodPosterMenu;
 import 'vod_layout.dart';
 import 'vod_player_page.dart';
 
@@ -28,21 +31,127 @@ class _VodDetailPageState extends State<VodDetailPage> {
 
   /// 当前集（最近播放/选中），选集网格里高亮。
   int _currentEpisodeIndex = 0;
+
+  /// 本作品的续播记录（源 + 作品），详情加载后与播放返回后刷新。
+  PlaybackHistoryEntry? _history;
+
+  /// 用户已手动选过线路/集后，不再用续播记录覆盖选择。
+  bool _userSelected = false;
   bool _playerOpening = false;
   bool _descriptionExpanded = false;
   final ScrollController _portraitScroll = ScrollController();
+  final ScrollController _largeScroll = ScrollController();
   double _scrollOffset = 0;
+
+  /// 是否已收藏（详情页收藏按钮状态，切换即时持久化）。
+  bool _isFavorite = false;
+
+  /// 已加载的详情缓存：重试/刷新失败时保留内容不白屏。
+  VodDetail? _cachedDetail;
+  Object? _loadError;
+
+  /// 选集展示：倒序开关 + 当前选中的 50 集分组
+  /// （null = 跟随当前集所在组，定位当前集时也回到 null）。
+  bool _episodeDescending = false;
+  int? _selectedEpisodeGroup;
+  final GlobalKey _episodeSectionKey = GlobalKey();
 
   @override
   void dispose() {
     _portraitScroll.dispose();
+    _largeScroll.dispose();
     super.dispose();
   }
 
   @override
   void initState() {
     super.initState();
+    _loadDetail();
+  }
+
+  void _loadDetail() {
+    _isFavorite = VodFavorites.isFavorite(widget.session.info.id, widget.item.id);
     _future = widget.session.detail(widget.item.id);
+    // 详情回来后套用续播记录：定位到上次的线路与集。
+    _future
+        .then((detail) {
+          _cachedDetail = detail;
+          _loadError = null;
+          _isFavorite =
+              VodFavorites.isFavorite(widget.session.info.id, detail.id) || VodFavorites.isFavorite(widget.session.info.id, widget.item.id);
+          if (mounted) _applyHistory(detail);
+        })
+        .catchError((Object e) {
+          // 已有详情时失败只提示不白屏；首次失败由错误状态整页呈现。
+          if (mounted && _cachedDetail != null) setState(() => _loadError = e);
+        });
+  }
+
+  /// 收藏/取消收藏，真实持久化（首页「我的收藏」即时刷新）。
+  Future<void> _toggleFavorite(VodDetail detail) async {
+    // 取消收藏时把条目 id 下的旧记录一并清掉，避免 id 不一致留残留；
+    // 只在条目 id 下有记录时直接移除，不再走 toggle（会误加一条）。
+    if (_isFavorite && detail.id != widget.item.id) {
+      final underDetailId = VodFavorites.isFavorite(widget.session.info.id, detail.id);
+      await VodFavorites.remove(widget.session.info.id, widget.item.id);
+      if (!underDetailId) {
+        if (!mounted) return;
+        setState(() => _isFavorite = false);
+        showVodToast(context, '已取消收藏');
+        return;
+      }
+    }
+    final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
+    final now = await VodFavorites.toggle(
+      FavoriteEntry(
+        sourceId: widget.session.info.id,
+        sourceName: widget.session.name,
+        mediaId: detail.id,
+        title: detail.title.isEmpty ? widget.item.title : detail.title,
+        cover: cover.isNotEmpty ? cover : detail.backdrop,
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _isFavorite = now);
+    showVodToast(context, now ? '已收藏' : '已取消收藏');
+  }
+
+  /// 读取续播记录并定位当前集。集 id 对不上时按 id 在各线路里找，
+  /// 找不到（源已换集单）则忽略记录，从第一集开始。
+  void _applyHistory(VodDetail detail) {
+    final entry =
+        PlaybackHistory.forMedia(widget.session.info.id, detail.id) ?? PlaybackHistory.forMedia(widget.session.info.id, widget.item.id);
+    if (!mounted) return;
+    setState(() => _history = entry);
+    // 已看完的作品从第一集重新开始，不定位到最后一集。
+    if (entry == null || entry.finished || _userSelected) return;
+    for (var p = 0; p < detail.playlists.length; p++) {
+      final episodes = detail.playlists[p].episodes;
+      var index = -1;
+      if (entry.episodeId.isNotEmpty) index = episodes.indexWhere((e) => e.id == entry.episodeId);
+      if (index < 0 && detail.playlists[p].id == entry.playlistId && entry.episodeIndex < episodes.length) {
+        index = entry.episodeIndex;
+      }
+      if (index >= 0) {
+        setState(() {
+          _playlistIndex = p;
+          _currentEpisodeIndex = index;
+          _selectedEpisodeGroup = null;
+        });
+        return;
+      }
+    }
+  }
+
+  /// 续播记录是否正指向当前线路的当前集（决定按钮文案与起始秒数）。
+  bool _historyMatchesCurrent(VodDetail detail) {
+    final entry = _history;
+    if (entry == null || entry.finished) return false;
+    final playlist = detail.playlists[_playlistIndex.clamp(0, detail.playlists.length - 1)];
+    if (_currentEpisodeIndex < 0 || _currentEpisodeIndex >= playlist.episodes.length) return false;
+    final episode = playlist.episodes[_currentEpisodeIndex];
+    if (entry.episodeId.isNotEmpty) return entry.episodeId == episode.id;
+    return entry.playlistId == playlist.id && entry.episodeIndex == _currentEpisodeIndex;
   }
 
   Future<void> _play(VodDetail detail, int episodeIndex) async {
@@ -53,6 +162,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
     if (playlist.episodes[episodeIndex].locked) return;
     _playerOpening = true;
     setState(() => _currentEpisodeIndex = episodeIndex);
+    // 点的正是上次那一集才断点续播到秒，点其他集从头播。
+    final resume = _historyMatchesCurrent(detail) && _history!.isResumable ? Duration(seconds: _history!.positionSec) : null;
+    final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
     try {
       await Navigator.of(context).push(
         VodPageRoute(
@@ -60,9 +172,23 @@ class _VodDetailPageState extends State<VodDetailPage> {
             title: detail.title.isEmpty ? widget.item.title : detail.title,
             episodes: playlist.episodes,
             initialIndex: episodeIndex,
+            startPosition: resume,
+            historyContext: PlaybackHistoryContext(
+              sourceId: widget.session.info.id,
+              sourceName: widget.session.name,
+              mediaId: detail.id,
+              playlistId: playlist.id,
+              title: detail.title.isEmpty ? widget.item.title : detail.title,
+              cover: cover.isNotEmpty ? cover : detail.backdrop,
+            ),
             // 自动下一集/手动切集后同步当前集高亮
             onEpisodeChanged: (index) {
-              if (mounted) setState(() => _currentEpisodeIndex = index);
+              if (mounted) {
+                setState(() {
+                  _currentEpisodeIndex = index;
+                  _selectedEpisodeGroup = null;
+                });
+              }
             },
             resolve: (index, serverId) => widget.session.resolvePlayback(
               mediaId: detail.id,
@@ -75,6 +201,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
       );
     } finally {
       _playerOpening = false;
+      // 播放返回后刷新续播记录，按钮文案与当前集跟上最新进度。
+      if (mounted) _applyHistory(detail);
     }
   }
 
@@ -84,21 +212,14 @@ class _VodDetailPageState extends State<VodDetailPage> {
     final body = FutureBuilder<VodDetail>(
       future: _future,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        // 已有详情时（重试中/重试失败）保留内容，不闪骨架不白屏。
+        if (snapshot.connectionState == ConnectionState.waiting && _cachedDetail == null) {
           return _withPortraitBack(form, const VodSkeleton(sectionRows: true));
         }
-        if (snapshot.hasError) {
-          return _withPortraitBack(
-            form,
-            VodEmptyState(
-              icon: Icons.cloud_off_outlined,
-              message: '详情加载失败：${snapshot.error}',
-              actionLabel: '重试',
-              onAction: () => setState(() => _future = widget.session.detail(widget.item.id)),
-            ),
-          );
+        if (snapshot.hasError && _cachedDetail == null) {
+          return _withPortraitBack(form, VodErrorState(title: '详情加载失败', error: snapshot.error, onRetry: () => setState(_loadDetail)));
         }
-        final detail = snapshot.data!;
+        final detail = snapshot.data ?? _cachedDetail!;
         if (detail.playlists.isEmpty || detail.playlists.every((e) => e.episodes.isEmpty)) {
           return _withPortraitBack(form, const VodEmptyState(icon: Icons.movie_outlined, message: '暂无可播放的集数'));
         }
@@ -114,7 +235,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
       ),
       child: Scaffold(
         backgroundColor: VodColors.background,
-        body: form.isPortrait ? body : SafeArea(top: false, bottom: false, child: body),
+        body: form.isPortrait ? body : SafeArea(top: false, bottom: false, left: false, right: false, child: body),
       ),
     );
   }
@@ -140,11 +261,11 @@ class _VodDetailPageState extends State<VodDetailPage> {
     // 大图约占竖屏上半部；没有横版图时封面放大裁切打底。
     final headerHeight = (width * 0.98).clamp(300.0, 440.0);
     final collapseRange = (headerHeight - kToolbarHeight - topPadding).clamp(1.0, double.infinity);
-    final collapse = (_scrollOffset / collapseRange).clamp(0.0, 1.0);
+    final collapse = _scrollOffset.isFinite ? (_scrollOffset / collapseRange).clamp(0.0, 1.0) : 0.0;
     final title = detail.title.isEmpty ? widget.item.title : detail.title;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification.depth == 0 && (notification.metrics.pixels - _scrollOffset).abs() > 1) {
+        if (notification.depth == 0 && notification.metrics.pixels.isFinite && (notification.metrics.pixels - _scrollOffset).abs() > 1) {
           setState(() => _scrollOffset = notification.metrics.pixels);
         }
         return false;
@@ -178,20 +299,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
               background: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (backdrop.isNotEmpty)
-                    ClipRect(
-                      child: Transform.translate(
-                        // 视差：大图慢速跟随滚动；下拉由 stretch 放大。
-                        offset: Offset(0, _scrollOffset.clamp(0, collapseRange) * 0.28),
-                        child: Image.network(
-                          backdrop,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(color: VodColors.surfaceHigh),
-                        ),
-                      ),
-                    )
-                  else
-                    Container(color: VodColors.surfaceHigh),
+                  ClipRect(
+                    child: Transform.translate(
+                      // 视差：大图慢速跟随滚动；下拉由 stretch 放大。
+                      offset: Offset(0, _scrollOffset.clamp(0, collapseRange) * 0.28),
+                      child: VodCoverImage(url: backdrop, cacheWidth: 1080, fallbackText: title),
+                    ),
+                  ),
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -208,35 +322,57 @@ class _VodDetailPageState extends State<VodDetailPage> {
           ),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 32 + MediaQuery.viewPaddingOf(context).bottom),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _immersiveTitleMeta(detail),
+                  if (_loadError != null) ...[
+                    const SizedBox(height: 14),
+                    VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
+                  ],
                   const SizedBox(height: 18),
-                  SizedBox(
-                    width: double.infinity,
-                    child: VodPressable(
-                      pressedScale: 0.97,
-                      child: FilledButton.icon(
-                        onPressed: () => _play(detail, _currentEpisodeIndex),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: VodColors.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 15),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                        icon: const Icon(Icons.play_arrow, size: 24),
-                        label: AnimatedSwitcher(
-                          duration: VodMotion.duration(context, VodMotion.fast),
-                          child: Text(
-                            _playButtonLabel(detail),
-                            key: ValueKey(_playButtonLabel(detail)),
-                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: VodPressable(
+                          pressedScale: 0.97,
+                          child: FilledButton.icon(
+                            onPressed: () => _play(detail, _currentEpisodeIndex),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: VodColors.accent,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 15),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            icon: const Icon(Icons.play_arrow, size: 24),
+                            label: AnimatedSwitcher(
+                              duration: VodMotion.duration(context, VodMotion.fast),
+                              child: Text(
+                                _playButtonLabel(detail),
+                                key: ValueKey(_playButtonLabel(detail)),
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      VodPressable(
+                        pressedScale: 0.94,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _toggleFavorite(detail),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _isFavorite ? VodColors.accent : Colors.white,
+                            side: BorderSide(color: _isFavorite ? VodColors.accent : VodColors.divider),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, size: 22),
+                          label: Text(_isFavorite ? '已收藏' : '收藏', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                    ],
                   ),
                   ..._detailSections(detail, VodForm.phonePortrait),
                 ],
@@ -322,7 +458,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
       children: [
         if (backdrop.isNotEmpty) ...[
           VodFadeSlideIn(
-            child: Image.network(backdrop, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+            child: VodCoverImage(url: backdrop, cacheWidth: 1600, fallbackText: detail.title),
           ),
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -345,7 +481,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
           ),
         ],
         Padding(
-          padding: EdgeInsets.fromLTRB(form.pagePadding, form.isTv ? 36 : 20, form.pagePadding, 24),
+          // 大图全幅打底，内容避开刘海/挖孔（左右）与手势条（底部）。
+          padding: EdgeInsets.fromLTRB(
+            form.pagePadding + MediaQuery.viewPaddingOf(context).left,
+            (form.isTv ? 36 : 20) + MediaQuery.viewPaddingOf(context).top,
+            form.pagePadding + MediaQuery.viewPaddingOf(context).right,
+            24 + MediaQuery.viewPaddingOf(context).bottom,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -354,37 +496,48 @@ class _VodDetailPageState extends State<VodDetailPage> {
                 children: [
                   VodChip(title: '返回', icon: Icons.arrow_back, onTap: () => Navigator.of(context).maybePop()),
                   const SizedBox(height: 20),
-                  if (cover.isNotEmpty)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: Image.network(
-                        cover,
-                        width: form.isTv ? 220 : 160,
-                        height: form.isTv ? 312 : 227,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            Container(width: form.isTv ? 220 : 160, height: form.isTv ? 312 : 227, color: VodColors.surfaceHigh),
-                      ),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: VodCoverImage(
+                      url: cover,
+                      width: form.isTv ? 220 : 160,
+                      height: form.isTv ? 312 : 227,
+                      cacheWidth: 480,
+                      fallbackText: detail.title,
                     ),
+                  ),
                 ],
               ),
               SizedBox(width: form.isTv ? 44 : 28),
               Expanded(
                 child: ListView(
+                  controller: _largeScroll,
                   physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                   padding: const EdgeInsets.only(bottom: 16),
                   children: [
                     _titleAndMeta(detail, form),
+                    if (_loadError != null) ...[
+                      const SizedBox(height: 14),
+                      VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
+                    ],
                     const SizedBox(height: 20),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: VodChip(
-                        title: _playButtonLabel(detail),
-                        icon: Icons.play_arrow,
-                        selected: true,
-                        autofocus: true,
-                        onTap: () => _play(detail, _currentEpisodeIndex),
-                      ),
+                    Row(
+                      children: [
+                        VodChip(
+                          title: _playButtonLabel(detail),
+                          icon: Icons.play_arrow,
+                          selected: true,
+                          autofocus: true,
+                          onTap: () => _play(detail, _currentEpisodeIndex),
+                        ),
+                        const SizedBox(width: 12),
+                        VodChip(
+                          title: _isFavorite ? '已收藏' : '收藏',
+                          icon: _isFavorite ? Icons.favorite : Icons.favorite_border,
+                          selected: _isFavorite,
+                          onTap: () => _toggleFavorite(detail),
+                        ),
+                      ],
                     ),
                     ..._detailSections(detail, form),
                   ],
@@ -397,11 +550,53 @@ class _VodDetailPageState extends State<VodDetailPage> {
     );
   }
 
+  /// 打开相关推荐的嵌套详情，返回时恢复本页滚动位置
+  /// （横竖屏各自的滚动控制器都记下，回来校正到原处不跳顶）。
+  Future<void> _openRelated(VodItem item) async {
+    final form = vodFormOf(context);
+    final controller = form.isPortrait ? _portraitScroll : _largeScroll;
+    final saved = controller.hasClients ? controller.offset : null;
+    await openVodDetail(context, widget.session, item);
+    if (!mounted || saved == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && controller.hasClients && (controller.offset - saved).abs() > 1) {
+        controller.jumpTo(saved.clamp(0.0, controller.position.maxScrollExtent));
+      }
+    });
+  }
+
+  /// 定位当前集：切回当前集所在分组，并把选集区滚进可视范围。
+  void _locateCurrentEpisode(VodPlaylist playlist) {
+    setState(() => _selectedEpisodeGroup = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _episodeSectionKey.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(target, duration: VodMotion.duration(context, VodMotion.normal), curve: VodMotion.curve, alignment: 0.08);
+      }
+    });
+  }
+
   String _playButtonLabel(VodDetail detail) {
     final playlist = detail.playlists[_playlistIndex.clamp(0, detail.playlists.length - 1)];
-    if (playlist.episodes.length <= 1) return '立即播放';
     final episode = playlist.episodes[_currentEpisodeIndex.clamp(0, playlist.episodes.length - 1)];
+    if (_historyMatchesCurrent(detail)) {
+      final entry = _history!;
+      if (entry.isResumable) {
+        final at = _formatClock(entry.positionSec);
+        return playlist.episodes.length <= 1 ? '继续播放 · $at' : '继续播放第 ${episode.label} 集 · $at';
+      }
+      // 上一集已看完、记录指向本集开头。
+      if (entry.positionSec < 5 && _currentEpisodeIndex > 0) return '继续播放第 ${episode.label} 集';
+    }
+    if (playlist.episodes.length <= 1) return '立即播放';
     return _currentEpisodeIndex == 0 ? '播放第 ${episode.label} 集' : '继续播放第 ${episode.label} 集';
+  }
+
+  String _formatClock(int seconds) {
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds % 3600) ~/ 60;
+    final rest = (seconds % 60).toString().padLeft(2, '0');
+    return hours > 0 ? '$hours:${minutes.toString().padLeft(2, '0')}:$rest' : '$minutes:$rest';
   }
 
   Widget _titleAndMeta(VodDetail detail, VodForm form) {
@@ -513,13 +708,15 @@ class _VodDetailPageState extends State<VodDetailPage> {
                 width: 72,
                 child: Column(
                   children: [
-                    CircleAvatar(
-                      radius: form.isTv ? 30 : 24,
-                      backgroundColor: VodColors.surfaceHigh,
-                      backgroundImage: person.avatar.isEmpty ? null : NetworkImage(person.avatar),
-                      child: person.avatar.isEmpty
-                          ? Text(person.name.characters.firstOrNull ?? '', style: const TextStyle(color: VodColors.textSecondary))
-                          : null,
+                    ClipOval(
+                      child: VodCoverImage(
+                        url: person.avatar,
+                        width: form.isTv ? 60 : 48,
+                        height: form.isTv ? 60 : 48,
+                        cacheWidth: 120,
+                        fallbackText: person.name,
+                        fallbackIcon: Icons.person_outline,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Text(person.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
@@ -528,7 +725,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
                         person.role,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, color: VodColors.textSecondary),
+                        style: const TextStyle(fontSize: 12, color: VodColors.textSecondary),
                       ),
                   ],
                 ),
@@ -550,15 +747,34 @@ class _VodDetailPageState extends State<VodDetailPage> {
                 title: detail.playlists[i].label.isEmpty ? '线路 ${i + 1}' : detail.playlists[i].label,
                 selected: i == _playlistIndex,
                 onTap: () => setState(() {
+                  _userSelected = true;
                   _playlistIndex = i;
                   _currentEpisodeIndex = 0;
+                  _selectedEpisodeGroup = null;
                 }),
               ),
           ],
         ),
       ],
       const SizedBox(height: 24),
-      VodSectionHeader(title: '选集', count: playlist.episodes.length),
+      Row(
+        key: _episodeSectionKey,
+        children: [
+          Expanded(
+            child: VodSectionHeader(title: '选集', count: playlist.episodes.length),
+          ),
+          if (playlist.episodes.length > 1) ...[
+            VodChip(title: '定位当前集', icon: Icons.my_location_outlined, onTap: () => _locateCurrentEpisode(playlist)),
+            const SizedBox(width: 10),
+            VodChip(
+              title: _episodeDescending ? '倒序' : '正序',
+              icon: Icons.swap_vert,
+              selected: _episodeDescending,
+              onTap: () => setState(() => _episodeDescending = !_episodeDescending),
+            ),
+          ],
+        ],
+      ),
       const SizedBox(height: 12),
       ..._episodeGroups(detail, playlist, form),
       if (detail.related.isNotEmpty) ...[
@@ -572,17 +788,21 @@ class _VodDetailPageState extends State<VodDetailPage> {
             physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
             itemCount: detail.related.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (context, index) => SizedBox(
-              width: form.isTv ? 164 : 118,
-              child: VodFadeSlideIn(
-                index: index,
-                id: 'related-${widget.session.info.id}-${detail.related[index].id}',
-                child: VodPosterCard(
-                  item: detail.related[index],
-                  onTap: () => openVodDetail(context, widget.session, detail.related[index]),
+            itemBuilder: (context, index) {
+              VodCoverPrecache.precache(context, detail.related.skip(index + 1).take(3).map((e) => e.cover), cacheWidth: 420);
+              return SizedBox(
+                width: form.isTv ? 164 : 118,
+                child: VodFadeSlideIn(
+                  index: index,
+                  id: 'related-${widget.session.info.id}-${detail.related[index].id}',
+                  child: VodPosterCard(
+                    item: detail.related[index],
+                    onTap: () => _openRelated(detail.related[index]),
+                    onLongPress: () => showVodPosterMenu(context, session: widget.session, item: detail.related[index]),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ],
@@ -642,7 +862,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
                           fontSize: form.isTv ? 17 : 14,
                           fontWeight: current ? FontWeight.w700 : FontWeight.normal,
                           color: episode.locked
-                              ? VodColors.textSecondary.withValues(alpha: 0.55)
+                              ? VodColors.textSecondary.withValues(alpha: 0.8)
                               : current
                               ? Colors.white
                               : VodColors.textPrimary,
@@ -658,25 +878,59 @@ class _VodDetailPageState extends State<VodDetailPage> {
       );
     }
 
-    final indexed = [for (var i = 0; i < playlist.episodes.length; i++) (i, playlist.episodes[i])];
-    final hasSeason = indexed.any((e) => e.$2.season != null);
-    if (!hasSeason) return [grid(indexed)];
-    final seasons = <int, List<(int, VodEpisode)>>{};
-    for (final entry in indexed) {
-      seasons.putIfAbsent(entry.$2.season ?? 0, () => []).add(entry);
-    }
-    final keys = seasons.keys.toList()..sort();
-    return [
-      for (final season in keys) ...[
-        Padding(
-          padding: const EdgeInsets.only(top: 14, bottom: 10),
-          child: Text(
-            detail.seasonLabels[season] ?? (season == 0 ? '特别篇' : '第 $season 季'),
-            style: TextStyle(fontSize: form.isTv ? 18 : 15, fontWeight: FontWeight.w600, color: VodColors.textSecondary),
+    final count = playlist.episodes.length;
+    List<(int, VodEpisode)> entriesOf(List<int> indices) => [for (final i in indices) (i, playlist.episodes[i])];
+    final hasSeason = playlist.episodes.any((e) => e.season != null);
+    if (hasSeason) {
+      // 带季号按季分组（季内正序/倒序切换），不叠加 50 集分组。
+      final seasons = <int, List<(int, VodEpisode)>>{};
+      for (var i = 0; i < count; i++) {
+        seasons.putIfAbsent(playlist.episodes[i].season ?? 0, () => []).add((i, playlist.episodes[i]));
+      }
+      final keys = seasons.keys.toList()..sort();
+      final orderedKeys = _episodeDescending ? keys.reversed.toList() : keys;
+      return [
+        for (final season in orderedKeys) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 14, bottom: 10),
+            child: Text(
+              detail.seasonLabels[season] ?? (season == 0 ? '特别篇' : '第 $season 季'),
+              style: TextStyle(fontSize: form.isTv ? 18 : 15, fontWeight: FontWeight.w600, color: VodColors.textSecondary),
+            ),
           ),
+          grid(_episodeDescending ? seasons[season]!.reversed.toList() : seasons[season]!),
+        ],
+      ];
+    }
+    if (!EpisodeGroups.needsGrouping(count)) {
+      return [grid(entriesOf(EpisodeGroups.orderedIndices(count, descending: _episodeDescending)))];
+    }
+    // 集数多：每 50 集一组横滑选择，只渲染选中组（低端盒子不卡），
+    // 默认选中当前集所在组；倒序时组序与组内集序同时反转。
+    final ranges = EpisodeGroups.ranges(count);
+    final currentGroup = EpisodeGroups.groupIndexFor(_currentEpisodeIndex, count);
+    final selectedGroup = (_selectedEpisodeGroup ?? currentGroup).clamp(0, ranges.length - 1);
+    final groupOrder = EpisodeGroups.displayGroupOrder(ranges.length, descending: _episodeDescending);
+    return [
+      SizedBox(
+        height: form.isTv ? 56 : 46,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+          itemCount: groupOrder.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 10),
+          itemBuilder: (context, i) {
+            final groupIndex = groupOrder[i];
+            return VodChip(
+              title: ranges[groupIndex].label,
+              selected: groupIndex == selectedGroup,
+              onTap: () => setState(() => _selectedEpisodeGroup = groupIndex),
+            );
+          },
         ),
-        grid(seasons[season]!),
-      ],
+      ),
+      const SizedBox(height: 12),
+      grid(entriesOf(EpisodeGroups.indicesInGroup(ranges[selectedGroup], descending: _episodeDescending))),
     ];
   }
 }

@@ -48,7 +48,7 @@ abstract final class VodColors {
   static const accent = Color(0xFFFF3B47);
   static const score = Color(0xFFFFB020);
   static const textPrimary = Colors.white;
-  static const textSecondary = Color(0xFF9AA3AF);
+  static const textSecondary = Color(0xFFA9B3C0);
   static const divider = Color(0xFF232830);
 }
 
@@ -344,7 +344,7 @@ class VodChip extends StatelessWidget {
           ? VodColors.surfaceHigh
           : VodColors.surface;
       final fg = !enabled
-          ? VodColors.textSecondary.withValues(alpha: 0.5)
+          ? VodColors.textSecondary.withValues(alpha: 0.72)
           : selected || focused
           ? Colors.white
           : VodColors.textSecondary;
@@ -408,9 +408,14 @@ class VodChip extends StatelessWidget {
 class VodFocusShell extends StatelessWidget {
   final bool autofocus;
   final VoidCallback? onTap;
+
+  /// 长按（触摸长按 / 安卓 TV 遥控长按确认键）回调，如海报快捷菜单。
+  /// 传入后遥控确认改为松手触发（dpad 区分短按/长按的既有机制），
+  /// 焦点移动不受影响；不传则保持原有按下即触发。
+  final VoidCallback? onLongPress;
   final double radius;
   final Widget child;
-  const VodFocusShell({super.key, this.autofocus = false, this.onTap, this.radius = 12, required this.child});
+  const VodFocusShell({super.key, this.autofocus = false, this.onTap, this.onLongPress, this.radius = 12, required this.child});
 
   @override
   Widget build(BuildContext context) {
@@ -419,7 +424,7 @@ class VodFocusShell extends StatelessWidget {
       // 竖屏纯触摸：按下缩放回弹，松开恢复。
       return VodPressable(
         enabled: onTap != null,
-        child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(radius), child: child),
+        child: InkWell(onTap: onTap, onLongPress: onLongPress, borderRadius: BorderRadius.circular(radius), child: child),
       );
     }
     return DpadFocusable(
@@ -427,12 +432,14 @@ class VodFocusShell extends StatelessWidget {
       // 触摸走内层 GestureDetector，避免一次点击触发两次叠页。
       tapToSelect: false,
       onSelect: onTap,
+      onLongSelect: onLongPress,
       builder: (context, state, _) => AnimatedScale(
         scale: state.pressed ? 0.97 : (state.focused ? 1.05 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 210)),
         curve: VodMotion.curve,
         child: GestureDetector(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: AnimatedContainer(
             duration: VodMotion.duration(context, VodMotion.normal),
             curve: VodMotion.curve,
@@ -475,7 +482,10 @@ class VodSectionHeader extends StatelessWidget {
         ),
         if (count != null) ...[
           const SizedBox(width: 8),
-          Text('$count', style: const TextStyle(fontSize: 13, color: VodColors.textSecondary)),
+          Text(
+            '$count',
+            style: TextStyle(fontSize: form.isTv ? 15 : 13, color: VodColors.textSecondary),
+          ),
         ],
       ],
     );
@@ -498,7 +508,7 @@ class VodEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 56, color: VodColors.textSecondary.withValues(alpha: 0.6)),
+            Icon(icon, size: 56, color: VodColors.textSecondary.withValues(alpha: 0.8)),
             const SizedBox(height: 16),
             Text(
               message,
@@ -510,6 +520,252 @@ class VodEmptyState extends StatelessWidget {
               VodChip(title: actionLabel!, selected: true, autofocus: true, onTap: onAction),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 封面/海报图统一组件：渐变占位 → 加载完成淡入 → 失败兜底图。
+///
+/// 占位是深色渐变 + 淡图标（不是纯色块），加载中不闪白；
+/// 失败时显示同款渐变兜底 + 标题首字，海报墙不出现破图。
+/// [cacheWidth] 限制解码尺寸，低端盒子内存更稳（海报 360、
+/// 横版大图 1280、头像 120 左右即可）。
+class VodCoverImage extends StatelessWidget {
+  final String url;
+  final BoxFit fit;
+  final double? width;
+  final double? height;
+  final int? cacheWidth;
+
+  /// 兜底图上显示的文字（一般传标题，取首字）；为空只显示图标。
+  final String fallbackText;
+  final IconData fallbackIcon;
+  const VodCoverImage({
+    super.key,
+    required this.url,
+    this.fit = BoxFit.cover,
+    this.width,
+    this.height,
+    this.cacheWidth,
+    this.fallbackText = '',
+    this.fallbackIcon = Icons.movie_outlined,
+  });
+
+  Widget _placeholder({required bool failed}) {
+    final initial = fallbackText.trim().characters.firstOrNull;
+    return Container(
+      width: width,
+      height: height,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF2A3038), Color(0xFF161A20), Color(0xFF232830)],
+          stops: [0, 0.55, 1],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: failed && initial != null
+          ? Text(
+              initial,
+              style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700, color: VodColors.textSecondary),
+            )
+          : Icon(fallbackIcon, size: 40, color: VodColors.textSecondary.withValues(alpha: failed ? 0.9 : 0.55)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) return _placeholder(failed: true);
+    return Image.network(
+      url,
+      fit: fit,
+      width: width,
+      height: height,
+      cacheWidth: cacheWidth,
+      // 首帧没到之前显示渐变占位，到了淡入，不硬蹦。
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded) return child;
+        return Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned.fill(child: _placeholder(failed: false)),
+            AnimatedOpacity(
+              opacity: frame == null ? 0 : 1,
+              duration: VodMotion.duration(context, VodMotion.normal),
+              curve: VodMotion.curve,
+              child: child,
+            ),
+          ],
+        );
+      },
+      errorBuilder: (_, _, _) => _placeholder(failed: true),
+    );
+  }
+}
+
+/// 滚动预加载相邻封面：列表构建到哪就提前解码后面几张，
+/// 滑过去直接显示。全局去重 + 总量封顶，避免低端盒子爆内存；
+/// 预加载失败静默（正式显示时还会走兜底图）。
+abstract final class VodCoverPrecache {
+  static final Set<String> _done = {};
+  static const int _cap = 240;
+
+  static void precache(BuildContext context, Iterable<String> urls, {int cacheWidth = 360}) {
+    for (final url in urls) {
+      if (url.isEmpty || _done.contains(url)) continue;
+      if (_done.length >= _cap) _done.clear();
+      _done.add(url);
+      precacheImage(ResizeImage(NetworkImage(url), width: cacheWidth), context, onError: (_, _) {});
+    }
+  }
+}
+
+/// 把插件/网络异常翻成用户能看懂的话（统一错误样式共用）。
+String vodFriendlyError(Object error) {
+  final text = error.toString();
+  if (text.contains('NETWORK') || text.contains('SocketException') || text.contains('Connection') || text.contains('下载失败')) {
+    return '网络异常，请检查网络后重试';
+  }
+  if (text.contains('TIMEOUT') || text.contains('超时')) return '源响应超时，请稍后重试';
+  if (text.contains('UNSUPPORTED') || text.contains('不支持')) return '该源暂不支持此功能';
+  if (text.contains('LOAD_FAILED') || text.contains('插件')) return '该源加载失败，可能已失效';
+  // 去掉 "CODE: " 前缀，只留人话部分；太长截断，避免把堆栈贴到界面上。
+  final message = text.replaceFirst(RegExp(r'^[A-Z_]+:\s*'), '').trim();
+  if (message.isEmpty) return '加载失败，请重试';
+  return message.length > 80 ? '${message.substring(0, 80)}…' : message;
+}
+
+/// 统一错误状态（首页/详情/搜索/分类共用）：图标 + 标题 + 原因 + 重试。
+/// 重试按钮大屏可遥控聚焦（autofocus），竖屏触摸。
+class VodErrorState extends StatelessWidget {
+  final String title;
+  final Object? error;
+  final VoidCallback? onRetry;
+  const VodErrorState({super.key, this.title = '加载失败', this.error, this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off_outlined, size: form.isTv ? 72 : 56, color: VodColors.textSecondary.withValues(alpha: 0.85)),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
+            ),
+            if (error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                vodFriendlyError(error!),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: form.isTv ? 17 : 14, color: VodColors.textSecondary, height: 1.5),
+              ),
+            ],
+            if (onRetry != null) ...[
+              const SizedBox(height: 22),
+              VodChip(title: '重试', icon: Icons.refresh, selected: true, autofocus: true, onTap: onRetry),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 保留已加载内容时的顶部错误条：内容不白屏，错误可见可重试。
+class VodInlineError extends StatelessWidget {
+  final Object error;
+  final VoidCallback? onRetry;
+  const VodInlineError({super.key, required this.error, this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return Container(
+      margin: EdgeInsets.fromLTRB(form.isPortrait ? 12 : form.pagePadding, 10, form.isPortrait ? 12 : form.pagePadding, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: VodColors.accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: VodColors.accent.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off_outlined, size: 20, color: VodColors.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              vodFriendlyError(error),
+              style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textPrimary, height: 1.35),
+            ),
+          ),
+          if (onRetry != null) ...[const SizedBox(width: 10), VodChip(title: '重试', icon: Icons.refresh, onTap: onRetry)],
+        ],
+      ),
+    );
+  }
+}
+
+/// 轻提示（收藏成功、源不可用等）：深色胶囊，底部居中，
+/// 不抢焦点，遥控操作不受影响。
+void showVodToast(BuildContext context, String message) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(message, style: const TextStyle(color: Colors.white)),
+      backgroundColor: VodColors.surfaceHigh,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      margin: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.viewPaddingOf(context).bottom),
+      duration: const Duration(seconds: 2),
+    ),
+  );
+}
+
+/// 回到顶部按钮（竖屏纵滚用）：淡入淡出 + 轻微上浮，
+/// 位置避开手势条安全区。显隐由调用方按滚动偏移控制。
+class VodBackToTopButton extends StatelessWidget {
+  final bool visible;
+  final VoidCallback onTap;
+  const VodBackToTopButton({super.key, required this.visible, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedSlide(
+        offset: visible ? Offset.zero : const Offset(0, 0.35),
+        duration: VodMotion.duration(context, VodMotion.normal),
+        curve: VodMotion.curve,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: VodMotion.duration(context, VodMotion.normal),
+          curve: VodMotion.curve,
+          child: VodPressable(
+            pressedScale: 0.9,
+            child: Material(
+              color: VodColors.surfaceHigh,
+              shape: const CircleBorder(side: BorderSide(color: VodColors.divider)),
+              elevation: 6,
+              clipBehavior: Clip.antiAlias,
+              child: IconButton(
+                tooltip: '回到顶部',
+                onPressed: onTap,
+                icon: const Icon(Icons.arrow_upward, color: Colors.white),
+              ),
+            ),
+          ),
         ),
       ),
     );

@@ -125,6 +125,43 @@ class PluginStore {
     return sources;
   }
 
+  /// 按源标识在全部订阅里找源（收藏/观看历史跨源打开详情用）。
+  ///
+  /// 优先顺序：指定订阅 > 当前激活订阅 > 其它订阅；同优先级里
+  /// 已开启且可见的源优先。返回源信息与其所在订阅、是否开启、
+  /// 是否可见（成人开关关闭时成人/未确认源不可见）；
+  /// 找不到（源已被删除）返回 null，调用方提示用户而不是崩溃。
+  static ({PluginSourceInfo info, String subscriptionUrl, bool enabled, bool visible})? lookupSource(
+    String sourceId, {
+    String? preferredSubscriptionUrl,
+  }) {
+    if (sourceId.isEmpty) return null;
+    final candidates = <({PluginSourceInfo info, String subscriptionUrl, bool enabled, bool visible, int rank})>[];
+    for (final subscription in loadSubscriptions()) {
+      for (final source in subscription.sources) {
+        if (source.id != sourceId) continue;
+        final enabled = isSourceEnabled(subscription.url, source.id);
+        final visible = showMature || (!source.mature && source.matureKnown);
+        var rank = 2;
+        if (subscription.url == activeVodUrl) rank = 1;
+        if (preferredSubscriptionUrl != null && preferredSubscriptionUrl.isNotEmpty && subscription.url == preferredSubscriptionUrl) {
+          rank = 0;
+        }
+        candidates.add((info: source, subscriptionUrl: subscription.url, enabled: enabled, visible: visible, rank: rank));
+      }
+    }
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final byRank = a.rank.compareTo(b.rank);
+      if (byRank != 0) return byRank;
+      final aUsable = a.enabled && a.visible ? 0 : 1;
+      final bUsable = b.enabled && b.visible ? 0 : 1;
+      return aUsable.compareTo(bUsable);
+    });
+    final best = candidates.first;
+    return (info: best.info, subscriptionUrl: best.subscriptionUrl, enabled: best.enabled, visible: best.visible);
+  }
+
   /// 补齐源的 mature 标记：未确认的源下载插件读 meta 并缓存文件。
   /// 旧订阅添加时没读 meta，成人源会以 mature=false 漏出，靠这里修正。
   static Future<void> ensureSourceMeta() async {

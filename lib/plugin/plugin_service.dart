@@ -1,4 +1,4 @@
-import 'plugin_host.dart';
+import 'plugin_host.dart' show PluginCallException, PluginRuntime;
 import 'plugin_models.dart';
 import 'plugin_store.dart';
 
@@ -72,6 +72,57 @@ class VodSourceSession {
   Future<VodPage<VodItem>> search(String query, {String? cursor}) async {
     final value = await runtime.call('search', 'search', {'query': query, 'cursor': ?cursor});
     return _itemPage(value);
+  }
+
+  /// 热门搜索词（可选能力）：源在 search 命名空间提供
+  /// getHotKeywords / hotKeywords / getHotWords 任一方法时才有数据；
+  /// 源没提供返回空列表，界面不显示假数据。
+  Future<List<String>> hotKeywords() async {
+    for (final method in const ['getHotKeywords', 'hotKeywords', 'getHotWords']) {
+      try {
+        final value = await runtime.call('search', method, {}, timeout: const Duration(seconds: 10));
+        final words = _keywordList(value);
+        if (words.isNotEmpty) return words;
+      } on PluginCallException catch (e) {
+        if (e.code != 'UNSUPPORTED') return const [];
+      } catch (_) {
+        return const [];
+      }
+    }
+    return const [];
+  }
+
+  /// 输入联想（可选能力）：源提供 suggest / getSuggestions 时返回联想词；
+  /// 源不支持返回 null（界面就此停用联想，不再反复探测），
+  /// 源支持但无结果返回空列表。
+  Future<List<String>?> suggest(String query) async {
+    for (final method in const ['suggest', 'getSuggestions']) {
+      try {
+        final value = await runtime.call('search', method, {'query': query}, timeout: const Duration(seconds: 8));
+        return _keywordList(value);
+      } on PluginCallException catch (e) {
+        if (e.code != 'UNSUPPORTED') return const [];
+      } catch (_) {
+        return const [];
+      }
+    }
+    return null;
+  }
+
+  /// 把插件返回的词表（字符串数组 / 对象数组 / {items:[...]}）统一成词列表。
+  List<String> _keywordList(dynamic value) {
+    final raw = value is Map && value['items'] is List ? value['items'] as List : value;
+    if (raw is! List) return const [];
+    final seen = <String>{};
+    final words = <String>[];
+    for (final entry in raw) {
+      final word = entry is Map
+          ? (entry['keyword'] ?? entry['title'] ?? entry['label'] ?? entry['word'] ?? '').toString().trim()
+          : entry.toString().trim();
+      if (word.isNotEmpty && seen.add(word)) words.add(word);
+      if (words.length >= 20) break;
+    }
+    return words;
   }
 
   Future<VodDetail> detail(String id) async {
