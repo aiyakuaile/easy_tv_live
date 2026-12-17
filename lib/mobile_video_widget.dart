@@ -1,12 +1,10 @@
 import 'dart:math';
 
 import 'package:easy_tv_live/router_keys.dart';
-import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/table_video_widget.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/widget/empty_page.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import 'generated/l10n.dart';
@@ -55,64 +53,20 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
         backgroundColor: Colors.black,
         centerTitle: true,
         title: Text(S.current.appName),
-        leading: IconButton(
-          icon: const Icon(Icons.qr_code_scanner),
-          onPressed: () async {
-            widget.controller?.pause();
-            final navigator = Navigator.of(context);
-            final res = await navigator.pushNamed(RouterKeys.settingQrScan);
-            if (!context.mounted) return;
-            if (res != null && res != '') {
-              widget.controller?.pause();
-              final uri = Uri.parse(res.toString());
-              if (uri.host.contains('9928')) {
-                launchUrl(uri, mode: LaunchMode.externalApplication);
-                return;
-              }
-              await navigator.push(
-                MaterialPageRoute(
-                  builder: (ctx) {
-                    return SubScribePage(remoteIp: uri.host, isTV: false);
-                  },
-                ),
-              );
-              final isChange = await M3uUtil.isChangeChannelLink();
-              if (isChange) {
-                widget.onChangeSubSource.call();
-              } else {
-                widget.controller?.play();
-              }
-            }
-          },
-        ),
         actions: [
-          IconButton(
-            onPressed: () async {
-              // if (!EnvUtil.isMobile) {
-              // }
-              final isPlaying = widget.controller?.value.isPlaying ?? false;
-              if (isPlaying) {
-                widget.controller?.pause();
-              }
-              await Navigator.of(context).pushNamed(RouterKeys.subScribe);
-              final isChange = await M3uUtil.isChangeChannelLink();
-              if (isChange) {
-                widget.onChangeSubSource.call();
-              } else {
-                widget.controller?.play();
-              }
-              // if (!EnvUtil.isMobile) {
-              // }
-            },
-            icon: const Icon(Icons.add),
-          ),
           IconButton(
             onPressed: () async {
               // if (!EnvUtil.isMobile) {
               // }
               widget.controller?.pause();
               await Navigator.of(context).pushNamed(RouterKeys.setting);
-              widget.controller?.play();
+              // 扫一扫/添加订阅已迁移到设置页，返回时检查订阅是否变化
+              final isChange = await M3uUtil.isChangeChannelLink();
+              if (isChange) {
+                widget.onChangeSubSource.call();
+              } else {
+                widget.controller?.play();
+              }
               // if (!EnvUtil.isMobile) {
               // }
             },

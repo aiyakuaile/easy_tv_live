@@ -1,4 +1,7 @@
 import 'package:easy_tv_live/router_keys.dart';
+import 'package:easy_tv_live/setting/subscribe_page.dart';
+import 'package:easy_tv_live/util/env_util.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -43,6 +46,39 @@ class _SettingPageState extends State<SettingPage> {
               ),
             ],
           ),
+          // 扫一扫/添加订阅是手机端操作，安卓 TV 不显示
+          if (EnvUtil.isMobile && !EnvUtil.isTV()) ...[
+            ListTile(
+              title: const Text('扫一扫'),
+              leading: const Icon(Icons.qr_code_scanner),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () async {
+                final navigator = Navigator.of(context);
+                final res = await navigator.pushNamed(RouterKeys.settingQrScan);
+                if (!context.mounted || res == null || res == '') return;
+                final uri = Uri.parse(res.toString());
+                if (uri.host.contains('9928')) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
+                  return;
+                }
+                await navigator.push(
+                  MaterialPageRoute(
+                    builder: (ctx) {
+                      return SubScribePage(remoteIp: uri.host, isTV: false);
+                    },
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              title: const Text('添加订阅'),
+              leading: const Icon(Icons.add),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () {
+                Navigator.pushNamed(context, RouterKeys.subScribe);
+              },
+            ),
+          ],
           ListTile(
             title: Text(S.current.homePage),
             leading: const Icon(Icons.home_filled),
