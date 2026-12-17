@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build_android_and_tv_ios_macos:
+  build_android_ios_macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6.0.2
@@ -37,14 +37,6 @@ jobs:
           mv Runner.app Payload/
           zip -r easyTV-${{ github.ref_name }}.ipa Payload
 
-      - name: Build AppleTV OS
-        run: |
-          flutter build ios --dart-define=isTV=true --release --no-codesign
-          cd build/ios/iphoneos
-          rm -rf Payload
-          mkdir Payload
-          mv Runner.app Payload/
-          zip -r easyTV-${{ github.ref_name }}-apple-tv.ipa Payload
 
       - name: Upload ios-macos artifact
         uses: actions/upload-artifact@v7.0.0
@@ -52,7 +44,6 @@ jobs:
           name: ios-macos-artifact
           path: |
             build/ios/iphoneos/easyTV-${{ github.ref_name }}.ipa
-            build/ios/iphoneos/easyTV-${{ github.ref_name }}-apple-tv.ipa
             build/macos/Build/Products/Release/easyTV-${{ github.ref_name }}-macos.zip
 
       - name: Decode keystore
@@ -293,7 +284,7 @@ jobs:
             build/windows/x64/runner/Release/easyTV-${{ github.ref_name }}-windows.zip
 
   create_release:
-    needs: [ build_linux, build_windows, build_android_and_tv_ios_macos ]
+    needs: [ build_linux, build_windows, build_android_ios_macos ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -324,7 +315,6 @@ jobs:
           files: |
             ./release/easyTV-${{ github.ref_name }}.apk
             ./release/ios/iphoneos/easyTV-${{ github.ref_name }}.ipa
-            ./release/ios/iphoneos/easyTV-${{ github.ref_name }}-apple-tv.ipa
             ./release/easyTV-${{ github.ref_name }}-arm32.apk
             ./release/easyTV-${{ github.ref_name }}-x86_64.apk
             ./release/easyTV-${{ github.ref_name }}-linux-x64.tar.gz
