@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../plugin/plugin_models.dart';
@@ -9,8 +10,9 @@ import 'vod_player_page.dart';
 /// 影视详情页：按内容模型动态呈现——封面/横版图、标题、评分、
 /// 年份/地区/类型/状态、标签、简介、演职、线路切换、选集、相关推荐，
 /// 有什么显示什么。
-/// 竖屏：纵向滚动 + 顶部横版图，触摸操作；
-/// 横屏/TV：左右分栏，播放按钮与选集可遥控聚焦，当前集高亮。
+/// 竖屏：沉浸式——横版大图全幅铺到状态栏下，悬浮返回钮，
+/// 标题/评分压在底部渐变上，上滑大图视差收缩、顶栏渐变实底；
+/// 横屏/TV：大图打底渐变 + 左右分栏，播放按钮与选集可遥控聚焦。
 class VodDetailPage extends StatefulWidget {
   final VodSourceSession session;
   final VodItem item;
@@ -79,40 +81,52 @@ class _VodDetailPageState extends State<VodDetailPage> {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    return Scaffold(
-      backgroundColor: VodColors.background,
-      // 竖屏有顶部栏返回；大屏靠遥控返回键 + 页面内返回按钮。
-      appBar: form.isPortrait
-          ? AppBar(
-              backgroundColor: VodColors.background,
-              surfaceTintColor: Colors.transparent,
-              title: Text(widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            )
-          : null,
-      body: SafeArea(
-        top: !form.isPortrait,
-        child: FutureBuilder<VodDetail>(
-          future: _future,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const VodSkeleton(sectionRows: true);
-            }
-            if (snapshot.hasError) {
-              return VodEmptyState(
-                icon: Icons.cloud_off_outlined,
-                message: '详情加载失败：${snapshot.error}',
-                actionLabel: '重试',
-                onAction: () => setState(() => _future = widget.session.detail(widget.item.id)),
-              );
-            }
-            final detail = snapshot.data!;
-            if (detail.playlists.isEmpty || detail.playlists.every((e) => e.episodes.isEmpty)) {
-              return const VodEmptyState(icon: Icons.movie_outlined, message: '暂无可播放的集数');
-            }
-            return VodFadeSlideIn(child: form.isPortrait ? _buildPortrait(detail) : _buildLarge(detail, form));
-          },
-        ),
+    final body = FutureBuilder<VodDetail>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _withPortraitBack(form, const VodSkeleton(sectionRows: true));
+        }
+        if (snapshot.hasError) {
+          return _withPortraitBack(
+            form,
+            VodEmptyState(
+              icon: Icons.cloud_off_outlined,
+              message: '详情加载失败：${snapshot.error}',
+              actionLabel: '重试',
+              onAction: () => setState(() => _future = widget.session.detail(widget.item.id)),
+            ),
+          );
+        }
+        final detail = snapshot.data!;
+        if (detail.playlists.isEmpty || detail.playlists.every((e) => e.episodes.isEmpty)) {
+          return _withPortraitBack(form, const VodEmptyState(icon: Icons.movie_outlined, message: '暂无可播放的集数'));
+        }
+        return VodFadeSlideIn(child: form.isPortrait ? _buildPortrait(detail) : _buildLarge(detail, form));
+      },
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // 沉浸式：透明状态栏 + 浅色图标，只作用于本页，离开自动恢复。
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
       ),
+      child: Scaffold(
+        backgroundColor: VodColors.background,
+        body: form.isPortrait ? body : SafeArea(top: false, bottom: false, child: body),
+      ),
+    );
+  }
+
+  /// 竖屏无标题栏：加载/失败/空状态也要有悬浮返回钮。
+  Widget _withPortraitBack(VodForm form, Widget child) {
+    if (!form.isPortrait) return child;
+    return Stack(
+      children: [
+        Positioned.fill(child: child),
+        Positioned(left: 16, top: MediaQuery.paddingOf(context).top + 8, child: _floatingBackButton(0)),
+      ],
     );
   }
 
@@ -121,6 +135,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
   Widget _buildPortrait(VodDetail detail) {
     final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
     final backdrop = detail.backdrop.isNotEmpty ? detail.backdrop : cover;
+    final width = MediaQuery.sizeOf(context).width;
+    final topPadding = MediaQuery.paddingOf(context).top;
+    // 大图约占竖屏上半部；没有横版图时封面放大裁切打底。
+    final headerHeight = (width * 0.98).clamp(300.0, 440.0);
+    final collapseRange = (headerHeight - kToolbarHeight - topPadding).clamp(1.0, double.infinity);
+    final collapse = (_scrollOffset / collapseRange).clamp(0.0, 1.0);
+    final title = detail.title.isEmpty ? widget.item.title : detail.title;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth == 0 && (notification.metrics.pixels - _scrollOffset).abs() > 1) {
@@ -128,90 +149,98 @@ class _VodDetailPageState extends State<VodDetailPage> {
         }
         return false;
       },
-      child: ListView(
+      child: CustomScrollView(
         controller: _portraitScroll,
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        padding: const EdgeInsets.only(bottom: 32),
-        children: [
-          if (backdrop.isNotEmpty)
-            Stack(
-              children: [
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: ClipRect(
-                    child: Transform.translate(
-                      // 头部图视差：滚动时背景图慢速跟随，下拉时轻微放大。
-                      offset: Offset(0, _scrollOffset.clamp(0, 240) * 0.32),
-                      child: Transform.scale(
-                        scale: 1 + (-_scrollOffset).clamp(0, 120) / 600,
+        slivers: [
+          SliverAppBar(
+            expandedHeight: headerHeight,
+            pinned: true,
+            stretch: true,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            surfaceTintColor: Colors.transparent,
+            // 上滑后顶栏渐变为深色实底，标题渐显。
+            backgroundColor: Color.lerp(Colors.transparent, VodColors.background, collapse),
+            leadingWidth: 64,
+            leading: Padding(padding: const EdgeInsets.only(left: 16), child: _floatingBackButton(collapse)),
+            title: Opacity(
+              opacity: collapse,
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+            ),
+            flexibleSpace: FlexibleSpaceBar(
+              stretchModes: const [StretchMode.zoomBackground],
+              background: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (backdrop.isNotEmpty)
+                    ClipRect(
+                      child: Transform.translate(
+                        // 视差：大图慢速跟随滚动；下拉由 stretch 放大。
+                        offset: Offset(0, _scrollOffset.clamp(0, collapseRange) * 0.28),
                         child: Image.network(
                           backdrop,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => Container(color: VodColors.surfaceHigh),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-                const Positioned.fill(
-                  child: DecoratedBox(
+                    )
+                  else
+                    Container(color: VodColors.surfaceHigh),
+                  const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, VodColors.background],
-                        stops: [0.45, 1],
+                        colors: [Color(0x66000000), Colors.transparent, VodColors.background],
+                        stops: [0, 0.38, 1],
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (cover.isNotEmpty)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: Image.network(
-                          cover,
-                          width: 96,
-                          height: 136,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(width: 96, height: 136, color: VodColors.surfaceHigh),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _immersiveTitleMeta(detail),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: VodPressable(
+                      pressedScale: 0.97,
+                      child: FilledButton.icon(
+                        onPressed: () => _play(detail, _currentEpisodeIndex),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: VodColors.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.play_arrow, size: 24),
+                        label: AnimatedSwitcher(
+                          duration: VodMotion.duration(context, VodMotion.fast),
+                          child: Text(
+                            _playButtonLabel(detail),
+                            key: ValueKey(_playButtonLabel(detail)),
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
-                    const SizedBox(width: 14),
-                    Expanded(child: _titleAndMeta(detail, VodForm.phonePortrait)),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: VodPressable(
-                    pressedScale: 0.97,
-                    child: FilledButton.icon(
-                      onPressed: () => _play(detail, _currentEpisodeIndex),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: VodColors.accent,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-                      ),
-                      icon: const Icon(Icons.play_arrow),
-                      label: AnimatedSwitcher(
-                        duration: VodMotion.duration(context, VodMotion.fast),
-                        child: Text(_playButtonLabel(detail), key: ValueKey(_playButtonLabel(detail))),
-                      ),
                     ),
                   ),
-                ),
-                ..._detailSections(detail, VodForm.phonePortrait),
-              ],
+                  ..._detailSections(detail, VodForm.phonePortrait),
+                ],
+              ),
             ),
           ),
         ],
@@ -219,11 +248,75 @@ class _VodDetailPageState extends State<VodDetailPage> {
     );
   }
 
+  /// 悬浮半透明圆形返回钮；顶栏变实底后圆底渐隐。
+  Widget _floatingBackButton(double collapse) {
+    return Center(
+      child: VodPressable(
+        child: Material(
+          color: Colors.black.withValues(alpha: 0.38 * (1 - collapse)),
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 沉浸式标题区：大号标题 + 一行评分·年份·类型·状态，无卡片无边框。
+  Widget _immersiveTitleMeta(VodDetail detail) {
+    final item = detail.asItem;
+    final meta = <String>[
+      if (detail.year > 0) '${detail.year}',
+      if (detail.region.isNotEmpty) detail.region,
+      if (item.typeLabel.isNotEmpty) item.typeLabel,
+      if (item.statusLabel.isNotEmpty) item.statusLabel,
+      if (detail.durationSec > 0) '${(detail.durationSec / 60).round()} 分钟',
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          detail.title.isEmpty ? widget.item.title : detail.title,
+          style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, height: 1.2),
+        ),
+        if (detail.score > 0 || meta.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (detail.score > 0)
+                Text(
+                  '${detail.score.toStringAsFixed(1)}分',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: VodColors.score),
+                ),
+              for (var i = 0; i < meta.length; i++) ...[
+                if (detail.score > 0 || i > 0) const Text('·', style: TextStyle(color: VodColors.textSecondary)),
+                Text(meta[i], style: const TextStyle(fontSize: 14, color: VodColors.textSecondary)),
+              ],
+            ],
+          ),
+        ],
+        if (detail.tags.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [for (final tag in detail.tags.take(8)) Text('#$tag', style: const TextStyle(fontSize: 13, color: VodColors.accent))],
+          ),
+        ],
+      ],
+    );
+  }
+
   // ---------- 横屏 / TV ----------
 
   Widget _buildLarge(VodDetail detail, VodForm form) {
     final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
-    final backdrop = detail.backdrop;
+    final backdrop = detail.backdrop.isNotEmpty ? detail.backdrop : cover;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -237,6 +330,16 @@ class _VodDetailPageState extends State<VodDetailPage> {
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: [Color(0xF20B0D10), Color(0x990B0D10)],
+              ),
+            ),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, VodColors.background],
+                stops: [0.55, 1],
               ),
             ),
           ),
@@ -520,9 +623,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 decoration: BoxDecoration(
-                  color: current ? VodColors.accent : VodColors.surface,
+                  color: current ? VodColors.accent : VodColors.surfaceHigh,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: current ? VodColors.accent : VodColors.divider),
+                  border: Border.all(color: Colors.transparent),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
