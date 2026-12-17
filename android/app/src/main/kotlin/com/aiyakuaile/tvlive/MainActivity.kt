@@ -75,8 +75,9 @@ class MainActivity : FlutterActivity() {
      * 1. Leanback / android.hardware.type.television / 电视 UiMode —— 官方电视标志，命中即电视；
      * 2. 屏幕物理对角线 >= 18 英寸且横屏 —— 手机/平板达不到，判电视；
      * 3. 有触摸屏 —— 手机/平板，判非电视（电视和盒子没有触摸屏）；
-     * 4. 无触摸屏且无电话功能 —— 国产电视盒子的典型特征，判电视；
-     * 5. 其余判非电视。识别仍不准时用户可在设置里手动切换显示模式。
+     * 4. 有陀螺仪/距离传感器 —— 手机平板标配，判非电视；
+     * 5. 无触摸屏且无电话功能 —— 国产电视盒子的典型特征，判电视；
+     * 6. 其余判非电视。识别仍不准时用户可在设置里手动切换显示模式。
      */
     /** 屏幕物理对角线（英寸），由像素和 xdpi/ydpi 换算。 */
     private fun diagonalInches(): Double {
@@ -113,6 +114,13 @@ class MainActivity : FlutterActivity() {
         if (metrics.widthPixels > metrics.heightPixels && diagonalInches() >= 18.0) return true
 
         if (pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return false
+
+        // 传感器信号：陀螺仪/距离传感器是手机平板的标配，
+        // 电视和盒子基本没有（少数盒子带加速度计，但不会有陀螺仪+距离）。
+        if (pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_GYROSCOPE) ||
+            pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_PROXIMITY)
+        ) return false
+
         if (!pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return true
         return false
     }
