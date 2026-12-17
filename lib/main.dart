@@ -119,7 +119,7 @@ class MyApp extends StatelessWidget {
           },
           debugShowCheckedModeBanner: false,
           home: Platform.isWindows || Platform.isLinux
-              ? const DragToResizeArea(child: DragToMoveArea(child: HomePage()))
+              ? DragToResizeArea(child: DragToMoveArea(child: HomePage()))
               : const HomePage(),
           builder: (context, child) {
             // dpad 全局遥控焦点导航：包住 Navigator，路由/dialog/sheet 都覆盖。
