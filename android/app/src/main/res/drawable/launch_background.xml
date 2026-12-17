@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Modify this file to customize your launch splash screen -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="?android:colorBackground" />
-
+    <item android:drawable="@color/splash_background" />
     <item>
-        <bitmap
-            android:gravity="fill_horizontal|fill_vertical"
-            android:src="@mipmap/launch_image" />
+        <bitmap android:gravity="center" android:src="@drawable/splash_center" />
     </item>
 </layer-list>
