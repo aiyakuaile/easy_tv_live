@@ -154,6 +154,9 @@ class M3uUtil {
       });
     }
 
+    // 订阅源常把公告塞进频道列表（如“请更新最新版”“感谢支持”），直接过滤
+    bool isNoticeChannel(String title) => title.contains('更新') || title.contains('支持');
+
     Channel channelOf(String group, String title, {String id = '', String logo = ''}) {
       return channelMap.putIfAbsent('$group\u0000$title', () {
         final model = Channel(id: id, logo: logo, title: title, urls: []);
@@ -202,6 +205,11 @@ class M3uUtil {
           if (tvgId.isEmpty) tvgId = paramValue(params, 'tvg-id=');
           tempGroupTitle = groupTitle;
           tempChannelName = lineList.last;
+          if (isNoticeChannel(tempChannelName)) {
+            // 公告频道整条跳过，含其后的链接行
+            tempChannelName = '';
+            continue;
+          }
           final channel = channelOf(tempGroupTitle, tempChannelName, id: tvgId, logo: tvgLogo);
           final lineNext = lines[i + 1];
           if (isLiveLink(lineNext)) {
@@ -228,6 +236,7 @@ class M3uUtil {
         final groupTitle = lineList[0];
         final channelLink = lineList[1];
         if (isLiveLink(channelLink)) {
+          if (isNoticeChannel(groupTitle)) continue;
           addUrls(channelOf(tempGroup, groupTitle, id: groupTitle), channelLink);
         } else {
           tempGroup = groupTitle == '' ? '$defaultGroup${i + 1}' : groupTitle;
@@ -235,6 +244,8 @@ class M3uUtil {
         }
       }
     }
+    // 过滤公告后可能留下空分组，一并去掉
+    playListModel.playList!.removeWhere((group) => group.channel == null || group.channel!.isEmpty);
     return playListModel;
   }
 

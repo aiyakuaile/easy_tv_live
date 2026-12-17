@@ -243,54 +243,61 @@ class _TvPageState extends State<TvPage> {
             canRequestFocus: false,
             skipTraversal: true,
             onKeyEvent: (node, event) => _onKeyEvent(context, node, event),
-            child: DpadFocusable(
-              focusNode: _videoNode,
-              autofocus: true,
-              effects: const [],
-              highlight: DpadHighlight.none,
-              tapToSelect: false,
-              semanticLabel: '播放画面，确认打开频道列表',
-              onDirection: (direction) => _onDirection(context, direction),
-              onSelect: () => _onSelect(context),
-              child: widget.toastString == 'UNKNOWN'
-                  ? EmptyPage(onRefresh: () => widget.onChangeSubSource?.call())
-                  : Container(
-                      alignment: Alignment.center,
-                      color: Colors.black,
-                      child: Stack(
+            // 触摸兜底：手机误切到电视模式时没有遥控可用，
+            // 点按开频道列表、长按进设置（可切回手机模式）
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Scaffold.of(context).openDrawer(),
+              onLongPress: () => _openSetting(context),
+              child: DpadFocusable(
+                focusNode: _videoNode,
+                autofocus: true,
+                effects: const [],
+                highlight: DpadHighlight.none,
+                tapToSelect: false,
+                semanticLabel: '播放画面，确认打开频道列表',
+                onDirection: (direction) => _onDirection(context, direction),
+                onSelect: () => _onSelect(context),
+                child: widget.toastString == 'UNKNOWN'
+                    ? EmptyPage(onRefresh: () => widget.onChangeSubSource?.call())
+                    : Container(
                         alignment: Alignment.center,
-                        children: [
-                          widget.controller?.value.isInitialized == true
-                              ? AspectRatio(
-                                  aspectRatio: widget.aspectRatio,
-                                  child: SizedBox(width: double.infinity, child: VideoPlayer(widget.controller!)),
-                                )
-                              : VideoHoldBg(toastString: _drawerIsOpen ? '' : widget.toastString),
-                          if (_drawerIsOpen) const DatePositionWidget(),
-                          if (widget.isBuffering && !_drawerIsOpen) const SpinKitSpinningLines(color: Colors.white),
-                          ValueListenableBuilder<String>(
-                            valueListenable: _digitSelValue,
-                            builder: (BuildContext context, String value, Widget? child) {
-                              if (value.isEmpty) return const SizedBox.shrink();
-                              return Align(
-                                alignment: Alignment.topRight,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(30),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.5),
-                                      borderRadius: BorderRadius.circular(10),
+                        color: Colors.black,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            widget.controller?.value.isInitialized == true
+                                ? AspectRatio(
+                                    aspectRatio: widget.aspectRatio,
+                                    child: SizedBox(width: double.infinity, child: VideoPlayer(widget.controller!)),
+                                  )
+                                : VideoHoldBg(toastString: _drawerIsOpen ? '' : widget.toastString),
+                            if (_drawerIsOpen) const DatePositionWidget(),
+                            if (widget.isBuffering && !_drawerIsOpen) const SpinKitSpinningLines(color: Colors.white),
+                            ValueListenableBuilder<String>(
+                              valueListenable: _digitSelValue,
+                              builder: (BuildContext context, String value, Widget? child) {
+                                if (value.isEmpty) return const SizedBox.shrink();
+                                return Align(
+                                  alignment: Alignment.topRight,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(30),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(alpha: 0.5),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 50)),
                                     ),
-                                    child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 50)),
                                   ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+              ),
             ),
           );
         },

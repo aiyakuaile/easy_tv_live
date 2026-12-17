@@ -60,7 +60,8 @@ void main() {
   });
 
   test('m3u 解析：分组、同名频道合并多线路、EPG 地址', () {
-    const m3u = '#EXTM3U x-tvg-url="https://epg.example.com/epg.xml"\n'
+    const m3u =
+        '#EXTM3U x-tvg-url="https://epg.example.com/epg.xml"\n'
         '#EXTINF:-1 tvg-name="CCTV1" group-title="央视",CCTV1\n'
         'http://example.com/cctv1-a\n'
         '#EXTINF:-1 tvg-name="CCTV1" group-title="央视",CCTV1\n'
@@ -76,8 +77,33 @@ void main() {
     expect(model.playList![1].channel![0].title, '湖南卫视');
   });
 
+  test('解析过滤含“更新/支持”的公告频道', () {
+    const m3u =
+        '#EXTM3U\n'
+        '#EXTINF:-1 group-title="公告",请更新到最新版本\n'
+        'http://example.com/notice1\n'
+        '#EXTINF:-1 group-title="央视",CCTV1\n'
+        'http://example.com/cctv1\n'
+        '#EXTINF:-1 group-title="央视",感谢支持本源\n'
+        'http://example.com/notice2\n';
+    final model = M3uUtil.parsePlaylist(m3u, '', '默认');
+    expect(model.playList!.length, 1);
+    expect(model.playList![0].group, '央视');
+    expect(model.playList![0].channel!.length, 1);
+    expect(model.playList![0].channel![0].title, 'CCTV1');
+
+    const txt =
+        '央视,#genre#\n'
+        '更新通知,http://example.com/notice\n'
+        'CCTV1,http://example.com/cctv1\n';
+    final txtModel = M3uUtil.parsePlaylist(txt, '', '默认');
+    expect(txtModel.playList![0].channel!.length, 1);
+    expect(txtModel.playList![0].channel![0].title, 'CCTV1');
+  });
+
   test('txt 解析：分组标题行 + 频道行', () {
-    const txt = '央视,#genre#\n'
+    const txt =
+        '央视,#genre#\n'
         'CCTV1,http://example.com/cctv1\n'
         'CCTV2,http://example.com/cctv2\n';
     final model = M3uUtil.parsePlaylist(txt, '', '默认');
@@ -108,11 +134,9 @@ void main() {
     addTearDown(tester.view.reset);
     final model = _model();
     Channel? tapped;
-    await tester.pumpWidget(_app(ChannelListPanel(
-      channelListModel: model,
-      onTapChannel: (channel) => tapped = channel,
-      autofocusPlaying: true,
-    )));
+    await tester.pumpWidget(
+      _app(ChannelListPanel(channelListModel: model, onTapChannel: (channel) => tapped = channel, autofocusPlaying: true)),
+    );
     await tester.pump(const Duration(milliseconds: 500));
 
     // 打开落在正在播放的 CCTV1，下移 + 确认切到 CCTV2

@@ -40,11 +40,6 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 单包同时支持手机与电视：运行时判断设备类型。
-     * Leanback 特性是 Android TV / Google TV 的标志；
-     * UiMode 兜底覆盖部分电视盒子（声明了电视 UI 模式但没报 Leanback）。
-     */
-    /**
      * 应用内更新：拉起系统安装器安装下载好的 APK。
      * 替代已停止维护的 apk_installer 插件（其 compileSdk 33 与新版 AndroidX 不兼容）。
      * Android 8+ 需要用户先授权“安装未知应用”，没授权时先跳设置页。
@@ -71,15 +66,25 @@ class MainActivity : FlutterActivity() {
         startActivity(intent)
     }
 
+
+    /**
+     * 单包同时支持手机与电视：运行时判断设备类型。
+     * 没有单一信号能 100% 区分（国产盒子多是普通安卓系统），按可信度分层：
+     * 1. Leanback / android.hardware.type.television / 电视 UiMode —— 官方电视标志，命中即电视；
+     * 2. 有触摸屏 —— 手机/平板，判非电视（电视和盒子没有触摸屏）；
+     * 3. 无触摸屏且无电话功能 —— 国产电视盒子的典型特征，判电视；
+     * 4. 其余判非电视。识别仍不准时用户可在设置里手动切换显示模式。
+     */
     private fun isTelevision(): Boolean {
-        if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
-            return true
-        }
-        // Fire TV 等设备报这个特性但不报 Leanback
-        if (packageManager.hasSystemFeature("android.hardware.type.television")) {
-            return true
-        }
+        val pm = packageManager
+        if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+        if (pm.hasSystemFeature("android.hardware.type.television")) return true
         val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-        return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        if (uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+
+        if (pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return false
+        if (!pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return true
+        return false
     }
+
 }
