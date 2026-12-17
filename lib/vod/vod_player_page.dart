@@ -79,6 +79,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   bool _fullscreen = false;
   bool get _showFullscreenButton => EnvUtil.isMobile && !EnvUtil.isTV();
   bool _errorRetried = false;
+  bool _scrubbing = false;
   final MediaProxy _proxy = MediaProxy();
 
   VodEpisode get _episode => widget.episodes[_index];
@@ -358,10 +359,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   Widget _fullscreenButton() {
-    return IconButton(
+    return VodIconButton(
       tooltip: _fullscreen ? '退出全屏' : '全屏',
       onPressed: _fullscreen ? _exitFullscreen : _enterFullscreen,
-      icon: Icon(_fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+      icon: _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
     );
   }
 
@@ -428,7 +429,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           Center(
             child: AspectRatio(aspectRatio: value.aspectRatio == 0 ? 16 / 9 : value.aspectRatio, child: VideoPlayer(controller)),
           ),
-        if (_loading) const Center(child: CircularProgressIndicator(color: VodColors.accent)),
+        AnimatedOpacity(
+          opacity: _loading ? 1 : 0,
+          duration: VodMotion.duration(context, VodMotion.fast),
+          child: const Center(child: CircularProgressIndicator(color: VodColors.accent)),
+        ),
         if (_error != null)
           Center(
             child: Column(
@@ -463,14 +468,39 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               ],
             ),
           ),
-        if (value != null && value.isInitialized && !value.isPlaying && !_loading && _error == null && !_ended)
+        if (value != null && value.isInitialized && !_loading && _error == null && !_ended)
           Center(
-            child: GestureDetector(
-              onTap: form.isPortrait ? _togglePlay : null,
-              child: const Icon(Icons.play_circle_fill, size: 72, color: Colors.white70),
+            child: IgnorePointer(
+              ignoring: value.isPlaying,
+              child: AnimatedScale(
+                scale: value.isPlaying ? 0.8 : 1.0,
+                duration: VodMotion.duration(context, VodMotion.normal),
+                curve: VodMotion.curve,
+                child: AnimatedOpacity(
+                  opacity: value.isPlaying ? 0 : 1,
+                  duration: VodMotion.duration(context, VodMotion.fast),
+                  child: GestureDetector(
+                    onTap: form.isPortrait ? _togglePlay : null,
+                    child: const Icon(Icons.play_circle_fill, size: 72, color: Colors.white70),
+                  ),
+                ),
+              ),
             ),
           ),
-        if (_showControls) form.isPortrait ? _buildPortraitControls(value) : _buildLargeControls(value, form),
+        // 控制层淡入淡出 + 轻微位移，隐藏时不拦截触摸。
+        IgnorePointer(
+          ignoring: !_showControls,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: _showControls ? 1 : 0),
+            duration: VodMotion.duration(context, VodMotion.normal),
+            curve: VodMotion.curve,
+            builder: (context, t, child) => Opacity(
+              opacity: t,
+              child: Transform.translate(offset: Offset(0, 14 * (1 - t)), child: child),
+            ),
+            child: form.isPortrait ? _buildPortraitControls(value) : _buildLargeControls(value, form),
+          ),
+        ),
       ],
     );
     return PopScope(
@@ -554,7 +584,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             ),
             child: Row(
               children: [
-                IconButton(onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.arrow_back)),
+                VodIconButton(onPressed: () => Navigator.of(context).maybePop(), icon: Icons.arrow_back),
                 Expanded(
                   child: Text(
                     _titleText,
@@ -593,10 +623,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   ),
                 Row(
                   children: [
-                    IconButton(onPressed: _togglePlay, icon: Icon(playing ? Icons.pause : Icons.play_arrow, size: 30)),
+                    VodIconButton(onPressed: _togglePlay, icon: playing ? Icons.pause : Icons.play_arrow, size: 30),
                     if (!widget.isLive) ...[
-                      IconButton(onPressed: () => _seekBy(-10), icon: const Icon(Icons.replay_10)),
-                      IconButton(onPressed: () => _seekBy(10), icon: const Icon(Icons.forward_10)),
+                      VodIconButton(onPressed: () => _seekBy(-10), icon: Icons.replay_10),
+                      VodIconButton(onPressed: () => _seekBy(10), icon: Icons.forward_10),
                     ],
                     const Spacer(),
                     if (!widget.isLive && widget.episodes.length > 1) ...[
@@ -656,27 +686,31 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   itemCount: widget.episodes.length,
                   itemBuilder: (context, index) {
                     final current = index == _index;
-                    return InkWell(
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        if (!current) {
-                          setState(() => _index = index);
-                          widget.onEpisodeChanged?.call(index);
-                          _play();
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: current ? VodColors.accent : VodColors.surfaceHigh,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          widget.episodes[index].label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: current ? FontWeight.w700 : FontWeight.normal),
+                    return VodPressable(
+                      child: InkWell(
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          if (!current) {
+                            setState(() => _index = index);
+                            widget.onEpisodeChanged?.call(index);
+                            _play();
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(10),
+                        child: AnimatedContainer(
+                          duration: VodMotion.duration(context, VodMotion.normal),
+                          curve: VodMotion.curve,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: current ? VodColors.accent : VodColors.surfaceHigh,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            widget.episodes[index].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: current ? FontWeight.w700 : FontWeight.normal),
+                          ),
                         ),
                       ),
                     );
@@ -691,14 +725,35 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   Widget _progressSlider(VideoPlayerValue value) {
-    return Slider(
-      value: value.duration.inMilliseconds == 0 ? 0 : (value.position.inMilliseconds / value.duration.inMilliseconds).clamp(0.0, 1.0),
-      activeColor: VodColors.accent,
-      inactiveColor: Colors.white24,
-      onChanged: (ratio) {
-        _controller?.seekTo(Duration(milliseconds: (value.duration.inMilliseconds * ratio).round()));
-        _pokeControls();
-      },
+    // 拖动时滑块和轨道放大，松手恢复。
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: _scrubbing ? 1 : 0),
+      duration: VodMotion.duration(context, VodMotion.fast),
+      curve: VodMotion.curve,
+      builder: (context, t, child) => SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 3 + 2 * t,
+          thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6 + 4 * t),
+          overlayShape: RoundSliderOverlayShape(overlayRadius: 14 + 6 * t),
+        ),
+        child: child!,
+      ),
+      child: Slider(
+        value: value.duration.inMilliseconds == 0 ? 0 : (value.position.inMilliseconds / value.duration.inMilliseconds).clamp(0.0, 1.0),
+        activeColor: VodColors.accent,
+        inactiveColor: Colors.white24,
+        onChangeStart: (_) {
+          setState(() => _scrubbing = true);
+          _hideTimer?.cancel();
+        },
+        onChangeEnd: (_) {
+          setState(() => _scrubbing = false);
+          _pokeControls();
+        },
+        onChanged: (ratio) {
+          _controller?.seekTo(Duration(milliseconds: (value.duration.inMilliseconds * ratio).round()));
+        },
+      ),
     );
   }
 

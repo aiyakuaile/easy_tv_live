@@ -132,6 +132,9 @@ class MyApp extends StatelessWidget {
                   DpadBorderEffect(color: Colors.redAccent, width: 2.5, borderRadius: BorderRadius.all(Radius.circular(8))),
                 ],
                 scrollPadding: 24,
+                // 遥控焦点滚动平滑跟随，不瞬间跳过去。
+                scrollDuration: Duration(milliseconds: 300),
+                scrollCurve: Curves.easeOutCubic,
               ),
               debugOverlay: kDebugMode,
               child: MediaQuery(

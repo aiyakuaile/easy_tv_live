@@ -28,6 +28,14 @@ class _VodDetailPageState extends State<VodDetailPage> {
   int _currentEpisodeIndex = 0;
   bool _playerOpening = false;
   bool _descriptionExpanded = false;
+  final ScrollController _portraitScroll = ScrollController();
+  double _scrollOffset = 0;
+
+  @override
+  void dispose() {
+    _portraitScroll.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -45,7 +53,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     setState(() => _currentEpisodeIndex = episodeIndex);
     try {
       await Navigator.of(context).push(
-        MaterialPageRoute(
+        VodPageRoute(
           builder: (_) => VodPlayerPage(
             title: detail.title.isEmpty ? widget.item.title : detail.title,
             episodes: playlist.episodes,
@@ -87,7 +95,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
           future: _future,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: VodColors.accent));
+              return const VodSkeleton(sectionRows: true);
             }
             if (snapshot.hasError) {
               return VodEmptyState(
@@ -101,7 +109,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
             if (detail.playlists.isEmpty || detail.playlists.every((e) => e.episodes.isEmpty)) {
               return const VodEmptyState(icon: Icons.movie_outlined, message: '暂无可播放的集数');
             }
-            return form.isPortrait ? _buildPortrait(detail) : _buildLarge(detail, form);
+            return VodFadeSlideIn(child: form.isPortrait ? _buildPortrait(detail) : _buildLarge(detail, form));
           },
         ),
       ),
@@ -113,76 +121,101 @@ class _VodDetailPageState extends State<VodDetailPage> {
   Widget _buildPortrait(VodDetail detail) {
     final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
     final backdrop = detail.backdrop.isNotEmpty ? detail.backdrop : cover;
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 32),
-      children: [
-        if (backdrop.isNotEmpty)
-          Stack(
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Image.network(
-                  backdrop,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(color: VodColors.surfaceHigh),
-                ),
-              ),
-              const Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, VodColors.background],
-                      stops: [0.45, 1],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (cover.isNotEmpty)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.network(
-                        cover,
-                        width: 96,
-                        height: 136,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(width: 96, height: 136, color: VodColors.surfaceHigh),
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0 && (notification.metrics.pixels - _scrollOffset).abs() > 1) {
+          setState(() => _scrollOffset = notification.metrics.pixels);
+        }
+        return false;
+      },
+      child: ListView(
+        controller: _portraitScroll,
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          if (backdrop.isNotEmpty)
+            Stack(
+              children: [
+                AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: ClipRect(
+                    child: Transform.translate(
+                      // 头部图视差：滚动时背景图慢速跟随，下拉时轻微放大。
+                      offset: Offset(0, _scrollOffset.clamp(0, 240) * 0.32),
+                      child: Transform.scale(
+                        scale: 1 + (-_scrollOffset).clamp(0, 120) / 600,
+                        child: Image.network(
+                          backdrop,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(color: VodColors.surfaceHigh),
+                        ),
                       ),
                     ),
-                  const SizedBox(width: 14),
-                  Expanded(child: _titleAndMeta(detail, VodForm.phonePortrait)),
-                ],
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () => _play(detail, _currentEpisodeIndex),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: VodColors.accent,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                   ),
-                  icon: const Icon(Icons.play_arrow),
-                  label: Text(_playButtonLabel(detail)),
                 ),
-              ),
-              ..._detailSections(detail, VodForm.phonePortrait),
-            ],
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, VodColors.background],
+                        stops: [0.45, 1],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (cover.isNotEmpty)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.network(
+                          cover,
+                          width: 96,
+                          height: 136,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(width: 96, height: 136, color: VodColors.surfaceHigh),
+                        ),
+                      ),
+                    const SizedBox(width: 14),
+                    Expanded(child: _titleAndMeta(detail, VodForm.phonePortrait)),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: VodPressable(
+                    pressedScale: 0.97,
+                    child: FilledButton.icon(
+                      onPressed: () => _play(detail, _currentEpisodeIndex),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: VodColors.accent,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      ),
+                      icon: const Icon(Icons.play_arrow),
+                      label: AnimatedSwitcher(
+                        duration: VodMotion.duration(context, VodMotion.fast),
+                        child: Text(_playButtonLabel(detail), key: ValueKey(_playButtonLabel(detail))),
+                      ),
+                    ),
+                  ),
+                ),
+                ..._detailSections(detail, VodForm.phonePortrait),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -195,7 +228,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
       fit: StackFit.expand,
       children: [
         if (backdrop.isNotEmpty) ...[
-          Image.network(backdrop, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+          VodFadeSlideIn(
+            child: Image.network(backdrop, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+          ),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -233,6 +268,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
               SizedBox(width: form.isTv ? 44 : 28),
               Expanded(
                 child: ListView(
+                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                   padding: const EdgeInsets.only(bottom: 16),
                   children: [
                     _titleAndMeta(detail, form),
@@ -340,11 +376,16 @@ class _VodDetailPageState extends State<VodDetailPage> {
         const SizedBox(height: 24),
         VodSectionHeader(title: '简介'),
         const SizedBox(height: 10),
-        Text(
-          detail.description,
-          maxLines: form.isPortrait && !_descriptionExpanded ? 4 : null,
-          overflow: form.isPortrait && !_descriptionExpanded ? TextOverflow.ellipsis : null,
-          style: TextStyle(fontSize: form.isTv ? 17 : 15, color: VodColors.textSecondary, height: 1.65),
+        AnimatedSize(
+          duration: VodMotion.duration(context, VodMotion.normal),
+          curve: VodMotion.curve,
+          alignment: Alignment.topCenter,
+          child: Text(
+            detail.description,
+            maxLines: form.isPortrait && !_descriptionExpanded ? 4 : null,
+            overflow: form.isPortrait && !_descriptionExpanded ? TextOverflow.ellipsis : null,
+            style: TextStyle(fontSize: form.isTv ? 17 : 15, color: VodColors.textSecondary, height: 1.65),
+          ),
         ),
         if (form.isPortrait && detail.description.length > 90)
           TextButton(
@@ -360,6 +401,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
           height: form.isTv ? 104 : 88,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
             itemCount: detail.people.length,
             separatorBuilder: (_, _) => const SizedBox(width: 16),
             itemBuilder: (context, index) {
@@ -424,11 +466,19 @@ class _VodDetailPageState extends State<VodDetailPage> {
           height: form.isTv ? 300 : 216,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
             itemCount: detail.related.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, index) => SizedBox(
               width: form.isTv ? 164 : 118,
-              child: VodPosterCard(item: detail.related[index], onTap: () => openVodDetail(context, widget.session, detail.related[index])),
+              child: VodFadeSlideIn(
+                index: index,
+                id: 'related-${widget.session.info.id}-${detail.related[index].id}',
+                child: VodPosterCard(
+                  item: detail.related[index],
+                  onTap: () => openVodDetail(context, widget.session, detail.related[index]),
+                ),
+              ),
             ),
           ),
         ),
@@ -460,37 +510,44 @@ class _VodDetailPageState extends State<VodDetailPage> {
           return VodFocusShell(
             radius: 10,
             onTap: episode.locked ? null : () => _play(detail, index),
-            child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                color: current ? VodColors.accent : VodColors.surface,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: current ? VodColors.accent : VodColors.divider),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (episode.locked) const Icon(Icons.lock_outline, size: 14, color: VodColors.textSecondary),
-                  if (current && !episode.locked) const Icon(Icons.play_arrow, size: 16, color: Colors.white),
-                  Flexible(
-                    child: Text(
-                      episode.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: form.isTv ? 17 : 14,
-                        fontWeight: current ? FontWeight.w700 : FontWeight.normal,
-                        color: episode.locked
-                            ? VodColors.textSecondary.withValues(alpha: 0.55)
-                            : current
-                            ? Colors.white
-                            : VodColors.textPrimary,
+            child: AnimatedScale(
+              scale: current ? 1.04 : 1.0,
+              duration: VodMotion.duration(context, VodMotion.normal),
+              curve: VodMotion.curve,
+              child: AnimatedContainer(
+                duration: VodMotion.duration(context, VodMotion.normal),
+                curve: VodMotion.curve,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: current ? VodColors.accent : VodColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: current ? VodColors.accent : VodColors.divider),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (episode.locked) const Icon(Icons.lock_outline, size: 14, color: VodColors.textSecondary),
+                    if (current && !episode.locked) const Icon(Icons.play_arrow, size: 16, color: Colors.white),
+                    Flexible(
+                      child: Text(
+                        episode.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: form.isTv ? 17 : 14,
+                          fontWeight: current ? FontWeight.w700 : FontWeight.normal,
+                          color: episode.locked
+                              ? VodColors.textSecondary.withValues(alpha: 0.55)
+                              : current
+                              ? Colors.white
+                              : VodColors.textPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
