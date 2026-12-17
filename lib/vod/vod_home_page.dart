@@ -9,8 +9,17 @@ import 'vod_detail_page.dart';
 import 'vod_layout.dart';
 import 'vod_player_page.dart';
 
+/// 竖屏首页专用配色（深炭黑 + 红色主色），不影响横屏/TV 的全局配色。
+abstract final class _PortraitColors {
+  static const background = Color(0xFF121212);
+  static const accent = Color(0xFFE50914);
+  static const divider = Color(0xFF262626);
+  static const textSecondary = Color(0xFF9A9A9A);
+}
+
 /// 影视首页：激活影视订阅后显示。三种形态两套规则（见 [VodForm]）：
-/// 手机竖屏触摸优先（顶部栏 + 右上角设置、下拉刷新）；
+/// 手机竖屏触摸优先（文字源 Tab 即标题栏、搜索/设置固定在右侧、
+/// 栏目每行三张海报、下拉刷新）；
 /// 手机横屏 / 安卓 TV 大屏布局（左侧栏导航、遥控焦点）。
 /// 多仓顶部 Tab 切源，单仓直接进；按源能力动态显示入口。
 class VodHomePage extends StatefulWidget {
@@ -109,32 +118,18 @@ class _VodHomePageState extends State<VodHomePage> {
     final form = vodFormOf(context);
     final session = _session;
     return Scaffold(
-      backgroundColor: VodColors.background,
-      // 竖屏独有：顶部栏 + 右上角设置按钮（纯触摸，没有遥控操作）。
-      // 横屏/TV 不用顶部栏，设置在左侧栏底部，可遥控聚焦。
-      appBar: form.isPortrait
-          ? AppBar(
-              backgroundColor: VodColors.background,
-              surfaceTintColor: Colors.transparent,
-              titleSpacing: 16,
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('影视', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                  if (_currentSourceName.isNotEmpty)
-                    Text(_currentSourceName, style: const TextStyle(fontSize: 12, color: VodColors.textSecondary)),
-                ],
-              ),
-              actions: [IconButton(tooltip: '设置', onPressed: _openSettings, icon: const Icon(Icons.settings_outlined))],
-            )
-          : null,
+      backgroundColor: form.isPortrait ? _PortraitColors.background : VodColors.background,
+      // 竖屏没有应用标题栏：源名称文字 Tab 本身就是标题栏，
+      // 搜索/设置固定在 Tab 行右侧（纯触摸，没有遥控操作）。
+      // 横屏/TV 设置在左侧栏底部，可遥控聚焦。
       body: SafeArea(
-        top: !form.isPortrait,
         child: session != null && !_loading && _error == null
             ? _VodSourceView(
                 key: ValueKey(session.info.id + session.info.url),
                 session: session,
+                sources: _sources,
+                sourceIndex: _sourceIndex,
+                onSelectSource: _openSource,
                 sourceBar: _buildSourceBar(form),
                 onOpenSettings: _openSettings,
               )
@@ -143,10 +138,11 @@ class _VodHomePageState extends State<VodHomePage> {
     );
   }
 
-  /// 源 Tab：多仓横滑切换；单仓只显示源名（大屏）或不占位（竖屏，标题已显示）。
+  /// 大屏源 Tab：多仓横滑切换；单仓只显示源名。
+  /// 竖屏不用这里，源 Tab 在 [_PortraitTopBar] 里和搜索/设置同一行。
   Widget _buildSourceBar(VodForm form) {
+    if (form.isPortrait) return const SizedBox.shrink();
     if (_sources.length <= 1) {
-      if (form.isPortrait) return const SizedBox.shrink();
       return Padding(
         padding: EdgeInsets.fromLTRB(form.pagePadding, 20, form.pagePadding, 4),
         child: Row(
@@ -179,7 +175,7 @@ class _VodHomePageState extends State<VodHomePage> {
   }
 
   /// 无源 / 加载中 / 加载失败：设置入口在任何状态下都必须可达，
-  /// 否则切到影视会被困在首页。竖屏靠顶部栏，大屏靠左侧栏占位。
+  /// 否则切到影视会被困在首页。竖屏靠 Tab 行右侧图标，大屏靠左侧栏占位。
   Widget _buildPlaceholder(VodForm form) {
     final Widget content;
     if (_sources.isEmpty && !_loading) {
@@ -199,7 +195,15 @@ class _VodHomePageState extends State<VodHomePage> {
     } else {
       content = const Center(child: CircularProgressIndicator(color: VodColors.accent));
     }
-    if (form.isPortrait) return content;
+    if (form.isPortrait) {
+      // 加载/失败/无源时也保留源 Tab 行，设置始终可达；搜索此时不可用置灰。
+      return Column(
+        children: [
+          _PortraitTopBar(sources: _sources, sourceIndex: _sourceIndex, onSelectSource: _openSource, onOpenSettings: _openSettings),
+          Expanded(child: content),
+        ],
+      );
+    }
     return Row(
       children: [
         _VodRail(entries: const [], current: null, onSelect: (_) {}, onOpenSettings: _openSettings),
@@ -320,11 +324,157 @@ class _RailItem extends StatelessWidget {
   }
 }
 
+/// 竖屏顶部 Tab 行：源名称纯文字横排可横滑，选中白色大号加粗 +
+/// 下方短红色下划线，未选中灰色小一号；右侧固定搜索/设置图标，
+/// 不随 Tab 横滑。源有直播能力时，搜索左侧多一个直播图标入口，
+/// 不占用设计稿的 Tab 区，也不会把直播功能藏没。
+class _PortraitTopBar extends StatelessWidget {
+  final List<PluginSourceInfo> sources;
+  final int sourceIndex;
+  final ValueChanged<int> onSelectSource;
+  final VoidCallback onOpenSettings;
+  final VoidCallback? onSearch;
+  final bool searchSelected;
+  final VoidCallback? onLive;
+  final bool liveSelected;
+  final bool showLive;
+  const _PortraitTopBar({
+    required this.sources,
+    required this.sourceIndex,
+    required this.onSelectSource,
+    required this.onOpenSettings,
+    this.onSearch,
+    this.searchSelected = false,
+    this.onLive,
+    this.liveSelected = false,
+    this.showLive = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: _PortraitColors.background,
+        border: Border(bottom: BorderSide(color: _PortraitColors.divider, width: 0.5)),
+      ),
+      child: SizedBox(
+        height: 54,
+        child: Row(
+          children: [
+            Expanded(
+              child: sources.isEmpty
+                  ? const SizedBox.shrink()
+                  : ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(left: 12),
+                      itemCount: sources.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 22),
+                      itemBuilder: (context, index) => _PortraitSourceTab(
+                        title: sources[index].name,
+                        selected: index == sourceIndex,
+                        onTap: index == sourceIndex ? null : () => onSelectSource(index),
+                      ),
+                    ),
+            ),
+            if (showLive)
+              IconButton(
+                tooltip: '直播',
+                onPressed: onLive,
+                icon: Icon(Icons.live_tv_outlined, color: liveSelected ? _PortraitColors.accent : Colors.white),
+              ),
+            IconButton(
+              tooltip: '搜索',
+              onPressed: onSearch,
+              icon: Icon(
+                Icons.search,
+                color: onSearch == null
+                    ? _PortraitColors.textSecondary.withValues(alpha: 0.45)
+                    : searchSelected
+                    ? _PortraitColors.accent
+                    : Colors.white,
+              ),
+            ),
+            IconButton(
+              tooltip: '设置',
+              onPressed: onOpenSettings,
+              icon: const Icon(Icons.settings_outlined, color: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PortraitSourceTab extends StatelessWidget {
+  final String title;
+  final bool selected;
+  final VoidCallback? onTap;
+  const _PortraitSourceTab({required this.title, required this.selected, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      // 横滑列表宽度无界，先按文字固有宽度定宽，下划线才能取一半。
+      child: IntrinsicWidth(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 30,
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: selected ? 20 : 16,
+                    height: 1.1,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                    color: selected ? Colors.white : _PortraitColors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            // 下划线约为文字一半宽；未选中也占位，保证文字基线对齐。
+            FractionallySizedBox(
+              widthFactor: 0.5,
+              alignment: Alignment.centerLeft,
+              child: Container(
+                height: 3,
+                decoration: BoxDecoration(
+                  color: selected ? _PortraitColors.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            const SizedBox(height: 7),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _VodSourceView extends StatefulWidget {
   final VodSourceSession session;
+  final List<PluginSourceInfo> sources;
+  final int sourceIndex;
+  final ValueChanged<int> onSelectSource;
   final Widget sourceBar;
   final VoidCallback onOpenSettings;
-  const _VodSourceView({super.key, required this.session, required this.sourceBar, required this.onOpenSettings});
+  const _VodSourceView({
+    super.key,
+    required this.session,
+    required this.sources,
+    required this.sourceIndex,
+    required this.onSelectSource,
+    required this.sourceBar,
+    required this.onOpenSettings,
+  });
 
   @override
   State<_VodSourceView> createState() => _VodSourceViewState();
@@ -347,7 +497,7 @@ class _VodSourceViewState extends State<_VodSourceView> {
     _entry = _entries.firstOrNull;
   }
 
-  Widget _content() => switch (_entry) {
+  Widget _content([_VodEntry? entry]) => switch (entry ?? _entry) {
     _VodEntry.home => _HomeSectionsView(session: widget.session),
     _VodEntry.catalog => _CatalogView(session: widget.session),
     _VodEntry.search => _SearchView(session: widget.session),
@@ -355,34 +505,41 @@ class _VodSourceViewState extends State<_VodSourceView> {
     null => const VodEmptyState(icon: Icons.inbox_outlined, message: '该源没有可浏览的内容入口'),
   };
 
+  /// 竖屏默认落点：有首页进首页；没有首页的源退回分类/搜索/直播，
+  /// 避免去掉分类入口展示后这类源在竖屏无内容可看。
+  _VodEntry? get _portraitDefaultEntry {
+    for (final entry in [_VodEntry.home, _VodEntry.catalog, _VodEntry.search, _VodEntry.live]) {
+      if (_entries.contains(entry)) return entry;
+    }
+    return null;
+  }
+
+  void _togglePortraitEntry(_VodEntry entry) {
+    setState(() => _entry = _entry == entry ? _portraitDefaultEntry : entry);
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     if (form.isPortrait) {
-      // 竖屏：源 Tab + 入口 Tab 横滑，内容区触摸滚动、下拉刷新。
+      // 竖屏：文字源 Tab 即标题栏，默认首页内容；不展示分类入口，
+      // 搜索/直播收进 Tab 行右侧图标，再点一次回到默认内容。
+      // 横屏选过分类后转竖屏也回到首页（不改状态，转回去仍是分类）。
+      final effectiveEntry = _entry == _VodEntry.catalog && widget.session.hasHome ? _VodEntry.home : _entry;
       return Column(
         children: [
-          widget.sourceBar,
-          if (_entries.length > 1)
-            SizedBox(
-              height: 48,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                itemCount: _entries.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final entry = _entries[index];
-                  return VodChip(
-                    title: entry.label,
-                    icon: entry.icon,
-                    selected: entry == _entry,
-                    onTap: () => setState(() => _entry = entry),
-                  );
-                },
-              ),
-            ),
-          Expanded(child: _content()),
+          _PortraitTopBar(
+            sources: widget.sources,
+            sourceIndex: widget.sourceIndex,
+            onSelectSource: widget.onSelectSource,
+            onOpenSettings: widget.onOpenSettings,
+            onSearch: widget.session.hasSearch ? () => _togglePortraitEntry(_VodEntry.search) : null,
+            searchSelected: effectiveEntry == _VodEntry.search,
+            onLive: widget.session.hasLive ? () => _togglePortraitEntry(_VodEntry.live) : null,
+            liveSelected: effectiveEntry == _VodEntry.live,
+            showLive: widget.session.hasLive,
+          ),
+          Expanded(child: _content(effectiveEntry)),
         ],
       );
     }
@@ -430,11 +587,109 @@ class VodPosterCard extends StatelessWidget {
   final VodItem item;
   final VoidCallback onTap;
   final bool autofocus;
-  const VodPosterCard({super.key, required this.item, required this.onTap, this.autofocus = false});
+
+  /// 竖屏首页紧凑卡：海报严格 2:3、评分在右上角、更新标记在左下角。
+  /// 只用于竖屏首页栏目行，不改变横屏/TV 与搜索/分类网格的卡片。
+  final bool portraitHome;
+  const VodPosterCard({super.key, required this.item, required this.onTap, this.autofocus = false, this.portraitHome = false});
+
+  String get _portraitSubtitle {
+    if (item.subtitle.isNotEmpty) return item.subtitle;
+    final genre = item.tags.isNotEmpty ? item.tags.take(2).join(' / ') : item.typeLabel;
+    final parts = [if (item.year > 0) '${item.year}', genre, item.region].where((e) => e.isNotEmpty).toList();
+    if (parts.isNotEmpty) return parts.join(' · ');
+    return item.badge.isEmpty ? item.statusLabel : '';
+  }
+
+  String get _portraitBadge => item.badge.isNotEmpty ? item.badge : item.statusLabel;
 
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
+    if (portraitHome) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 2 / 3,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (item.cover.isNotEmpty)
+                      Image.network(item.cover, fit: BoxFit.cover, errorBuilder: (_, _, _) => const _CoverPlaceholder())
+                    else
+                      const _CoverPlaceholder(),
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 36,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Colors.transparent, Colors.black54],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (item.score > 0)
+                      Positioned(
+                        right: 5,
+                        top: 5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(5)),
+                          child: Text(
+                            item.score.toStringAsFixed(1),
+                            style: const TextStyle(fontSize: 11, height: 1.2, fontWeight: FontWeight.w700, color: Color(0xFFFFB020)),
+                          ),
+                        ),
+                      ),
+                    if (_portraitBadge.isNotEmpty)
+                      Positioned(
+                        left: 5,
+                        bottom: 5,
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 120),
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(5)),
+                          child: Text(
+                            _portraitBadge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10, height: 1.2, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.w500, color: Colors.white),
+            ),
+            if (_portraitSubtitle.isNotEmpty)
+              Text(
+                _portraitSubtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, height: 1.25, color: _PortraitColors.textSecondary),
+              ),
+          ],
+        ),
+      );
+    }
     return VodFocusShell(
       autofocus: autofocus,
       onTap: onTap,
@@ -635,6 +890,72 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
     Widget buildSections(List<VodSection> sections) {
       if (sections.isEmpty) {
         return VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh);
+      }
+      if (form.isPortrait) {
+        // 竖屏新设计：栏目纵向滚动，每栏只展示一行三张海报，
+        // 无轮播、无分类行、无「更多」；下拉刷新保留。
+        final visibleSections = sections.where((section) => section.items.isNotEmpty).toList();
+        if (visibleSections.isEmpty) {
+          return VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh);
+        }
+        return RefreshIndicator(
+          color: _PortraitColors.accent,
+          backgroundColor: const Color(0xFF1C1C1C),
+          onRefresh: _refresh,
+          child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
+            itemCount: visibleSections.length,
+            itemBuilder: (context, index) {
+              final section = visibleSections[index];
+              final items = section.items.take(3).toList();
+              return Padding(
+                padding: EdgeInsets.only(bottom: index == visibleSections.length - 1 ? 0 : 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 4,
+                          height: 18,
+                          decoration: BoxDecoration(color: _PortraitColors.accent, borderRadius: BorderRadius.circular(2)),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            section.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 18, height: 1.2, fontWeight: FontWeight.w700, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var i = 0; i < 3; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: i < items.length
+                                ? VodPosterCard(
+                                    item: items[i],
+                                    portraitHome: true,
+                                    onTap: () => openVodDetail(context, widget.session, items[i]),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
       }
       if (sections.length == 1) {
         return _PosterGrid(items: sections.first.items, session: widget.session, onRefresh: _refresh);
