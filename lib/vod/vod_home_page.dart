@@ -1,0 +1,1142 @@
+import 'package:dpad/dpad.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../plugin/plugin_models.dart';
+import '../router_keys.dart';
+import '../plugin/plugin_service.dart';
+import '../plugin/plugin_store.dart';
+import 'vod_detail_page.dart';
+import 'vod_layout.dart';
+import 'vod_player_page.dart';
+
+/// 影视首页：激活影视订阅后显示。三种形态两套规则（见 [VodForm]）：
+/// 手机竖屏触摸优先（顶部栏 + 右上角设置、下拉刷新）；
+/// 手机横屏 / 安卓 TV 大屏布局（左侧栏导航、遥控焦点）。
+/// 多仓顶部 Tab 切源，单仓直接进；按源能力动态显示入口。
+class VodHomePage extends StatefulWidget {
+  /// 当前激活的影视订阅地址，只显示这个订阅里开启的源。
+  final String subscriptionUrl;
+  const VodHomePage({super.key, required this.subscriptionUrl});
+
+  @override
+  State<VodHomePage> createState() => _VodHomePageState();
+}
+
+class _VodHomePageState extends State<VodHomePage> {
+  List<PluginSourceInfo> _sources = const [];
+  int _sourceIndex = 0;
+  VodSourceSession? _session;
+  bool _loading = true;
+  String? _error;
+  bool _settingsOpening = false;
+  int _sourceGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _initSources();
+  }
+
+  Future<void> _initSources() async {
+    final generation = ++_sourceGeneration;
+    // 先补齐成人标记再过滤，避免成人源未确认时漏出
+    await PluginStore.ensureSourceMeta();
+    if (!mounted || generation != _sourceGeneration) return;
+    _sources = PluginStore.allSources(subscriptionUrl: widget.subscriptionUrl);
+    if (_sources.isEmpty) {
+      final old = _session;
+      _session = null;
+      old?.dispose();
+      setState(() => _loading = false);
+    } else {
+      await _openSource(_sourceIndex.clamp(0, _sources.length - 1));
+    }
+  }
+
+  @override
+  void dispose() {
+    _sourceGeneration++;
+    _session?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openSource(int index) async {
+    final generation = ++_sourceGeneration;
+    setState(() {
+      _sourceIndex = index;
+      _loading = true;
+      _error = null;
+    });
+    final old = _session;
+    _session = null;
+    old?.dispose();
+    try {
+      final session = await VodSourceSession.open(_sources[index]);
+      if (!mounted || generation != _sourceGeneration) {
+        session.dispose();
+        return;
+      }
+      setState(() {
+        _session = session;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || generation != _sourceGeneration) return;
+      setState(() {
+        _loading = false;
+        _error = '源加载失败：$e';
+      });
+    }
+  }
+
+  Future<void> _openSettings() async {
+    if (_settingsOpening) return;
+    _settingsOpening = true;
+    try {
+      await Navigator.of(context).pushNamed(RouterKeys.setting);
+    } finally {
+      _settingsOpening = false;
+    }
+    if (!mounted) return;
+    // 设置里可能改了源开关、成人开关或激活订阅，回来后刷新源列表。
+    await _initSources();
+  }
+
+  String get _currentSourceName => _sources.isEmpty ? '' : _sources[_sourceIndex.clamp(0, _sources.length - 1)].name;
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    final session = _session;
+    return Scaffold(
+      backgroundColor: VodColors.background,
+      // 竖屏独有：顶部栏 + 右上角设置按钮（纯触摸，没有遥控操作）。
+      // 横屏/TV 不用顶部栏，设置在左侧栏底部，可遥控聚焦。
+      appBar: form.isPortrait
+          ? AppBar(
+              backgroundColor: VodColors.background,
+              surfaceTintColor: Colors.transparent,
+              titleSpacing: 16,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('影视', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                  if (_currentSourceName.isNotEmpty)
+                    Text(_currentSourceName, style: const TextStyle(fontSize: 12, color: VodColors.textSecondary)),
+                ],
+              ),
+              actions: [IconButton(tooltip: '设置', onPressed: _openSettings, icon: const Icon(Icons.settings_outlined))],
+            )
+          : null,
+      body: SafeArea(
+        top: !form.isPortrait,
+        child: session != null && !_loading && _error == null
+            ? _VodSourceView(
+                key: ValueKey(session.info.id + session.info.url),
+                session: session,
+                sourceBar: _buildSourceBar(form),
+                onOpenSettings: _openSettings,
+              )
+            : _buildPlaceholder(form),
+      ),
+    );
+  }
+
+  /// 源 Tab：多仓横滑切换；单仓只显示源名（大屏）或不占位（竖屏，标题已显示）。
+  Widget _buildSourceBar(VodForm form) {
+    if (_sources.length <= 1) {
+      if (form.isPortrait) return const SizedBox.shrink();
+      return Padding(
+        padding: EdgeInsets.fromLTRB(form.pagePadding, 20, form.pagePadding, 4),
+        child: Row(
+          children: [
+            const Icon(Icons.movie_creation_outlined, color: VodColors.accent, size: 26),
+            const SizedBox(width: 10),
+            Text(
+              _currentSourceName,
+              style: TextStyle(fontSize: form.isTv ? 26 : 20, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      );
+    }
+    return SizedBox(
+      height: form.isTv ? 72 : 56,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(form.pagePadding, form.isPortrait ? 4 : 16, form.pagePadding, 8),
+        itemCount: _sources.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, index) => VodChip(
+          title: _sources[index].name,
+          selected: index == _sourceIndex,
+          autofocus: !form.isPortrait && index == _sourceIndex,
+          onTap: index == _sourceIndex ? null : () => _openSource(index),
+        ),
+      ),
+    );
+  }
+
+  /// 无源 / 加载中 / 加载失败：设置入口在任何状态下都必须可达，
+  /// 否则切到影视会被困在首页。竖屏靠顶部栏，大屏靠左侧栏占位。
+  Widget _buildPlaceholder(VodForm form) {
+    final Widget content;
+    if (_sources.isEmpty && !_loading) {
+      content = VodEmptyState(
+        icon: Icons.movie_filter_outlined,
+        message: '这个订阅里没有开启的源\n到订阅页的源设置里开启，或打开成人内容开关',
+        actionLabel: '打开设置',
+        onAction: _openSettings,
+      );
+    } else if (_error != null) {
+      content = VodEmptyState(
+        icon: Icons.cloud_off_outlined,
+        message: _error!,
+        actionLabel: '重试',
+        onAction: () => _openSource(_sourceIndex),
+      );
+    } else {
+      content = const Center(child: CircularProgressIndicator(color: VodColors.accent));
+    }
+    if (form.isPortrait) return content;
+    return Row(
+      children: [
+        _VodRail(entries: const [], current: null, onSelect: (_) {}, onOpenSettings: _openSettings),
+        Expanded(child: content),
+      ],
+    );
+  }
+}
+
+enum _VodEntry { home, catalog, search, live }
+
+extension on _VodEntry {
+  String get label => switch (this) {
+    _VodEntry.home => '首页',
+    _VodEntry.catalog => '分类',
+    _VodEntry.search => '搜索',
+    _VodEntry.live => '直播',
+  };
+  IconData get icon => switch (this) {
+    _VodEntry.home => Icons.home_outlined,
+    _VodEntry.catalog => Icons.grid_view_outlined,
+    _VodEntry.search => Icons.search,
+    _VodEntry.live => Icons.live_tv_outlined,
+  };
+}
+
+/// 大屏左侧栏：入口导航 + 底部设置。竖屏不使用。
+class _VodRail extends StatelessWidget {
+  final List<_VodEntry> entries;
+  final _VodEntry? current;
+  final ValueChanged<_VodEntry> onSelect;
+  final VoidCallback onOpenSettings;
+  const _VodRail({required this.entries, required this.current, required this.onSelect, required this.onOpenSettings});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    final width = form.isTv ? 148.0 : 92.0;
+    return Container(
+      width: width,
+      decoration: const BoxDecoration(
+        color: VodColors.surface,
+        border: Border(right: BorderSide(color: VodColors.divider)),
+      ),
+      padding: EdgeInsets.symmetric(vertical: form.isTv ? 28 : 16, horizontal: 10),
+      child: Column(
+        children: [
+          Icon(Icons.movie_creation_outlined, color: VodColors.accent, size: form.isTv ? 34 : 26),
+          const SizedBox(height: 6),
+          Text(
+            '影视',
+            style: TextStyle(fontSize: form.isTv ? 20 : 15, fontWeight: FontWeight.w700),
+          ),
+          SizedBox(height: form.isTv ? 36 : 22),
+          for (final entry in entries)
+            _RailItem(
+              icon: entry.icon,
+              label: entry.label,
+              selected: entry == current,
+              autofocus: entry == current,
+              onTap: () => onSelect(entry),
+            ),
+          const Spacer(),
+          _RailItem(icon: Icons.settings_outlined, label: '设置', selected: false, autofocus: entries.isEmpty, onTap: onOpenSettings),
+        ],
+      ),
+    );
+  }
+}
+
+class _RailItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool autofocus;
+  final VoidCallback onTap;
+  const _RailItem({required this.icon, required this.label, required this.selected, this.autofocus = false, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DpadFocusable(
+        autofocus: autofocus,
+        tapToSelect: false,
+        semanticLabel: label,
+        onSelect: onTap,
+        builder: (context, state, child) => GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: EdgeInsets.symmetric(vertical: form.isTv ? 14 : 10),
+            decoration: BoxDecoration(
+              color: selected ? VodColors.accent : (state.focused ? VodColors.surfaceHigh : Colors.transparent),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
+            ),
+            child: Column(
+              children: [
+                Icon(icon, size: form.isTv ? 28 : 22, color: selected || state.focused ? Colors.white : VodColors.textSecondary),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: form.isTv ? 16 : 13,
+                    color: selected || state.focused ? Colors.white : VodColors.textSecondary,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        child: const SizedBox.shrink(),
+      ),
+    );
+  }
+}
+
+class _VodSourceView extends StatefulWidget {
+  final VodSourceSession session;
+  final Widget sourceBar;
+  final VoidCallback onOpenSettings;
+  const _VodSourceView({super.key, required this.session, required this.sourceBar, required this.onOpenSettings});
+
+  @override
+  State<_VodSourceView> createState() => _VodSourceViewState();
+}
+
+class _VodSourceViewState extends State<_VodSourceView> {
+  late final List<_VodEntry> _entries;
+  _VodEntry? _entry;
+
+  @override
+  void initState() {
+    super.initState();
+    final session = widget.session;
+    _entries = [
+      if (session.hasHome) _VodEntry.home,
+      if (session.hasCatalog) _VodEntry.catalog,
+      if (session.hasSearch) _VodEntry.search,
+      if (session.hasLive) _VodEntry.live,
+    ];
+    _entry = _entries.firstOrNull;
+  }
+
+  Widget _content() => switch (_entry) {
+    _VodEntry.home => _HomeSectionsView(session: widget.session),
+    _VodEntry.catalog => _CatalogView(session: widget.session),
+    _VodEntry.search => _SearchView(session: widget.session),
+    _VodEntry.live => _LiveView(session: widget.session),
+    null => const VodEmptyState(icon: Icons.inbox_outlined, message: '该源没有可浏览的内容入口'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    if (form.isPortrait) {
+      // 竖屏：源 Tab + 入口 Tab 横滑，内容区触摸滚动、下拉刷新。
+      return Column(
+        children: [
+          widget.sourceBar,
+          if (_entries.length > 1)
+            SizedBox(
+              height: 48,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                itemCount: _entries.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final entry = _entries[index];
+                  return VodChip(
+                    title: entry.label,
+                    icon: entry.icon,
+                    selected: entry == _entry,
+                    onTap: () => setState(() => _entry = entry),
+                  );
+                },
+              ),
+            ),
+          Expanded(child: _content()),
+        ],
+      );
+    }
+    // 横屏/TV：左侧栏导航，右侧源 Tab + 内容。
+    return Row(
+      children: [
+        _VodRail(
+          entries: _entries,
+          current: _entry,
+          onSelect: (entry) => setState(() => _entry = entry),
+          onOpenSettings: widget.onOpenSettings,
+        ),
+        Expanded(
+          child: Column(
+            children: [
+              widget.sourceBar,
+              Expanded(child: _content()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+bool _detailOpening = false;
+
+Future<void> openVodDetail(BuildContext context, VodSourceSession session, VodItem item) async {
+  if (_detailOpening) return;
+  _detailOpening = true;
+  try {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VodDetailPage(session: session, item: item),
+      ),
+    );
+  } finally {
+    _detailOpening = false;
+  }
+}
+
+/// 海报卡：圆角封面、评分角标、更新标记、标题与副标题。
+/// 竖屏纯触摸，大屏遥控聚焦放大描边。
+class VodPosterCard extends StatelessWidget {
+  final VodItem item;
+  final VoidCallback onTap;
+  final bool autofocus;
+  const VodPosterCard({super.key, required this.item, required this.onTap, this.autofocus = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return VodFocusShell(
+      autofocus: autofocus,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (item.cover.isNotEmpty)
+                    Image.network(item.cover, fit: BoxFit.cover, errorBuilder: (_, _, _) => const _CoverPlaceholder())
+                  else
+                    const _CoverPlaceholder(),
+                  // 底部渐变托住角标文字
+                  const Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 44,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black87],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (item.score > 0)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(6)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.star, size: 12, color: VodColors.score),
+                            const SizedBox(width: 2),
+                            Text(
+                              item.score.toStringAsFixed(1),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: VodColors.score),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (item.badge.isNotEmpty)
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: Text(item.badge, style: const TextStyle(fontSize: 11, color: Colors.white)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: form.isTv ? 17 : 14, fontWeight: FontWeight.w500),
+          ),
+          if (item.cardSubtitle.isNotEmpty)
+            Text(
+              item.cardSubtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: form.isTv ? 14 : 12, color: VodColors.textSecondary),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CoverPlaceholder extends StatelessWidget {
+  const _CoverPlaceholder();
+  @override
+  Widget build(BuildContext context) => Container(
+    color: VodColors.surfaceHigh,
+    child: const Icon(Icons.movie_outlined, size: 40, color: VodColors.textSecondary),
+  );
+}
+
+class _PosterGrid extends StatelessWidget {
+  final List<VodItem> items;
+  final VodSourceSession session;
+
+  /// 竖屏下拉刷新；大屏传 null（遥控没有下拉手势）。
+  final Future<void> Function()? onRefresh;
+
+  /// 加载更多（分页游标），null 表示没有下一页。
+  final VoidCallback? onLoadMore;
+  final bool loadingMore;
+  const _PosterGrid({required this.items, required this.session, this.onRefresh, this.onLoadMore, this.loadingMore = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    final width = MediaQuery.sizeOf(context).width;
+    Widget grid = GridView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(form.pagePadding, 12, form.pagePadding, 20),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: form.posterColumns(width),
+        crossAxisSpacing: form.isTv ? 20 : 12,
+        mainAxisSpacing: form.isTv ? 24 : 16,
+        childAspectRatio: 0.60,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) => VodPosterCard(
+        item: items[index],
+        autofocus: form.usesRemoteFocus && index == 0,
+        onTap: () => openVodDetail(context, session, items[index]),
+      ),
+    );
+    if (form.isPortrait && onRefresh != null) {
+      grid = RefreshIndicator(color: VodColors.accent, backgroundColor: VodColors.surface, onRefresh: onRefresh!, child: grid);
+    }
+    if (onLoadMore == null && !loadingMore) return grid;
+    return Column(
+      children: [
+        Expanded(child: grid),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: loadingMore
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent))
+              : VodChip(title: '加载更多', icon: Icons.expand_more, onTap: onLoadMore),
+        ),
+      ],
+    );
+  }
+}
+
+class _AsyncBody<T> extends StatelessWidget {
+  final Future<T> future;
+  final Widget Function(T data) builder;
+  final VoidCallback onRetry;
+  const _AsyncBody({required this.future, required this.builder, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<T>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator(color: VodColors.accent));
+        }
+        if (snapshot.hasError) {
+          return VodEmptyState(icon: Icons.cloud_off_outlined, message: '加载失败：${snapshot.error}', actionLabel: '重试', onAction: onRetry);
+        }
+        return builder(snapshot.data as T);
+      },
+    );
+  }
+}
+
+class _HomeSectionsView extends StatefulWidget {
+  final VodSourceSession session;
+  const _HomeSectionsView({required this.session});
+
+  @override
+  State<_HomeSectionsView> createState() => _HomeSectionsViewState();
+}
+
+class _HomeSectionsViewState extends State<_HomeSectionsView> {
+  late Future<List<VodSection>> _future;
+  List<VodSection>? _cached;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.session.homeSections();
+  }
+
+  Future<void> _refresh() async {
+    // 刷新时保留已有内容，不闪回加载圈；失败也保留旧内容。
+    try {
+      final sections = await widget.session.homeSections();
+      if (mounted) setState(() => _cached = sections);
+    } catch (_) {
+      if (_cached == null && mounted) {
+        setState(() => _future = widget.session.homeSections());
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    Widget buildSections(List<VodSection> sections) {
+      if (sections.isEmpty) {
+        return VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh);
+      }
+      if (sections.length == 1) {
+        return _PosterGrid(items: sections.first.items, session: widget.session, onRefresh: _refresh);
+      }
+      final railHeight = switch (form) {
+        VodForm.phonePortrait => 216.0,
+        VodForm.phoneLandscape => 248.0,
+        VodForm.tv => 316.0,
+      };
+      final cardWidth = switch (form) {
+        VodForm.phonePortrait => 118.0,
+        VodForm.phoneLandscape => 140.0,
+        VodForm.tv => 172.0,
+      };
+      Widget list = ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 24),
+        itemCount: sections.length,
+        itemBuilder: (context, index) {
+          final section = sections[index];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(form.pagePadding, 18, form.pagePadding, 12),
+                child: VodSectionHeader(title: section.title, count: section.items.length),
+              ),
+              SizedBox(
+                height: railHeight,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: form.pagePadding),
+                  itemCount: section.items.length,
+                  separatorBuilder: (_, _) => SizedBox(width: form.isTv ? 18 : 12),
+                  itemBuilder: (context, itemIndex) => SizedBox(
+                    width: cardWidth,
+                    child: VodPosterCard(
+                      item: section.items[itemIndex],
+                      autofocus: form.usesRemoteFocus && index == 0 && itemIndex == 0,
+                      onTap: () => openVodDetail(context, widget.session, section.items[itemIndex]),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+      // 下拉刷新是竖屏独有手势；大屏靠遥控切源/重进刷新。
+      if (form.isPortrait) {
+        list = RefreshIndicator(color: VodColors.accent, backgroundColor: VodColors.surface, onRefresh: _refresh, child: list);
+      }
+      return list;
+    }
+
+    final cached = _cached;
+    if (cached != null) return buildSections(cached);
+    return _AsyncBody<List<VodSection>>(
+      future: _future,
+      onRetry: _refresh,
+      builder: (sections) {
+        _cached = sections;
+        return buildSections(sections);
+      },
+    );
+  }
+}
+
+class _CatalogView extends StatefulWidget {
+  final VodSourceSession session;
+  const _CatalogView({required this.session});
+
+  @override
+  State<_CatalogView> createState() => _CatalogViewState();
+}
+
+class _CatalogViewState extends State<_CatalogView> {
+  late Future<List<VodCategory>> _categoriesFuture;
+  VodCategory? _category;
+  Future<void> _loadFuture = Future.value();
+  List<VodItem> _items = const [];
+  String? _next;
+  bool _loadingMore = false;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _categoriesFuture = widget.session.categories().then((categories) {
+      if (categories.isNotEmpty && mounted) {
+        _category = categories.first;
+        _loadFuture = _loadFirst(categories.first);
+      }
+      return categories;
+    });
+  }
+
+  Future<void> _loadFirst(VodCategory category) async {
+    final generation = ++_generation;
+    final page = await widget.session.catalogList(category.id);
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      _items = page.items;
+      _next = page.next;
+    });
+  }
+
+  Future<void> _refresh() async {
+    final category = _category;
+    if (category == null) return;
+    final future = _loadFirst(category);
+    setState(() => _loadFuture = future);
+    await future.catchError((_) {});
+  }
+
+  Future<void> _loadMore() async {
+    final category = _category;
+    final next = _next;
+    if (category == null || next == null || _loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.session.catalogList(category.id, cursor: next);
+      if (!mounted) return;
+      setState(() {
+        _items = [..._items, ...page.items];
+        _next = page.next;
+      });
+    } catch (_) {
+      // 加载更多失败保留已有内容，用户可再点一次
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return _AsyncBody<List<VodCategory>>(
+      future: _categoriesFuture,
+      onRetry: () => setState(() => _categoriesFuture = widget.session.categories()),
+      builder: (categories) {
+        if (categories.isEmpty) return const VodEmptyState(icon: Icons.grid_view_outlined, message: '暂无分类');
+        return Column(
+          children: [
+            SizedBox(
+              height: form.isTv ? 64 : 52,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsets.fromLTRB(form.pagePadding, 6, form.pagePadding, 6),
+                itemCount: categories.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (context, index) {
+                  final category = categories[index];
+                  return VodChip(
+                    title: category.label,
+                    selected: category.id == _category?.id,
+                    onTap: () => setState(() {
+                      _category = category;
+                      _items = const [];
+                      _next = null;
+                      _loadFuture = _loadFirst(category);
+                    }),
+                  );
+                },
+              ),
+            ),
+            Expanded(
+              child: _items.isNotEmpty
+                  ? _PosterGrid(
+                      items: _items,
+                      session: widget.session,
+                      onRefresh: _refresh,
+                      onLoadMore: _next == null ? null : _loadMore,
+                      loadingMore: _loadingMore,
+                    )
+                  : _AsyncBody<void>(
+                      future: _loadFuture,
+                      onRetry: _refresh,
+                      builder: (_) => _items.isEmpty
+                          ? VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh)
+                          : _PosterGrid(
+                              items: _items,
+                              session: widget.session,
+                              onRefresh: _refresh,
+                              onLoadMore: _next == null ? null : _loadMore,
+                              loadingMore: _loadingMore,
+                            ),
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SearchView extends StatefulWidget {
+  final VodSourceSession session;
+  const _SearchView({required this.session});
+
+  @override
+  State<_SearchView> createState() => _SearchViewState();
+}
+
+class _SearchViewState extends State<_SearchView> {
+  final TextEditingController _controller = TextEditingController();
+  Future<void>? _future;
+  List<VodItem> _items = const [];
+  String? _next;
+  bool _loadingMore = false;
+  String _query = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final query = _controller.text.trim();
+    if (query.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _query = query;
+      _items = const [];
+      _next = null;
+      _future = _searchFirst(query);
+    });
+  }
+
+  Future<void> _searchFirst(String query) async {
+    final page = await widget.session.search(query);
+    if (!mounted) return;
+    setState(() {
+      _items = page.items;
+      _next = page.next;
+    });
+  }
+
+  Future<void> _loadMore() async {
+    final next = _next;
+    if (next == null || _loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.session.search(_query, cursor: next);
+      if (!mounted) return;
+      setState(() {
+        _items = [..._items, ...page.items];
+        _next = page.next;
+      });
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(form.pagePadding, form.isPortrait ? 8 : 16, form.pagePadding, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  autofocus: form.isPortrait,
+                  style: TextStyle(fontSize: form.isTv ? 19 : 16),
+                  decoration: InputDecoration(
+                    hintText: '输入片名搜索',
+                    hintStyle: const TextStyle(color: VodColors.textSecondary),
+                    prefixIcon: const Icon(Icons.search, color: VodColors.textSecondary),
+                    filled: true,
+                    fillColor: VodColors.surface,
+                    contentPadding: EdgeInsets.symmetric(vertical: form.isTv ? 18 : 14),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: const BorderSide(color: VodColors.accent, width: 1.5),
+                    ),
+                  ),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _submit(),
+                ),
+              ),
+              const SizedBox(width: 12),
+              VodChip(title: '搜索', selected: true, onTap: _submit),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _future == null
+              ? const VodEmptyState(icon: Icons.search, message: '输入片名开始搜索')
+              : _AsyncBody<void>(
+                  future: _future!,
+                  onRetry: _submit,
+                  builder: (_) => _items.isEmpty
+                      ? const VodEmptyState(icon: Icons.search_off_outlined, message: '没有找到相关内容')
+                      : _PosterGrid(
+                          items: _items,
+                          session: widget.session,
+                          onLoadMore: _next == null ? null : _loadMore,
+                          loadingMore: _loadingMore,
+                        ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LiveView extends StatefulWidget {
+  final VodSourceSession session;
+  const _LiveView({required this.session});
+
+  @override
+  State<_LiveView> createState() => _LiveViewState();
+}
+
+class _LiveViewState extends State<_LiveView> {
+  bool _playerOpening = false;
+  late Future<List<VodLiveGroup>> _groupsFuture;
+  VodLiveGroup? _group;
+  Future<VodPage<VodLiveChannel>>? _channelsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _groupsFuture = widget.session
+        .liveGroups()
+        .then((groups) {
+          if (mounted) {
+            setState(() {
+              _group = groups.firstOrNull;
+              _channelsFuture = widget.session.liveChannels(groupId: _group?.id);
+            });
+          }
+          return groups;
+        })
+        .catchError((_) {
+          if (mounted) {
+            setState(() => _channelsFuture = widget.session.liveChannels());
+          }
+          return <VodLiveGroup>[];
+        });
+  }
+
+  Future<void> _playChannel(VodLiveChannel channel) async {
+    if (_playerOpening) return;
+    _playerOpening = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => VodPlayerPage(
+            title: channel.name,
+            episodes: [VodEpisode(id: channel.id, label: channel.name)],
+            initialIndex: 0,
+            isLive: true,
+            resolve: (_, serverId) => widget.session.resolveLive(channel.id, serverId: serverId),
+          ),
+        ),
+      );
+    } finally {
+      _playerOpening = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return _AsyncBody<List<VodLiveGroup>>(
+      future: _groupsFuture,
+      onRetry: () => setState(() => _groupsFuture = widget.session.liveGroups()),
+      builder: (groups) {
+        return Column(
+          children: [
+            if (groups.length > 1)
+              SizedBox(
+                height: form.isTv ? 64 : 52,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.fromLTRB(form.pagePadding, 6, form.pagePadding, 6),
+                  itemCount: groups.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    final group = groups[index];
+                    return VodChip(
+                      title: group.label,
+                      selected: group.id == _group?.id,
+                      onTap: () => setState(() {
+                        _group = group;
+                        _channelsFuture = widget.session.liveChannels(groupId: group.id);
+                      }),
+                    );
+                  },
+                ),
+              ),
+            Expanded(
+              child: _channelsFuture == null
+                  ? const SizedBox.shrink()
+                  : _AsyncBody<VodPage<VodLiveChannel>>(
+                      future: _channelsFuture!,
+                      onRetry: () => setState(() => _channelsFuture = widget.session.liveChannels(groupId: _group?.id)),
+                      builder: (page) {
+                        if (page.items.isEmpty) {
+                          return const VodEmptyState(icon: Icons.live_tv_outlined, message: '暂无频道');
+                        }
+                        // 竖屏频道列表（触摸），大屏频道卡网格（遥控聚焦）。
+                        if (form.isPortrait) {
+                          return ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                            itemCount: page.items.length,
+                            separatorBuilder: (_, _) => const Divider(height: 1, color: VodColors.divider),
+                            itemBuilder: (context, index) => _channelTile(page.items[index]),
+                          );
+                        }
+                        final width = MediaQuery.sizeOf(context).width;
+                        return GridView.builder(
+                          padding: EdgeInsets.fromLTRB(form.pagePadding, 12, form.pagePadding, 20),
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: form.isTv ? (width > 1500 ? 4 : 3) : 3,
+                            crossAxisSpacing: 16,
+                            mainAxisSpacing: 16,
+                            childAspectRatio: 2.6,
+                          ),
+                          itemCount: page.items.length,
+                          itemBuilder: (context, index) => VodFocusShell(
+                            autofocus: index == 0,
+                            radius: 14,
+                            onTap: () => _playChannel(page.items[index]),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 18),
+                              decoration: BoxDecoration(color: VodColors.surface, borderRadius: BorderRadius.circular(14)),
+                              child: Row(
+                                children: [
+                                  _channelLogo(page.items[index], 56, 40),
+                                  const SizedBox(width: 14),
+                                  Expanded(child: _channelTexts(page.items[index], form)),
+                                  const Icon(Icons.play_circle_outline, color: VodColors.accent),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _channelLogo(VodLiveChannel channel, double width, double height) {
+    if (channel.logo.isEmpty) return Icon(Icons.live_tv_outlined, size: height * 0.8, color: VodColors.textSecondary);
+    return Image.network(
+      channel.logo,
+      width: width,
+      height: height,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => Icon(Icons.live_tv_outlined, size: height * 0.8, color: VodColors.textSecondary),
+    );
+  }
+
+  Widget _channelTexts(VodLiveChannel channel, VodForm form) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          channel.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: form.isTv ? 19 : 16, fontWeight: FontWeight.w500),
+        ),
+        if (channel.now.isNotEmpty)
+          Text(
+            channel.now,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
+          ),
+      ],
+    );
+  }
+
+  Widget _channelTile(VodLiveChannel channel) {
+    return InkWell(
+      onTap: () => _playChannel(channel),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            _channelLogo(channel, 52, 36),
+            const SizedBox(width: 14),
+            Expanded(child: _channelTexts(channel, VodForm.phonePortrait)),
+            const Icon(Icons.play_circle_outline, color: VodColors.accent),
+          ],
+        ),
+      ),
+    );
+  }
+}

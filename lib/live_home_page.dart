@@ -78,14 +78,20 @@ class _LiveHomePageState extends State<LiveHomePage> {
     LogUtil.v('PlayVideo:【$entMsg】正在播放:$_sourceIndex::${_currentChannel!.toJson()}');
     try {
       if (_playerController != null) {
-        _playerController?.removeListener(_videoListener);
-        await _playerController?.pause();
-        if (_playerController!.value.isInitialized) {
-          await _playerController?.dispose();
-        }
+        final old = _playerController!;
         _playerController = null;
-        setState(() {});
+        old.removeListener(_videoListener);
+        // 未初始化完成的旧控制器也要释放，否则切台/切内核后它会成孤儿。
+        try {
+          unawaited(old.setVolume(0).catchError((_) {}));
+          await old.pause();
+        } catch (_) {}
+        try {
+          await old.dispose();
+        } catch (_) {}
+        if (mounted) setState(() {});
       }
+      if (generation != _playGeneration || !mounted) return;
       await Future.delayed(Duration.zero);
       LogUtil.v('检测User-Agent::::::${_channelListModel?.uaHint}');
       final httpHeader = <String, String>{};
@@ -112,8 +118,14 @@ class _LiveHomePageState extends State<LiveHomePage> {
           throw TimeoutException('Video initialization timeout', Duration(seconds: timeoutNum));
         },
       );
-      if (generation != _playGeneration) {
-        // 快速切台时旧播放器初始化完成已过期，直接释放避免串台/泄漏
+      if (generation != _playGeneration || !mounted) {
+        // 快速切台/切到影视首页时旧播放器初始化完成已过期，
+        // 直接释放避免串台、后台出声。
+        if (identical(_playerController, controller)) _playerController = null;
+        controller.removeListener(_videoListener);
+        try {
+          await controller.pause();
+        } catch (_) {}
         await controller.dispose();
         return;
       }
@@ -124,7 +136,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
         aspectRatio = _playerController?.value.aspectRatio ?? 16 / 9;
       });
     } catch (e) {
-      if (generation != _playGeneration) return;
+      if (generation != _playGeneration || !mounted) return;
       LogUtil.v('播放出错:::::$e');
       final handled = await _handlePlayFailure(e.toString());
       if (!handled && mounted) {
@@ -262,11 +274,19 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   @override
-  @override
   void dispose() {
+    // 切到影视首页时作废在途初始化，并先静音/暂停再释放；
+    // 只 dispose 的话，释放完成前声音还在，内核切换后还可能停不掉。
+    _playGeneration++;
     unawaited(WakelockPlus.disable());
-    _playerController?.removeListener(_videoListener);
-    unawaited(_playerController?.dispose() ?? Future.value());
+    final controller = _playerController;
+    _playerController = null;
+    if (controller != null) {
+      controller.removeListener(_videoListener);
+      unawaited(controller.setVolume(0).catchError((_) {}));
+      unawaited(controller.pause().catchError((_) {}));
+      unawaited(controller.dispose().catchError((_) {}));
+    }
     super.dispose();
   }
 
@@ -291,8 +311,13 @@ class _LiveHomePageState extends State<LiveHomePage> {
     } else {
       setState(() {
         _currentChannel = null;
-        _playerController?.dispose();
+        final old = _playerController;
         _playerController = null;
+        if (old != null) {
+          old.removeListener(_videoListener);
+          unawaited(old.pause().catchError((_) {}));
+          unawaited(old.dispose().catchError((_) {}));
+        }
         toastString = 'UNKNOWN';
       });
     }

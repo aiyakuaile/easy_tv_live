@@ -21,7 +21,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'generated/l10n.dart';
-import 'live_home_page.dart';
+import 'home_page.dart';
 import 'provider/download_provider.dart';
 import 'router_keys.dart';
 import 'setting/setting_page.dart';
@@ -119,8 +119,8 @@ class MyApp extends StatelessWidget {
           },
           debugShowCheckedModeBanner: false,
           home: Platform.isWindows || Platform.isLinux
-              ? const DragToResizeArea(child: DragToMoveArea(child: LiveHomePage()))
-              : const LiveHomePage(),
+              ? const DragToResizeArea(child: DragToMoveArea(child: HomePage()))
+              : const HomePage(),
           builder: (context, child) {
             // dpad 全局遥控焦点导航：包住 Navigator，路由/dialog/sheet 都覆盖。
             // 效果色显式给红（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。

@@ -9,7 +9,12 @@ class FocusCard extends StatefulWidget {
   final GestureTapCallback? onDelete;
   final GestureTapCallback? onUse;
   final ValueChanged<String>? onEdit;
-  const FocusCard({super.key, required this.model, required this.onDelete, this.onUse, this.onEdit});
+
+  /// 是否为当前首页真正激活的订阅。不能直接用 model.selected 判断：
+  /// 影视激活时，直播默认源的 selected 会保留，但它不是“使用中”。
+  final bool active;
+
+  const FocusCard({super.key, required this.model, required this.onDelete, this.onUse, this.onEdit, this.active = false});
 
   @override
   State<FocusCard> createState() => _FocusCardState();
@@ -43,7 +48,7 @@ class _FocusCardState extends State<FocusCard> {
     return Container(
       padding: const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
       decoration: BoxDecoration(
-        color: widget.model.selected == true ? Colors.redAccent.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
+        color: widget.active ? Colors.redAccent.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -135,7 +140,7 @@ class _FocusCardState extends State<FocusCard> {
                   },
                   child: Text(S.current.edit),
                 ),
-              if (widget.model.selected != true && widget.model.link != 'default')
+              if (!widget.active && widget.model.link != 'default')
                 TextButton(
                   onFocusChange: _onFocusChange,
                   onPressed: () async {
@@ -172,8 +177,8 @@ class _FocusCardState extends State<FocusCard> {
                 ),
               TextButton(
                 onFocusChange: _onFocusChange,
-                onPressed: widget.model.selected != true ? widget.onUse : () {},
-                child: Text(widget.model.selected == true ? S.current.inUse : S.current.setDefault),
+                onPressed: !widget.active ? widget.onUse : () {},
+                child: Text(widget.active ? S.current.inUse : S.current.setDefault),
               ),
             ],
           ),

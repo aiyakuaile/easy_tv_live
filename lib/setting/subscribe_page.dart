@@ -8,6 +8,8 @@ import 'package:easy_tv_live/util/http_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
+import 'package:easy_tv_live/plugin/plugin_models.dart';
+import 'package:easy_tv_live/plugin/plugin_store.dart';
 import 'package:easy_tv_live/widget/focus_card.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +38,7 @@ class _SubScribePageState extends State<SubScribePage> {
   AppLifecycleListener? _appLifecycleListener;
 
   List<SubScribeModel> _m3uList = <SubScribeModel>[];
+  List<PluginSubscription> _vodSubscriptions = <PluginSubscription>[];
 
   HttpServer? _server;
 
@@ -85,7 +88,7 @@ class _SubScribePageState extends State<SubScribePage> {
     final clipData = await Clipboard.getData(Clipboard.kTextPlain);
     if (!mounted) return;
     final clipText = clipData?.text;
-    if (clipText != null && clipText.startsWith('http') && !clipText.endsWith('.json')) {
+    if (clipText != null && clipText.startsWith('http')) {
       final res = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -222,8 +225,24 @@ class _SubScribePageState extends State<SubScribePage> {
 
   Future<void> _getData() async {
     final res = await M3uUtil.getLocalData();
+    // 旧数据可能有多条 selected（或一条都没有）。selected 只保留一条，
+    // 作为切回直播时的默认源；是否显示“使用中”另由激活状态决定。
+    if (res.isNotEmpty) {
+      final selectedIndex = res.indexWhere((element) => element.selected == true);
+      var changed = false;
+      for (var i = 0; i < res.length; i++) {
+        final shouldSelect = i == (selectedIndex < 0 ? 0 : selectedIndex);
+        if (res[i].selected != shouldSelect) {
+          res[i].selected = shouldSelect;
+          changed = true;
+        }
+      }
+      if (changed) await M3uUtil.saveLocalData(res);
+    }
+    if (!mounted) return;
     setState(() {
       _m3uList = res;
+      _vodSubscriptions = PluginStore.loadSubscriptions();
     });
   }
 
@@ -273,26 +292,29 @@ class _SubScribePageState extends State<SubScribePage> {
                     padding: const EdgeInsets.all(12),
                     controller: _scrollController,
                     itemBuilder: (context, index) {
+                      if (index >= _m3uList.length) {
+                        return _buildVodCard(_vodSubscriptions[index - _m3uList.length]);
+                      }
                       final model = _m3uList[index];
                       return Builder(
                         builder: (context) {
                           return FocusCard(
                             model: model,
+                            active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
                             onDelete: () async {
                               _m3uList.removeAt(index);
                               await M3uUtil.saveLocalData(_m3uList);
-                              setState(() {});
+                              await _getData();
                             },
                             onUse: () async {
                               for (var element in _m3uList) {
                                 element.selected = false;
                               }
-                              if (model.selected != true) {
-                                model.selected = true;
-                                await SpUtil.remove('m3u_cache');
-                                await M3uUtil.saveLocalData(_m3uList);
-                                setState(() {});
-                              }
+                              model.selected = true;
+                              await SpUtil.remove('m3u_cache');
+                              await M3uUtil.saveLocalData(_m3uList);
+                              await PluginStore.activateLive();
+                              setState(() {});
                             },
                             onEdit: (val) async {
                               model.link = val;
@@ -306,7 +328,7 @@ class _SubScribePageState extends State<SubScribePage> {
                     separatorBuilder: (context, index) {
                       return const SizedBox(height: 10);
                     },
-                    itemCount: _m3uList.length,
+                    itemCount: _m3uList.length + _vodSubscriptions.length,
                   ),
                 ),
                 if (widget.isTV || !EnvUtil.isMobile) const VerticalDivider(),
@@ -378,6 +400,136 @@ class _SubScribePageState extends State<SubScribePage> {
         ],
       ),
     );
+  }
+
+  /// 影视订阅卡片：和直播订阅同一个列表，带「影视」标签区分。
+  /// 点「启用」激活为首页，点「源设置」逐个开关里面的源。
+  Widget _buildVodCard(PluginSubscription subscription) {
+    final active = PluginStore.activeState.isVodActive(subscription.url);
+    final enabledCount = subscription.sources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
+    return Container(
+      padding: const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
+      decoration: BoxDecoration(
+        color: active ? Colors.redAccent.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                margin: const EdgeInsets.only(right: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(4)),
+                child: const Text('影视', style: TextStyle(color: Colors.white, fontSize: 12)),
+              ),
+              Expanded(
+                child: Text(subscription.name, style: const TextStyle(fontSize: 20), overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '$enabledCount/${subscription.sources.length} 个源开启 · ${subscription.url}',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 14),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Spacer(),
+              TextButton(onPressed: () => _showSourceSettings(subscription), child: const Text('源设置')),
+              TextButton(
+                onPressed: () async {
+                  await PluginStore.removeSubscription(subscription.url);
+                  await _getData();
+                },
+                child: Text(S.current.delete),
+              ),
+              TextButton(
+                onPressed: active
+                    ? () {}
+                    : () async {
+                        await PluginStore.activateVod(subscription.url);
+                        setState(() {});
+                        EasyLoading.showToast('已切换到影视首页');
+                      },
+                child: Text(active ? S.current.inUse : S.current.setDefault),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 源设置：逐个开启/关闭订阅里的源，成人源受成人开关叠加控制。
+  Future<void> _showSourceSettings(PluginSubscription subscription) async {
+    await PluginStore.ensureSourceMeta();
+    if (!mounted) return;
+    final fresh = PluginStore.loadSubscriptions().where((e) => e.url == subscription.url).firstOrNull ?? subscription;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(10))),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AppBar(
+                    elevation: 0,
+                    backgroundColor: Colors.transparent,
+                    title: Text('${fresh.name} · 源设置'),
+                    centerTitle: true,
+                    automaticallyImplyLeading: false,
+                  ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: fresh.sources.length,
+                      itemBuilder: (context, index) {
+                        final source = fresh.sources[index];
+                        final hiddenByMature = !PluginStore.showMature && (source.mature || !source.matureKnown);
+                        return SwitchListTile(
+                          title: Row(
+                            children: [
+                              Expanded(child: Text(source.name, overflow: TextOverflow.ellipsis)),
+                              if (source.mature)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(4)),
+                                  child: const Text('成人', style: TextStyle(color: Colors.white, fontSize: 11)),
+                                ),
+                            ],
+                          ),
+                          subtitle: hiddenByMature ? const Text('成人内容开关关闭时不显示') : null,
+                          value: PluginStore.isSourceEnabled(fresh.url, source.id),
+                          onChanged: (value) async {
+                            await PluginStore.setSourceEnabled(fresh.url, source.id, value);
+                            setSheetState(() {});
+                            setState(() {});
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                  SizedBox(height: MediaQuery.of(context).padding.bottom + 12),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    await _getData();
   }
 
   Future<void> _addLocalM3u() async {
@@ -478,6 +630,18 @@ class _SubScribePageState extends State<SubScribePage> {
 
   Future<void> _pareUrl(String res) async {
     LogUtil.v('添加网络订阅源::::：$res');
+    // 同一个添加入口自动识别：影视订阅（插件列表/单个插件）打影视标签，
+    // 其余按直播订阅处理。
+    if (res.startsWith('http')) {
+      EasyLoading.show(status: '正在识别订阅');
+      final isVod = await PluginStore.tryAddVodSubscription(res);
+      EasyLoading.dismiss();
+      if (isVod) {
+        EasyLoading.showSuccess('已添加影视订阅');
+        await _getData();
+        return;
+      }
+    }
     final hasIndex = _m3uList.indexWhere((element) => element.link == res);
     LogUtil.v('添加:hasIndex:::：$hasIndex');
     if (hasIndex != -1) {

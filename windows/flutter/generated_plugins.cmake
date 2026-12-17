@@ -3,6 +3,7 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  flutter_qjs_next
   flutter_volume_controller
   fvp
   screen_brightness_windows

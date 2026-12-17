@@ -2,6 +2,7 @@ import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:easy_tv_live/plugin/plugin_store.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -79,6 +80,16 @@ class _SettingPageState extends State<SettingPage> {
               },
             ),
           ],
+          SwitchListTile(
+            title: const Text('显示成人内容源'),
+            subtitle: const Text('默认隐藏标记为成人内容的影视源'),
+            value: PluginStore.showMature,
+            onChanged: (value) async {
+              await PluginStore.setShowMature(value);
+              PluginStore.activeNotifier.value++;
+              setState(() {});
+            },
+          ),
           ListTile(
             title: Text(S.current.homePage),
             leading: const Icon(Icons.home_filled),
