@@ -61,6 +61,9 @@ class VodChip extends StatelessWidget {
   final bool enabled;
   final IconData? icon;
   final VoidCallback? onTap;
+
+  /// 大屏遥控焦点变化回调（源 Tab 居中滚动用）；竖屏不触发。
+  final ValueChanged<bool>? onFocusChange;
   const VodChip({
     super.key,
     required this.title,
@@ -69,6 +72,7 @@ class VodChip extends StatelessWidget {
     this.enabled = true,
     this.icon,
     this.onTap,
+    this.onFocusChange,
   });
 
   @override
@@ -119,6 +123,7 @@ class VodChip extends StatelessWidget {
     return DpadFocusable(
       autofocus: autofocus,
       tapToSelect: false,
+      onFocusChange: onFocusChange,
       onSelect: enabled ? onTap : null,
       builder: (context, state, child) => GestureDetector(onTap: enabled ? onTap : null, child: chip(state.focused)),
       child: GestureDetector(onTap: enabled ? onTap : null, child: chip(false)),

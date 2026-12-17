@@ -17,6 +17,37 @@ abstract final class _PortraitColors {
   static const textSecondary = Color(0xFF9A9A9A);
 }
 
+/// 量文字宽度（Tab 居中滚动要算每个 Tab 的位置，列表是懒构建的，
+/// 不能靠找已构建的 Tab 位置，远处的 Tab 还没建出来）。
+double _measureTextWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  return painter.width;
+}
+
+/// Tab 居中滚动：算出第 index 个 Tab 居中时的滚动偏移，
+/// 首尾滚到头即可（clamp 到可滚动范围，不强求居中）。
+double _centeredTabOffset({
+  required List<double> widths,
+  required int index,
+  required double viewportWidth,
+  required double leadingPadding,
+  required double spacing,
+  required double maxScrollExtent,
+}) {
+  if (index < 0 || index >= widths.length || viewportWidth <= 0) return 0;
+  var left = leadingPadding;
+  for (var i = 0; i < index; i++) {
+    left += widths[i] + spacing;
+  }
+  final target = left + widths[index] / 2 - viewportWidth / 2;
+  return target.clamp(0.0, maxScrollExtent < 0 ? 0.0 : maxScrollExtent);
+}
+
 /// 影视首页：激活影视订阅后显示。三种形态两套规则（见 [VodForm]）：
 /// 手机竖屏触摸优先（文字源 Tab 即标题栏、搜索/设置固定在右侧、
 /// 栏目每行三张海报、下拉刷新）；
@@ -157,21 +188,7 @@ class _VodHomePageState extends State<VodHomePage> {
         ),
       );
     }
-    return SizedBox(
-      height: form.isTv ? 72 : 56,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(form.pagePadding, form.isPortrait ? 4 : 16, form.pagePadding, 8),
-        itemCount: _sources.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 10),
-        itemBuilder: (context, index) => VodChip(
-          title: _sources[index].name,
-          selected: index == _sourceIndex,
-          autofocus: !form.isPortrait && index == _sourceIndex,
-          onTap: index == _sourceIndex ? null : () => _openSource(index),
-        ),
-      ),
-    );
+    return _LargeSourceBar(sources: _sources, sourceIndex: _sourceIndex, form: form, onSelectSource: _openSource);
   }
 
   /// 无源 / 加载中 / 加载失败：设置入口在任何状态下都必须可达，
@@ -228,6 +245,111 @@ extension on _VodEntry {
     _VodEntry.search => Icons.search,
     _VodEntry.live => Icons.live_tv_outlined,
   };
+}
+
+/// 大屏源 Tab：横滑胶囊，选中/聚焦的 Tab 自动滚动居中，
+/// 遥控左右移动焦点时 Tab 始终在可视区中间附近，不会跑出屏幕。
+class _LargeSourceBar extends StatefulWidget {
+  final List<PluginSourceInfo> sources;
+  final int sourceIndex;
+  final VodForm form;
+  final ValueChanged<int> onSelectSource;
+  const _LargeSourceBar({required this.sources, required this.sourceIndex, required this.form, required this.onSelectSource});
+
+  @override
+  State<_LargeSourceBar> createState() => _LargeSourceBarState();
+}
+
+class _LargeSourceBarState extends State<_LargeSourceBar> {
+  // 切源时首页会经历加载占位、源 Tab 栏重建，偏移存静态变量，
+  // 重建后从原位置开始，不会先闪回最左边再滚过来。
+  static double _savedOffset = 0;
+
+  late final ScrollController _scroll = ScrollController(initialScrollOffset: _savedOffset);
+  double _viewportWidth = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      if (_scroll.hasClients) _savedOffset = _scroll.offset;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: false));
+  }
+
+  @override
+  void didUpdateWidget(_LargeSourceBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sourceIndex != widget.sourceIndex || oldWidget.sources.length != widget.sources.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _center(int index, {required bool animate}) {
+    if (!mounted || !_scroll.hasClients || _viewportWidth <= 0) return;
+    final form = widget.form;
+    final widths = [
+      for (var i = 0; i < widget.sources.length; i++)
+        _measureTextWidth(
+              context,
+              widget.sources[i].name,
+              TextStyle(fontSize: form.isTv ? 17 : 14, fontWeight: i == index ? FontWeight.w600 : FontWeight.normal),
+            ) +
+            (form.isTv ? 22 : 16) * 2 +
+            2,
+    ];
+    final target = _centeredTabOffset(
+      widths: widths,
+      index: index,
+      viewportWidth: _viewportWidth,
+      leadingPadding: form.pagePadding,
+      spacing: 10,
+      maxScrollExtent: _scroll.position.maxScrollExtent,
+    );
+    if (animate) {
+      _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = widget.form;
+    return SizedBox(
+      height: form.isTv ? 72 : 56,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _viewportWidth = constraints.maxWidth;
+          return ListView.separated(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.fromLTRB(form.pagePadding, 16, form.pagePadding, 8),
+            itemCount: widget.sources.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (context, index) => VodChip(
+              title: widget.sources[index].name,
+              selected: index == widget.sourceIndex,
+              autofocus: index == widget.sourceIndex,
+              onFocusChange: (focused) {
+                if (focused) _center(index, animate: true);
+              },
+              onTap: () {
+                _center(index, animate: true);
+                if (index != widget.sourceIndex) widget.onSelectSource(index);
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// 大屏左侧栏：入口导航 + 底部设置。竖屏不使用。
@@ -328,7 +450,7 @@ class _RailItem extends StatelessWidget {
 /// 下方短红色下划线，未选中灰色小一号；右侧固定搜索/设置图标，
 /// 不随 Tab 横滑。源有直播能力时，搜索左侧多一个直播图标入口，
 /// 不占用设计稿的 Tab 区，也不会把直播功能藏没。
-class _PortraitTopBar extends StatelessWidget {
+class _PortraitTopBar extends StatefulWidget {
   final List<PluginSourceInfo> sources;
   final int sourceIndex;
   final ValueChanged<int> onSelectSource;
@@ -351,7 +473,79 @@ class _PortraitTopBar extends StatelessWidget {
   });
 
   @override
+  State<_PortraitTopBar> createState() => _PortraitTopBarState();
+}
+
+class _PortraitTopBarState extends State<_PortraitTopBar> {
+  // 切源时首页会经历加载占位、Tab 行重建，偏移存静态变量，
+  // 重建后从原位置开始，不会先闪回最左边再滚过来。
+  static double _savedOffset = 0;
+
+  late final ScrollController _scroll = ScrollController(initialScrollOffset: _savedOffset);
+
+  /// Tab 可视区宽度（不含右侧固定的直播/搜索/设置图标），居中按这个算。
+  double _viewportWidth = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      if (_scroll.hasClients) _savedOffset = _scroll.offset;
+    });
+    // 初始选中（或重建后）直接定位到选中 Tab 居中，不播动画。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: false));
+  }
+
+  @override
+  void didUpdateWidget(_PortraitTopBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 程序化切换源（设置返回刷新、外部改选中）也要滚到选中项。
+    if (oldWidget.sourceIndex != widget.sourceIndex || oldWidget.sources.length != widget.sources.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _center(int index, {required bool animate}) {
+    if (!mounted || !_scroll.hasClients || _viewportWidth <= 0) return;
+    // 选中 Tab 字号更大，按切换后的字号算宽度，居中才准。
+    final widths = [
+      for (var i = 0; i < widget.sources.length; i++)
+        _measureTextWidth(
+          context,
+          widget.sources[i].name,
+          TextStyle(fontSize: i == index ? 20 : 16, height: 1.1, fontWeight: i == index ? FontWeight.w700 : FontWeight.w400),
+        ),
+    ];
+    final target = _centeredTabOffset(
+      widths: widths,
+      index: index,
+      viewportWidth: _viewportWidth,
+      leadingPadding: 12,
+      spacing: 22,
+      maxScrollExtent: _scroll.position.maxScrollExtent,
+    );
+    if (animate) {
+      _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  void _tapTab(int index) {
+    // 主流频道栏交互：点哪个 Tab，哪个就平滑滚到中间。
+    _center(index, animate: true);
+    if (index != widget.sourceIndex) widget.onSelectSource(index);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final sources = widget.sources;
     return DecoratedBox(
       decoration: const BoxDecoration(
         color: _PortraitColors.background,
@@ -364,39 +558,45 @@ class _PortraitTopBar extends StatelessWidget {
             Expanded(
               child: sources.isEmpty
                   ? const SizedBox.shrink()
-                  : ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.only(left: 12),
-                      itemCount: sources.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 22),
-                      itemBuilder: (context, index) => _PortraitSourceTab(
-                        title: sources[index].name,
-                        selected: index == sourceIndex,
-                        onTap: index == sourceIndex ? null : () => onSelectSource(index),
-                      ),
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        _viewportWidth = constraints.maxWidth;
+                        return ListView.separated(
+                          controller: _scroll,
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.only(left: 12),
+                          itemCount: sources.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 22),
+                          itemBuilder: (context, index) => _PortraitSourceTab(
+                            title: sources[index].name,
+                            selected: index == widget.sourceIndex,
+                            onTap: () => _tapTab(index),
+                          ),
+                        );
+                      },
                     ),
             ),
-            if (showLive)
+            if (widget.showLive)
               IconButton(
                 tooltip: '直播',
-                onPressed: onLive,
-                icon: Icon(Icons.live_tv_outlined, color: liveSelected ? _PortraitColors.accent : Colors.white),
+                onPressed: widget.onLive,
+                icon: Icon(Icons.live_tv_outlined, color: widget.liveSelected ? _PortraitColors.accent : Colors.white),
               ),
             IconButton(
               tooltip: '搜索',
-              onPressed: onSearch,
+              onPressed: widget.onSearch,
               icon: Icon(
                 Icons.search,
-                color: onSearch == null
+                color: widget.onSearch == null
                     ? _PortraitColors.textSecondary.withValues(alpha: 0.45)
-                    : searchSelected
+                    : widget.searchSelected
                     ? _PortraitColors.accent
                     : Colors.white,
               ),
             ),
             IconButton(
               tooltip: '设置',
-              onPressed: onOpenSettings,
+              onPressed: widget.onOpenSettings,
               icon: const Icon(Icons.settings_outlined, color: Colors.white),
             ),
           ],

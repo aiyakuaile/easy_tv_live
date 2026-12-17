@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:dpad/dpad.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../plugin/plugin_models.dart';
+import '../util/env_util.dart';
 import '../util/log_util.dart';
 import '../util/player_kernel_util.dart';
 import 'media_proxy.dart';
@@ -70,6 +72,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 最后一集播完，停住并提示。
   bool _ended = false;
   bool _usingFvp = false;
+
+  /// 手机全屏（强制横屏 + 沉浸式）。和直播手机端同一套规则：
+  /// 竖屏点全屏锁横屏并隐藏系统栏，横屏点退出回竖屏并恢复系统栏，
+  /// 离开播放页恢复自动方向。安卓 TV 本来就是全屏，不显示按钮。
+  bool _fullscreen = false;
+  bool get _showFullscreenButton => EnvUtil.isMobile && !EnvUtil.isTV();
   bool _errorRetried = false;
   final MediaProxy _proxy = MediaProxy();
 
@@ -103,6 +111,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 且新页面若已切换播放内核，旧控制器的释放会落到另一套实现上，
   /// 旧播放器就成了后台孤儿继续播。
   void _shutdown() {
+    _restoreOrientation();
     if (_stopped && _controller == null) {
       _releasePageToken();
       return;
@@ -318,6 +327,42 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         _error = '播放失败（${_usingFvp ? 'fvp' : '原生'}内核）：$e\n${_streamInfo()}';
       });
     }
+  }
+
+  void _enterFullscreen() {
+    setState(() => _fullscreen = true);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _pokeControls();
+  }
+
+  void _exitFullscreen() {
+    setState(() => _fullscreen = false);
+    // 退出全屏回竖屏（和直播横屏按钮一致）；自动方向在离开播放页时恢复，
+    // 否则手机还横着拿时立刻又转回横屏，退出等于没退。
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _pokeControls();
+  }
+
+  /// 离开播放页恢复自动方向和系统栏，不能把整个应用锁在横屏/竖屏。
+  void _restoreOrientation() {
+    // 重复叠出的第二个播放页不拥有播放，也没改过方向，不能动第一个页面的全屏状态。
+    if (!_showFullscreenButton || (!_ownsPlayback && !_fullscreen)) return;
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  Widget _fullscreenButton() {
+    return IconButton(
+      tooltip: _fullscreen ? '退出全屏' : '全屏',
+      onPressed: _fullscreen ? _exitFullscreen : _enterFullscreen,
+      icon: Icon(_fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+    );
   }
 
   void _togglePlay() {
@@ -572,6 +617,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                         icon: const Icon(Icons.swap_horiz, color: Colors.white),
                         label: Text('线路 ${_servers.length}', style: const TextStyle(color: Colors.white)),
                       ),
+                    if (_showFullscreenButton) _fullscreenButton(),
                   ],
                 ),
               ],
@@ -708,11 +754,20 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     ],
                   ),
                 const SizedBox(height: 6),
-                Text(
-                  widget.isLive
-                      ? (_servers.length > 1 ? '直播 · 左右切换线路（${_servers.length} 条）· 确认暂停/继续' : '直播 · 确认暂停/继续')
-                      : '左右快退/快进 10 秒 · 确认暂停/继续 · 上下切集 · 播完自动下一集',
-                  style: TextStyle(fontSize: form.isTv ? 16 : 12, color: Colors.white54),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.isLive
+                            ? (_servers.length > 1 ? '直播 · 左右切换线路（${_servers.length} 条）· 确认暂停/继续' : '直播 · 确认暂停/继续')
+                            : '左右快退/快进 10 秒 · 确认暂停/继续 · 上下切集 · 播完自动下一集',
+                        style: TextStyle(fontSize: form.isTv ? 16 : 12, color: Colors.white54),
+                      ),
+                    ),
+                    // 手机横屏（自己转屏或点全屏进来）显示全屏/退出全屏，
+                    // 状态与竖屏按钮一致；安卓 TV 不显示。
+                    if (!form.isTv && _showFullscreenButton) _fullscreenButton(),
+                  ],
                 ),
               ],
             ),
