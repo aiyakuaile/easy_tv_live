@@ -373,9 +373,8 @@
   "setPlaybackNetwork": "Playback & Network",
   "setRemoteConfig": "Remote Config",
   "setDataProxy": "Data Proxy",
-  "setDataProxySubtitle": "Faster access to GitHub resources; Auto mode races multiple routes",
-  "setAuto": "Auto",
-  "setDirect": "Direct",
+  "setDataProxySubtitle": "Off by default; select a route manually for GitHub resources",
+  "setDirect": "Off (Direct)",
   "setUpdate": "Updates",
   "setAutoUpdate": "Auto Update",
   "setAutoUpdateSubtitle": "Automatically download and install new versions when available",
@@ -386,14 +385,7 @@
   "setShowAdultSourcesSubtitle": "VOD sources marked as adult content are hidden by default",
   "setBack": "Back",
   "setProxyTesting": "Testing…",
-  "setAutoRecommended": "Auto (Recommended)",
   "setManualSelectRoute": "Select a route manually",
-  "setJsDelivrNote": "jsDelivr {status}; in Auto mode it is used for small files such as version info and fonts",
-  "@setJsDelivrNote": {
-    "placeholders": {
-      "status": {}
-    }
-  },
   "setThemeColor": "Theme Color",
   "setThemeColorName": "Theme Color {name}",
   "@setThemeColorName": {
@@ -502,7 +494,6 @@
       "route": {}
     }
   },
-  "allRoutesUnavailable": "All routes are unavailable",
   "routeHtmlErrorPage": "The route returned an HTML error page",
   "downloadInterrupted": "Download interrupted {received}/{total}",
   "@downloadInterrupted": {

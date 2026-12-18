@@ -49,7 +49,7 @@ class EnvUtil {
   }
 
   static String sourceDownloadHost() {
-    // 原始 GitHub 地址，实际请求时由 GithubProxy 按数据代理模式展开线路。
+    // 原始 GitHub 地址，实际请求时由 GithubProxy 按数据代理设置改写线路。
     return 'https://github.com/aiyakuaile/easy_tv_live/releases/download';
   }
 

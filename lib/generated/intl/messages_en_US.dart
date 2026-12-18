@@ -36,7 +36,6 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m13(error) => "Failed to load plugin: ${error}";
   static String m14(address) => "Push URL: ${address}";
   static String m15(route) => "Route ${route} returned invalid content";
-  static String m17(status) => "jsDelivr ${status}; in Auto mode it is used for small files such as version info and fonts";
   static String m18(name) => "${name} · Source Settings";
   static String m19(enabled, total, url) => "${enabled}/${total} sources enabled · ${url}";
   static String m20(name) => "Theme Color ${name}";
@@ -83,7 +82,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "addSourceHeading": m0,
     "aesDecryptFailed": m1,
     "aesEncryptFailed": m2,
-    "allRoutesUnavailable": MessageLookupByLibrary.simpleMessage("All routes are unavailable"),
     "appName": MessageLookupByLibrary.simpleMessage("EasyTV"),
     "checkUpdate": MessageLookupByLibrary.simpleMessage("Check for Updates"),
     "createTime": MessageLookupByLibrary.simpleMessage("Created"),
@@ -176,8 +174,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setAppearance": MessageLookupByLibrary.simpleMessage("Appearance"),
     "setApplyConfigSuccess": MessageLookupByLibrary.simpleMessage("Configuration applied successfully"),
     "setApplyRemoteConfig": MessageLookupByLibrary.simpleMessage("Apply Remote Config"),
-    "setAuto": MessageLookupByLibrary.simpleMessage("Auto"),
-    "setAutoRecommended": MessageLookupByLibrary.simpleMessage("Auto (Recommended)"),
     "setAutoUpdate": MessageLookupByLibrary.simpleMessage("Auto Update"),
     "setAutoUpdateSubtitle": MessageLookupByLibrary.simpleMessage("Automatically download and install new versions when available"),
     "setBack": MessageLookupByLibrary.simpleMessage("Back"),
@@ -187,7 +183,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setConnectionDisconnected": MessageLookupByLibrary.simpleMessage("Connection disconnected"),
     "setConnectionFailed": MessageLookupByLibrary.simpleMessage("Connection failed"),
     "setDataProxy": MessageLookupByLibrary.simpleMessage("Data Proxy"),
-    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("Faster access to GitHub resources; Auto mode races multiple routes"),
+    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("Off by default; select a route manually for GitHub resources"),
     "setDataSync": MessageLookupByLibrary.simpleMessage("Data Sync"),
     "setDefault": MessageLookupByLibrary.simpleMessage("Set as Default"),
     "setDeleteRemoteConfig": MessageLookupByLibrary.simpleMessage("Delete Remote Config"),
@@ -196,7 +192,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Device connected\nYou can sync the following data to your mobile device:",
     ),
     "setDeviceConnectedSyncTip": MessageLookupByLibrary.simpleMessage("Device connected. You can sync now!"),
-    "setDirect": MessageLookupByLibrary.simpleMessage("Direct"),
+    "setDirect": MessageLookupByLibrary.simpleMessage("Off (Direct)"),
     "setDonateList": MessageLookupByLibrary.simpleMessage("Donors"),
     "setDonateMissingTip": MessageLookupByLibrary.simpleMessage("If anyone is missing, please contact me on GitHub to add them"),
     "setDonateThanks": MessageLookupByLibrary.simpleMessage("🌈Special thanks to the following supporters!"),
@@ -208,7 +204,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setFontSize": MessageLookupByLibrary.simpleMessage("Font Size"),
     "setGetLocalIpFailed": MessageLookupByLibrary.simpleMessage("Failed to get the local IP address"),
     "setIdentifyingSubscription": MessageLookupByLibrary.simpleMessage("Identifying subscription"),
-    "setJsDelivrNote": m17,
     "setManualSelectRoute": MessageLookupByLibrary.simpleMessage("Select a route manually"),
     "setPlaybackNetwork": MessageLookupByLibrary.simpleMessage("Playback & Network"),
     "setProcessingRemoteConfig": MessageLookupByLibrary.simpleMessage("Processing remote config"),

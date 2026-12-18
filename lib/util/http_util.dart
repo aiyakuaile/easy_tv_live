@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'dart:io';
@@ -49,12 +48,10 @@ class HttpUtil {
     return response?.data;
   }
 
-  /// GET 请求。GitHub 地址按数据代理模式展开线路：
-  /// 自动模式多线路竞速，谁先返回有效内容用谁并取消其余，
-  /// 记住最快线路下次优先；直连/手动只有一条线路。
+  /// GET 请求。GitHub 地址按数据代理设置走一条线路：默认关闭直连，
+  /// 用户手动选了代理线路才走那一条，失败不自动换线。
   /// [validator] 可进一步判定内容是否有效（如版本文件必须含 latest_version），
-  /// 不合格的线路视为失败，不会抢先胜出；非 GitHub 地址同样校验。
-  /// [allowJsDelivr] 为 false 时自动模式不走 jsDelivr 缓存线路（要最新版的文件）。
+  /// 不合格视为失败；非 GitHub 地址同样校验。
   Future<T?> getRequest<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
@@ -63,7 +60,6 @@ class HttpUtil {
     ProgressCallback? onReceiveProgress,
     bool isShowLoading = true,
     bool Function(dynamic data)? validator,
-    bool allowJsDelivr = true,
   }) async {
     if (isShowLoading) EasyLoading.show();
     try {
@@ -74,7 +70,6 @@ class HttpUtil {
         cancelToken: cancelToken,
         onReceiveProgress: onReceiveProgress,
         validator: validator,
-        allowJsDelivr: allowJsDelivr,
       );
       return data;
     } on DioException catch (e) {
@@ -93,7 +88,6 @@ class HttpUtil {
     CancelToken? cancelToken,
     ProgressCallback? onReceiveProgress,
     bool Function(dynamic data)? validator,
-    bool allowJsDelivr = true,
   }) async {
     if (!GithubProxy.isGithubUrl(path)) {
       final response = await _dio.get<T>(
@@ -117,80 +111,27 @@ class HttpUtil {
       return data;
     }
 
-    final candidates = GithubProxy.candidatesFor(path, allowJsDelivr: allowJsDelivr);
+    final candidate = GithubProxy.candidateFor(path);
     // GitHub 小文件统一按纯文本收，避免各线路 content-type 不同导致
     // Dio 一会儿解成 Map 一会儿给 String，调用方解析不一致。
     final plainOptions = (options ?? Options()).copyWith(responseType: options?.responseType ?? ResponseType.plain);
-
-    Future<T?> attempt(ProxyCandidate candidate, CancelToken token) async {
-      final response = await _dio.get<T>(
-        candidate.url,
-        queryParameters: queryParameters,
-        options: plainOptions,
-        cancelToken: token,
-        onReceiveProgress: onReceiveProgress,
-      );
-      final data = response.data;
-      if (data == null || _looksLikeHtmlErrorPage(data) || (validator != null && !validator(data))) {
-        throw DioException(
-          requestOptions: response.requestOptions,
-          type: DioExceptionType.badResponse,
-          response: response,
-          error: S.current.routeInvalidResponseContent(candidate.route.label),
-        );
-      }
-      return data;
-    }
-
-    if (candidates.length == 1) {
-      return attempt(candidates.single, cancelToken ?? CancelToken());
-    }
-
-    // 自动模式竞速：全部线路同时发，首个成功胜出，其余取消。
-    final completer = Completer<T?>();
-    final tokens = [for (final _ in candidates) CancelToken()];
-    var failures = 0;
-    DioException? lastError;
-    for (var i = 0; i < candidates.length; i++) {
-      final candidate = candidates[i];
-      unawaited(
-        attempt(candidate, tokens[i]).then((data) {
-          if (completer.isCompleted) return;
-          GithubProxy.rememberFastest(candidate.route.id);
-          LogUtil.v('GitHub 请求线路胜出：${candidate.route.label} $path');
-          completer.complete(data);
-          for (final token in tokens) {
-            if (!token.isCancelled) token.cancel('已有线路胜出');
-          }
-        }).catchError((Object e) {
-          if (completer.isCompleted) return;
-          failures++;
-          if (e is DioException && e.type != DioExceptionType.cancel) lastError = e;
-          LogUtil.v('GitHub 请求线路失败：${candidate.route.label} $e');
-          if (failures >= candidates.length) {
-            completer.completeError(
-              lastError ??
-                  DioException(requestOptions: RequestOptions(path: path), error: S.current.allRoutesUnavailable),
-            );
-          }
-        }),
+    final response = await _dio.get<T>(
+      candidate.url,
+      queryParameters: queryParameters,
+      options: plainOptions,
+      cancelToken: cancelToken,
+      onReceiveProgress: onReceiveProgress,
+    );
+    final data = response.data;
+    if (data == null || _looksLikeHtmlErrorPage(data) || (validator != null && !validator(data))) {
+      throw DioException(
+        requestOptions: response.requestOptions,
+        type: DioExceptionType.badResponse,
+        response: response,
+        error: S.current.routeInvalidResponseContent(candidate.route.label),
       );
     }
-    if (cancelToken != null) {
-      unawaited(
-        cancelToken.whenCancel.then((_) {
-          for (final token in tokens) {
-            if (!token.isCancelled) token.cancel('外部取消');
-          }
-          if (!completer.isCompleted) {
-            completer.completeError(
-              DioException(requestOptions: RequestOptions(path: path), type: DioExceptionType.cancel),
-            );
-          }
-        }),
-      );
-    }
-    return completer.future;
+    return data;
   }
 
   /// 代理挂了时常返回 200 的 HTML 错误页，识别出来当失败处理。
@@ -200,41 +141,28 @@ class HttpUtil {
     return head.startsWith('<!doctype html') || head.startsWith('<html');
   }
 
-  /// 下载文件。GitHub 地址在自动模式下按线路顺序尝试（最快优先），
-  /// 中途失败换下一条线路用 Range 断点续下，不从头再来。
+  /// 下载文件。GitHub 地址按数据代理设置走一条线路（默认直连，
+  /// 手动选了代理才走代理），失败不自动换线；.part 断点保留，
+  /// 用户重试时用 Range 续下，不从头再来。
   Future<int?> downloadFile(String url, String savePath, {ValueChanged<double>? progressCallback}) async {
-    final candidates = GithubProxy.isGithubUrl(url)
-        ? GithubProxy.candidatesFor(url)
-        : [ProxyCandidate(GithubProxy.directRoute, url)];
-    DioException? lastError;
+    final candidate = GithubProxy.isGithubUrl(url)
+        ? GithubProxy.candidateFor(url)
+        : ProxyCandidate(GithubProxy.directRoute, url);
     // 断点续下写 .part 文件，全部完成才改名到目标路径，
     // 避免残文件被当成完整字体/APK 直接使用。
     final partPath = '$savePath.part';
-    // 进度只进不退：换线路续下时新线路若不支持 Range 从头下，
-    // 进度条不回跳，等追上原进度再继续涨。
-    var maxProgress = 0.0;
-    void monotonicProgress(double progress) {
-      if (progress <= maxProgress) return;
-      maxProgress = progress;
-      progressCallback?.call(progress);
+    try {
+      await _downloadOnce(candidate.url, partPath, progressCallback: progressCallback);
+      final target = File(savePath);
+      if (await target.exists()) await target.delete();
+      await File(partPath).rename(savePath);
+      LogUtil.v('下载完成，线路：${candidate.route.label} $url');
+      return 200;
+    } on DioException catch (e) {
+      LogUtil.v('下载失败：${candidate.route.label} $e');
+      formatError(e, true);
+      return 500;
     }
-
-    for (final candidate in candidates) {
-      try {
-        await _downloadOnce(candidate.url, partPath, progressCallback: monotonicProgress);
-        final target = File(savePath);
-        if (await target.exists()) await target.delete();
-        await File(partPath).rename(savePath);
-        if (candidates.length > 1) GithubProxy.rememberFastest(candidate.route.id);
-        LogUtil.v('下载完成，线路：${candidate.route.label} $url');
-        return 200;
-      } on DioException catch (e) {
-        lastError = e;
-        LogUtil.v('下载线路失败：${candidate.route.label} $e，换下一条');
-      }
-    }
-    if (lastError != null) formatError(lastError, true);
-    return 500;
   }
 
   Future<void> _downloadOnce(String url, String savePath, {ValueChanged<double>? progressCallback}) async {

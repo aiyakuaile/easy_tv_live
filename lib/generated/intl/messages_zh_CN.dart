@@ -36,7 +36,6 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m13(error) => "插件加载失败：${error}";
   static String m14(address) => "推送地址：${address}";
   static String m15(route) => "线路 ${route} 返回内容无效";
-  static String m17(status) => "jsDelivr ${status}，自动模式下用于版本、字体等小文件";
   static String m18(name) => "${name} · 源设置";
   static String m19(enabled, total, url) => "${enabled}/${total} 个源开启 · ${url}";
   static String m20(name) => "主题色 ${name}";
@@ -83,7 +82,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "addSourceHeading": m0,
     "aesDecryptFailed": m1,
     "aesEncryptFailed": m2,
-    "allRoutesUnavailable": MessageLookupByLibrary.simpleMessage("所有线路均不可用"),
     "appName": MessageLookupByLibrary.simpleMessage("极简TV"),
     "checkUpdate": MessageLookupByLibrary.simpleMessage("检查更新"),
     "createTime": MessageLookupByLibrary.simpleMessage("创建时间"),
@@ -174,8 +172,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setAppearance": MessageLookupByLibrary.simpleMessage("外观"),
     "setApplyConfigSuccess": MessageLookupByLibrary.simpleMessage("应用配置成功"),
     "setApplyRemoteConfig": MessageLookupByLibrary.simpleMessage("应用远程配置"),
-    "setAuto": MessageLookupByLibrary.simpleMessage("自动"),
-    "setAutoRecommended": MessageLookupByLibrary.simpleMessage("自动（推荐）"),
     "setAutoUpdate": MessageLookupByLibrary.simpleMessage("自动更新"),
     "setAutoUpdateSubtitle": MessageLookupByLibrary.simpleMessage("发现新版本将会自动下载并安装"),
     "setBack": MessageLookupByLibrary.simpleMessage("返回"),
@@ -185,14 +181,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "setConnectionDisconnected": MessageLookupByLibrary.simpleMessage("连接已断开"),
     "setConnectionFailed": MessageLookupByLibrary.simpleMessage("连接失败"),
     "setDataProxy": MessageLookupByLibrary.simpleMessage("数据代理"),
-    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("GitHub 资源访问加速，自动模式多线路竞速"),
+    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("默认关闭，手动选择线路后用于 GitHub 资源访问"),
     "setDataSync": MessageLookupByLibrary.simpleMessage("数据同步"),
     "setDefault": MessageLookupByLibrary.simpleMessage("设为默认"),
     "setDeleteRemoteConfig": MessageLookupByLibrary.simpleMessage("删除远程配置"),
     "setDeviceConnected": MessageLookupByLibrary.simpleMessage("设备已连接"),
     "setDeviceConnectedSyncListTip": MessageLookupByLibrary.simpleMessage("设备连接成功\n您可以同步下列数据到移动端："),
     "setDeviceConnectedSyncTip": MessageLookupByLibrary.simpleMessage("设备连接成功，可以同步啦！"),
-    "setDirect": MessageLookupByLibrary.simpleMessage("直连"),
+    "setDirect": MessageLookupByLibrary.simpleMessage("关闭（直连）"),
     "setDonateList": MessageLookupByLibrary.simpleMessage("赞赏榜"),
     "setDonateMissingTip": MessageLookupByLibrary.simpleMessage("若有遗漏请前往 GitHub 联系我补充"),
     "setDonateThanks": MessageLookupByLibrary.simpleMessage("🌈特别鸣谢以下老铁！"),
@@ -204,7 +200,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setFontSize": MessageLookupByLibrary.simpleMessage("字体大小"),
     "setGetLocalIpFailed": MessageLookupByLibrary.simpleMessage("无法获取本机IP"),
     "setIdentifyingSubscription": MessageLookupByLibrary.simpleMessage("正在识别订阅"),
-    "setJsDelivrNote": m17,
     "setManualSelectRoute": MessageLookupByLibrary.simpleMessage("手动选择线路"),
     "setPlaybackNetwork": MessageLookupByLibrary.simpleMessage("播放与网络"),
     "setProcessingRemoteConfig": MessageLookupByLibrary.simpleMessage("处理远程配置"),

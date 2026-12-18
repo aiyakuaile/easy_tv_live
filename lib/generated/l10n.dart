@@ -1053,19 +1053,14 @@ class S {
     return Intl.message('数据代理', name: 'setDataProxy', desc: '', args: []);
   }
 
-  /// `GitHub 资源访问加速，自动模式多线路竞速`
+  /// `默认关闭，手动选择线路后用于 GitHub 资源访问`
   String get setDataProxySubtitle {
-    return Intl.message('GitHub 资源访问加速，自动模式多线路竞速', name: 'setDataProxySubtitle', desc: '', args: []);
+    return Intl.message('默认关闭，手动选择线路后用于 GitHub 资源访问', name: 'setDataProxySubtitle', desc: '', args: []);
   }
 
-  /// `自动`
-  String get setAuto {
-    return Intl.message('自动', name: 'setAuto', desc: '', args: []);
-  }
-
-  /// `直连`
+  /// `关闭（直连）`
   String get setDirect {
-    return Intl.message('直连', name: 'setDirect', desc: '', args: []);
+    return Intl.message('关闭（直连）', name: 'setDirect', desc: '', args: []);
   }
 
   /// `更新`
@@ -1118,19 +1113,9 @@ class S {
     return Intl.message('测速中…', name: 'setProxyTesting', desc: '', args: []);
   }
 
-  /// `自动（推荐）`
-  String get setAutoRecommended {
-    return Intl.message('自动（推荐）', name: 'setAutoRecommended', desc: '', args: []);
-  }
-
   /// `手动选择线路`
   String get setManualSelectRoute {
     return Intl.message('手动选择线路', name: 'setManualSelectRoute', desc: '', args: []);
-  }
-
-  /// `jsDelivr {status}，自动模式下用于版本、字体等小文件`
-  String setJsDelivrNote(Object status) {
-    return Intl.message('jsDelivr ${status}，自动模式下用于版本、字体等小文件', name: 'setJsDelivrNote', desc: '', args: [status]);
   }
 
   /// `主题色`
@@ -1509,11 +1494,6 @@ class S {
   /// `线路 {route} 返回内容无效`
   String routeInvalidResponseContent(Object route) {
     return Intl.message('线路 ${route} 返回内容无效', name: 'routeInvalidResponseContent', desc: '', args: [route]);
-  }
-
-  /// `所有线路均不可用`
-  String get allRoutesUnavailable {
-    return Intl.message('所有线路均不可用', name: 'allRoutesUnavailable', desc: '', args: []);
   }
 
   /// `线路返回 HTML 错误页`

@@ -373,9 +373,8 @@
   "setPlaybackNetwork": "播放与网络",
   "setRemoteConfig": "远程配置",
   "setDataProxy": "数据代理",
-  "setDataProxySubtitle": "GitHub 资源访问加速，自动模式多线路竞速",
-  "setAuto": "自动",
-  "setDirect": "直连",
+  "setDataProxySubtitle": "默认关闭，手动选择线路后用于 GitHub 资源访问",
+  "setDirect": "关闭（直连）",
   "setUpdate": "更新",
   "setAutoUpdate": "自动更新",
   "setAutoUpdateSubtitle": "发现新版本将会自动下载并安装",
@@ -386,14 +385,7 @@
   "setShowAdultSourcesSubtitle": "默认隐藏标记为成人内容的影视源",
   "setBack": "返回",
   "setProxyTesting": "测速中…",
-  "setAutoRecommended": "自动（推荐）",
   "setManualSelectRoute": "手动选择线路",
-  "setJsDelivrNote": "jsDelivr {status}，自动模式下用于版本、字体等小文件",
-  "@setJsDelivrNote": {
-    "placeholders": {
-      "status": {}
-    }
-  },
   "setThemeColor": "主题色",
   "setThemeColorName": "主题色 {name}",
   "@setThemeColorName": {
@@ -502,7 +494,6 @@
       "route": {}
     }
   },
-  "allRoutesUnavailable": "所有线路均不可用",
   "routeHtmlErrorPage": "线路返回 HTML 错误页",
   "downloadInterrupted": "下载中断 {received}/{total}",
   "@downloadInterrupted": {

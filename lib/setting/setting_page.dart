@@ -297,7 +297,6 @@ class _SettingPageState extends State<SettingPage> {
             subtitle: S.current.setDataProxySubtitle,
             trailing: _ValueTrailing(
               label: switch (theme.dataProxyMode) {
-                DataProxyMode.auto => S.current.setAuto,
                 DataProxyMode.direct => S.current.setDirect,
                 DataProxyMode.manual => theme.dataProxyManualRoute.label,
               },
@@ -929,7 +928,7 @@ class _SettingPageState extends State<SettingPage> {
 
   /// 单选弹窗：整行可点 / 可遥控聚焦，当前值落焦并带选中标记。
   /// 选项值与原下拉完全一致，只是换成大屏友好的整行选择。
-  /// 数据代理选择：自动 / 直连 / 手动选线路，打开时测速各线路并显示耗时。
+  /// 数据代理选择：关闭（直连，默认）/ 手动选一条线路，打开时测速各线路并显示耗时。
   Future<void> _showProxyDialog(BuildContext context) async {
     final size = MediaQuery.sizeOf(context);
     final remoteFocus = EnvUtil.isTV() || size.width > size.height;
@@ -971,15 +970,6 @@ class _SettingPageState extends State<SettingPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _OptionRow(
-                        label: S.current.setAutoRecommended,
-                        selected: mode == DataProxyMode.auto,
-                        remoteFocus: remoteFocus,
-                        onTap: () {
-                          theme.setDataProxyMode(DataProxyMode.auto);
-                          close();
-                        },
-                      ),
-                      _OptionRow(
                         label: S.current.setDirect,
                         selected: mode == DataProxyMode.direct,
                         remoteFocus: remoteFocus,
@@ -1004,13 +994,6 @@ class _SettingPageState extends State<SettingPage> {
                             close();
                           },
                         ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
-                        child: Text(
-                          S.current.setJsDelivrNote(statusOf(GithubProxy.jsDelivrRoute.id) ?? ''),
-                          style: const TextStyle(fontSize: 12, color: Colors.white38),
-                        ),
-                      ),
                     ],
                   ),
                 ),

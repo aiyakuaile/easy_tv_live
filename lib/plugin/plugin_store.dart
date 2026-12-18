@@ -445,7 +445,7 @@ class PluginStore {
 
   /// 内容形态校验：必须是插件列表 JSON 或插件 JS。
   /// 代理线路返回的 HTML 错误页、纯文本报错（如 404: Not Found）过不了，
-  /// 在竞速里判该线路失败并换线，不会污染插件缓存与完整性校验。
+  /// 判为下载失败，不会污染插件缓存与完整性校验。
   @visibleForTesting
   static bool isValidPluginContent(dynamic data) {
     if (data is! String || data.isEmpty || data.length > _maxDownloadLength) return false;
@@ -454,15 +454,13 @@ class PluginStore {
     return RegExp(r'export\s+(const|let|var)\s+meta\s*=|export\s+default\b').hasMatch(data);
   }
 
-  /// 下载 manifest / 插件 JS。GitHub 地址按数据代理模式选线路
-  /// （直连 / 自动竞速 / 手动，复用 HttpUtil + GithubProxy），
+  /// 下载 manifest / 插件 JS。GitHub 地址按数据代理设置走一条线路
+  /// （默认关闭直连，用户手动选了代理才走代理，复用 HttpUtil + GithubProxy），
   /// 非 GitHub 地址直连不受影响；两种都做内容形态校验。
-  /// 不走 jsDelivr：CDN 缓存会让 manifest 与插件更新延迟生效。
   static Future<String> _downloadText(String url) async {
     final content = await HttpUtil().getRequest<String>(
       url,
       isShowLoading: false,
-      allowJsDelivr: false,
       validator: isValidPluginContent,
       options: Options(
         responseType: ResponseType.plain,

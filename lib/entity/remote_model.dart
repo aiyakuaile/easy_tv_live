@@ -34,7 +34,7 @@ class RemoteModel {
           .toList();
       channels![0].selected = true;
     }
-    dataValueProxy = int.tryParse(json['dataValueProxy']) ?? 1;
+    dataValueProxy = int.tryParse(json['dataValueProxy']) ?? 0;
     timeoutSwitchLine = int.tryParse(json['timeoutSwitchLine']) ?? 15;
     leftRightSelect = json['leftRightSelect'];
     fontScale = double.tryParse(json['fontScale']) ?? 1.0;
