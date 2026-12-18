@@ -460,7 +460,15 @@ class _SettingPageState extends State<SettingPage> {
                           padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
                           children: [_SettingGroup(group: selectedGroup, remoteFocus: true, flat: true)],
                         )
-                      : KeyedSubtree(key: _rightPaneKey(selectedIndex), child: _buildSidePage(_sidePage!)),
+                      // 内嵌页与分组页同一套边距：各页只出小标题头 + 平铺内容，
+                      // 不再自带大标题栏 / 特殊卡片，避免右栏切换时风格突兀。
+                      : KeyedSubtree(
+                          key: _rightPaneKey(selectedIndex),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
+                            child: _buildSidePage(_sidePage!),
+                          ),
+                        ),
                 ),
               ),
             ),
@@ -477,7 +485,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 各页 embedded 模式不显示返回键，标题栏作内容区头。
   Widget _buildSidePage(_SidePage page) {
     return switch (page) {
-      _SidePage.donate => EnvUtil.isTV() ? const TvAppreciatePage() : const RewardPage(embedded: true),
+      _SidePage.donate => EnvUtil.isTV() ? const TvAppreciatePage(embedded: true) : const RewardPage(embedded: true),
       _SidePage.subscription => SubScribePage(isTV: EnvUtil.isTV(), embedded: true),
       _SidePage.font => const SettingFontPage(embedded: true),
       _SidePage.remote => const SettingRemote(embedded: true),
@@ -1584,10 +1592,7 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            for (var i = 0; i < AppTheme.colors.length; i++) ...[
-                              if (i > 0) const SizedBox(width: 12),
-                              dotAt(i),
-                            ],
+                            for (var i = 0; i < AppTheme.colors.length; i++) ...[if (i > 0) const SizedBox(width: 12), dotAt(i)],
                           ],
                         ),
                       ),

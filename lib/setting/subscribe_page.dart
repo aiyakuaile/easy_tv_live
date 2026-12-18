@@ -28,6 +28,7 @@ import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
 import '../util/env_util.dart';
 import '../widget/app_toast.dart';
+import 'setting_pane_style.dart';
 
 class SubScribePage extends StatefulWidget {
   final bool isTV;
@@ -105,7 +106,7 @@ class _SubScribePageState extends State<SubScribePage> {
         barrierDismissible: false,
         builder: (BuildContext context) {
           return AlertDialog(
-            backgroundColor: const Color(0xff3C3F41),
+            backgroundColor: const Color(0xFF1F242D),
             title: Text(S.current.dialogTitle),
             content: Text('${S.current.dataSourceContent}\n$clipText'),
             actions: [
@@ -270,122 +271,163 @@ class _SubScribePageState extends State<SubScribePage> {
 
   @override
   Widget build(BuildContext context) {
+    final body = _buildBody();
+    // 内嵌右栏：不用竖屏标题栏，分组页同款小标题头（添加按钮在标题行右侧）
+    // + 平铺内容，边距由设置页右栏统一给。
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingPaneHeader(
+            title: S.current.setSubscriptionManagement,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(style: _headerButtonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
+                TextButton(style: _headerButtonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
+              ],
+            ),
+          ),
+          Expanded(child: body),
+        ],
+      );
+    }
     return Scaffold(
-      backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
+      backgroundColor: widget.isTV ? Colors.black : null,
       appBar: AppBar(
-        backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
+        backgroundColor: widget.isTV ? Colors.black : null,
         title: Text(S.current.subscribe),
         centerTitle: false,
-        leading: widget.isTV || widget.embedded ? const SizedBox.shrink() : null,
+        leading: widget.isTV ? const SizedBox.shrink() : null,
         actions: [
           TextButton(style: _buttonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
           TextButton(style: _buttonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
         ],
       ),
-      body: Column(
-        children: [
-          if ((Platform.isAndroid || Platform.isIOS) && !widget.isTV && _remoteIP != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              color: AppTheme.accent.withValues(alpha: 0.18),
-              child: Row(
-                children: [
-                  Text(S.current.setDeviceConnectedSyncTip),
-                  const Spacer(),
-                  TextButton(style: _buttonStyle(), onPressed: _showSyncBottomSheet, child: Text(S.current.setSyncNow)),
-                ],
-              ),
+      body: body,
+    );
+  }
+
+  Widget _buildBody() {
+    return Column(
+      children: [
+        if ((Platform.isAndroid || Platform.isIOS) && !widget.isTV && _remoteIP != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(13)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(S.current.setDeviceConnectedSyncTip, style: const TextStyle(fontSize: 14, color: Colors.white)),
+                ),
+                TextButton(style: _buttonStyle(), onPressed: _showSyncBottomSheet, child: Text(S.current.setSyncNow)),
+              ],
             ),
-          Flexible(
-            // 按实际可用宽度分栏（内嵌右栏时不是整屏宽）：够宽且 TV/桌面
-            // 才显示右侧扫码/同步区；否则列表占满。横屏订阅条目一行两条，
-            // 右侧区收窄定宽给列表留两列宽度；竖屏一行一条、原 45% 分栏。
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final size = MediaQuery.sizeOf(context);
-                final landscape = size.width > size.height;
-                final showSidePanel = (widget.isTV || !EnvUtil.isMobile) && constraints.maxWidth >= 640;
-                final listWidth = !showSidePanel
-                    ? constraints.maxWidth
-                    : landscape
-                    ? constraints.maxWidth - (constraints.maxWidth * 0.36).clamp(240.0, 320.0) - 1
-                    : constraints.maxWidth * 0.45;
-                return Row(
-                  children: [
-                    SizedBox(
-                      width: listWidth,
-                      child: _buildSubscriptionList(twoColumns: landscape),
-                    ),
-                    if (showSidePanel) const VerticalDivider(width: 1, thickness: 1),
-                    if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(30.0),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Text(S.current.tvScanTip, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                              Container(
-                                decoration: const BoxDecoration(color: Colors.white),
-                                margin: const EdgeInsets.all(10),
-                                padding: const EdgeInsets.all(10),
-                                width: 150,
-                                child: _address == null ? null : PrettyQrView.data(data: _address!),
-                              ),
-                              if (_address != null)
-                                Container(margin: const EdgeInsets.only(bottom: 20), child: Text(S.current.pushAddress(_address ?? ''))),
-                              Text(S.current.tvPushContent),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (showSidePanel && widget.isTV && (_remoteIP != null && _remoteIP != ''))
-                      Expanded(
-                        child: ListView(
+          ),
+        Flexible(
+          // 按实际可用宽度分栏（内嵌右栏时不是整屏宽）：够宽且 TV/桌面
+          // 才显示右侧扫码/同步区；否则列表占满。横屏订阅条目一行两条，
+          // 右侧区收窄定宽给列表留两列宽度；竖屏一行一条、原 45% 分栏。
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = MediaQuery.sizeOf(context);
+              final landscape = size.width > size.height;
+              final showSidePanel = (widget.isTV || !EnvUtil.isMobile) && constraints.maxWidth >= 640;
+              final listWidth = !showSidePanel
+                  ? constraints.maxWidth
+                  : landscape
+                  ? constraints.maxWidth - (constraints.maxWidth * 0.36).clamp(240.0, 320.0) - 1
+                  : constraints.maxWidth * 0.45;
+              return Row(
+                children: [
+                  SizedBox(
+                    width: listWidth,
+                    child: _buildSubscriptionList(twoColumns: landscape),
+                  ),
+                  if (showSidePanel) const VerticalDivider(width: 1, thickness: 1, color: SettingPaneStyle.dividerColor),
+                  if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.only(left: 24),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(S.current.setDeviceConnectedSyncListTip),
+                            SettingPaneRow(icon: Icons.qr_code_2_outlined, title: S.current.tvScanTip),
+                            const SettingPaneDivider(),
+                            const SizedBox(height: 18),
+                            Center(
+                              child: Container(
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                                padding: const EdgeInsets.all(14),
+                                width: 178,
+                                child: _address == null ? const SizedBox(height: 150) : PrettyQrView.data(data: _address!),
+                              ),
+                            ),
+                            if (_address != null) ...[
+                              const SizedBox(height: 14),
+                              Text(
+                                S.current.pushAddress(_address ?? ''),
+                                style: const TextStyle(fontSize: 12.5, color: Colors.white38),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
                             const SizedBox(height: 12),
-                            ListTile(
-                              title: Text(S.current.setSyncAllSettings),
-                              onTap: () {
-                                _syncData(0);
-                              },
-                            ),
-                            ListTile(
-                              title: Text(S.current.setSyncSubscriptions),
-                              onTap: () {
-                                _syncData(1);
-                              },
-                            ),
-                            ListTile(
-                              title: Text(S.current.setSyncFontSettings),
-                              onTap: () {
-                                _syncData(2);
-                              },
-                            ),
-                            ListTile(
-                              title: Text(S.current.setSyncBackgroundSettings),
-                              onTap: () {
-                                _syncData(3);
-                              },
+                            Text(
+                              S.current.tvPushContent,
+                              style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54),
+                              textAlign: TextAlign.center,
                             ),
                           ],
                         ),
                       ),
-                  ],
-                );
-              },
-            ),
+                    ),
+                  if (showSidePanel && widget.isTV && (_remoteIP != null && _remoteIP != ''))
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.only(left: 24),
+                        children: [
+                          SettingPaneRow(icon: Icons.sync_outlined, title: S.current.setDeviceConnectedSyncListTip),
+                          const SettingPaneDivider(),
+                          for (final (index, label) in [
+                            (0, S.current.setSyncAllSettings),
+                            (1, S.current.setSyncSubscriptions),
+                            (2, S.current.setSyncFontSettings),
+                            (3, S.current.setSyncBackgroundSettings),
+                          ]) ...[
+                            if (index > 0) const SettingPaneDivider(),
+                            InkWell(
+                              onTap: () => _syncData(index),
+                              borderRadius: BorderRadius.circular(13),
+                              child: SettingPaneRow(
+                                icon: Icons.sync_alt_outlined,
+                                title: label,
+                                trailing: const Icon(Icons.chevron_right, size: 22, color: Colors.white38),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
-          if (!widget.isTV)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(S.current.pasterContent, style: const TextStyle(color: Color(0xFF999999))),
-            ),
-          SizedBox(height: MediaQuery.of(context).padding.bottom + 10),
-        ],
-      ),
+        ),
+        if (!widget.isTV)
+          Padding(
+            padding: EdgeInsets.fromLTRB(widget.embedded ? 8 : 12, 12, 12, 0),
+            child: Text(S.current.pasterContent, style: const TextStyle(fontSize: 13, color: Colors.white38)),
+          ),
+        if (!widget.embedded) SizedBox(height: MediaQuery.of(context).padding.bottom + 10),
+      ],
+    );
+  }
+
+  /// 标题行右侧按钮：紧凑高度，让标题行与分组标题行同高。
+  ButtonStyle _headerButtonStyle() {
+    return _buttonStyle(compact: true).copyWith(
+      minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
     );
   }
 
@@ -409,7 +451,7 @@ class _SubScribePageState extends State<SubScribePage> {
     final itemCount = _m3uList.length + _vodSubscriptions.length;
     if (!twoColumns) {
       return ListView.separated(
-        padding: const EdgeInsets.all(12),
+        padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(12),
         controller: _scrollController,
         itemBuilder: (context, index) => _buildSubscriptionItem(index, compact: false),
         separatorBuilder: (context, index) => const SizedBox(height: 10),
@@ -417,7 +459,7 @@ class _SubScribePageState extends State<SubScribePage> {
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.all(12),
+      padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(12),
       controller: _scrollController,
       itemBuilder: (context, row) {
         final first = row * 2;
@@ -502,11 +544,13 @@ class _SubScribePageState extends State<SubScribePage> {
     final enabledCount = subscription.sources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
     return Container(
       padding: compact
-          ? const EdgeInsets.only(top: 16, left: 16, right: 6, bottom: 8)
-          : const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
+          ? const EdgeInsets.only(top: 12, left: 12, right: 6, bottom: 8)
+          : const EdgeInsets.only(top: 12, left: 12, right: 10, bottom: 8),
       decoration: BoxDecoration(
-        color: active ? AppTheme.bright.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
-        borderRadius: BorderRadius.circular(12),
+        // 与分组卡片同底色；使用中用主题色淡底 + 细描边，不再整卡高饱和。
+        color: active ? AppTheme.accent.withValues(alpha: 0.14) : SettingPaneStyle.panelColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: active ? AppTheme.accent.withValues(alpha: 0.55) : Colors.transparent),
       ),
       child: Column(
         mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
@@ -514,28 +558,33 @@ class _SubScribePageState extends State<SubScribePage> {
         children: [
           Row(
             children: [
-              Container(
-                margin: const EdgeInsets.only(right: 10),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                decoration: BoxDecoration(color: AppTheme.bright, borderRadius: BorderRadius.circular(4)),
-                child: Text(S.current.setVodTag, style: const TextStyle(color: Colors.white, fontSize: 12)),
-              ),
+              SettingIconBadge(icon: Icons.movie_outlined),
+              const SizedBox(width: 14),
               Expanded(
                 child: Text(
                   subscription.name,
-                  style: TextStyle(fontSize: compact ? 17 : 20),
+                  style: const TextStyle(fontSize: 16, color: Colors.white),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
+                child: Text(S.current.setVodTag, style: TextStyle(color: AppTheme.accent, fontSize: 12)),
+              ),
             ],
           ),
-          SizedBox(height: compact ? 10 : 12),
-          Text(
-            S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length, subscription.url),
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: compact ? 13 : 14),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(left: 54),
+            child: Text(
+              S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length, subscription.url),
+              style: const TextStyle(color: Colors.white54, fontSize: 13),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           if (compact) const Spacer() else const SizedBox(height: 12),
           if (compact) const SizedBox(height: 6),

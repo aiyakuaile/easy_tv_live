@@ -7,6 +7,7 @@ import '../generated/l10n.dart';
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../util/http_util.dart';
+import 'setting_pane_style.dart';
 
 /// 赞赏页视觉与设置页统一：黑底、深色玻璃面板、主题色细描边微光。
 const _panelRadius = 20.0;
@@ -14,11 +15,7 @@ const _panelRadius = 20.0;
 /// 名单卡片：深色玻璃渐变 + 主题色细描边 + 微光阴影。
 BoxDecoration _panelDecoration() {
   return BoxDecoration(
-    gradient: const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFF1B1F27), Color(0xFF12151B)],
-    ),
+    gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1B1F27), Color(0xFF12151B)]),
     borderRadius: BorderRadius.circular(_panelRadius),
     border: Border.all(color: AppTheme.accent.withValues(alpha: 0.32)),
     boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.12), blurRadius: 26, spreadRadius: -8)],
@@ -28,7 +25,10 @@ BoxDecoration _panelDecoration() {
 /// 名单行：解析「名字 金额元」为名字左、金额右；其余行作说明文字。
 class _RewardList extends StatelessWidget {
   final String rewardText;
-  const _RewardList({required this.rewardText});
+
+  /// 横屏平铺版行样式（分隔线 + 16 号白字）；竖屏保持原样。
+  final bool flat;
+  const _RewardList({required this.rewardText, this.flat = false});
 
   static final _donorPattern = RegExp(r'^(.+?)\s+(\d+(?:\.\d+)?)\s*元$');
 
@@ -42,16 +42,17 @@ class _RewardList extends StatelessWidget {
       if (match == null) {
         children.add(
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: EdgeInsets.symmetric(horizontal: flat ? 12 : 0, vertical: flat ? 6 : 4),
             child: Text(line, style: const TextStyle(fontSize: 12.5, height: 1.5, color: Colors.white38)),
           ),
         );
       } else {
         final amount = double.parse(match.group(2)!);
         final amountText = amount == amount.roundToDouble() ? amount.toInt().toString() : amount.toString();
+        if (flat && children.isNotEmpty) children.add(const SettingPaneDivider(indent: 12));
         children.add(
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
+            padding: EdgeInsets.symmetric(horizontal: flat ? 12 : 0, vertical: flat ? 10 : 7),
             child: Row(
               children: [
                 Expanded(
@@ -59,7 +60,11 @@ class _RewardList extends StatelessWidget {
                     match.group(1)!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: Colors.white70),
+                    style: TextStyle(
+                      fontSize: flat ? 16 : 15,
+                      fontWeight: flat ? FontWeight.normal : FontWeight.w500,
+                      color: flat ? Colors.white : Colors.white70,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -79,18 +84,22 @@ class _RewardList extends StatelessWidget {
 
 /// 赞赏码图：圆角收边 + 细描边 + 主题色微光，不再整幅白图贴边。
 class _AppreciateImage extends StatelessWidget {
-  const _AppreciateImage();
+  /// 横屏平铺版：圆角 18 + 细描边，不带主题色光晕，与分组页一致；
+  /// 竖屏保持原样。
+  final bool flat;
+  const _AppreciateImage({this.flat = false});
 
   @override
   Widget build(BuildContext context) {
+    final radius = flat ? 18.0 : _panelRadius;
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_panelRadius),
+        borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-        boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.16), blurRadius: 28, spreadRadius: -6)],
+        boxShadow: flat ? null : [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.16), blurRadius: 28, spreadRadius: -6)],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(_panelRadius),
+        borderRadius: BorderRadius.circular(radius),
         child: Image.asset('assets/images/appreciate.png', fit: BoxFit.contain),
       ),
     );
@@ -128,6 +137,16 @@ class _RewardPageState extends State<RewardPage> {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height;
+    // 内嵌右栏：不用竖屏标题栏，分组页同款小标题头 + 平铺内容。
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingPaneHeader(title: S.current.setDonateList),
+          Expanded(child: RewardLandscapeView(rewardText: rewardText, embedded: true)),
+        ],
+      );
+    }
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -174,7 +193,10 @@ class _RewardPageState extends State<RewardPage> {
 /// 横屏 / TV 赞赏布局：左边赞赏码图片，右边赞赏名单自动滚动。
 class RewardLandscapeView extends StatefulWidget {
   final String rewardText;
-  const RewardLandscapeView({super.key, required this.rewardText});
+
+  /// 内嵌右栏时父级已给分组页同款边距，这里不再自带边距/背景。
+  final bool embedded;
+  const RewardLandscapeView({super.key, required this.rewardText, this.embedded = false});
 
   @override
   State<RewardLandscapeView> createState() => _RewardLandscapeViewState();
@@ -254,8 +276,8 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
           focusColor: AppTheme.accent.withValues(alpha: 0.22),
           hoverColor: AppTheme.accent.withValues(alpha: 0.14),
           style: IconButton.styleFrom(
-            backgroundColor: Colors.white.withValues(alpha: 0.05),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            backgroundColor: Colors.transparent,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
           ),
         ),
       ),
@@ -264,66 +286,43 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
 
   @override
   Widget build(BuildContext context) {
-    // 黑底 + 主题深档色微光，与设置页氛围一致；内嵌右栏时同样成立。
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: const Alignment(-0.7, -0.9),
-          radius: 1.4,
-          colors: [AppTheme.deep.withValues(alpha: 0.28), Colors.black],
+    // 与分组内容页同一套感觉：黑底平铺、无渐变微光、无玻璃卡；
+    // 左边赞赏码，右边名单行列表（图标徽标头 + 细分隔线 + 自动滚动）。
+    final content = Row(
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // 赞赏码方形适中居中，不再整栏铺满白图。
+              final side = math.min(constraints.maxWidth, constraints.maxHeight);
+              return Center(
+                child: SizedBox(width: side, height: side, child: const _AppreciateImage(flat: true)),
+              );
+            },
+          ),
         ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
-        child: Row(
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // 赞赏码方形适中居中，不再整栏铺满白图。
-                  final side = math.min(constraints.maxWidth, constraints.maxHeight);
-                  return Center(
-                    child: SizedBox(width: side, height: side, child: const _AppreciateImage()),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 24),
-            Expanded(
-              child: Container(
-                decoration: _panelDecoration(),
-                padding: const EdgeInsets.fromLTRB(22, 18, 22, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      S.current.rewardList,
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      width: 24,
-                      height: 3,
-                      decoration: BoxDecoration(color: AppTheme.accent, borderRadius: BorderRadius.circular(2)),
-                    ),
-                    const SizedBox(height: 12),
-                    Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        controller: _scrollController,
-                        padding: const EdgeInsets.only(top: 8),
-                        child: _RewardList(rewardText: widget.rewardText),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(children: [_scrollButton(Icons.keyboard_arrow_up, -100), _scrollButton(Icons.keyboard_arrow_down, 100)]),
-                  ],
+        const SizedBox(width: 32),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingPaneRow(icon: Icons.card_giftcard_outlined, title: S.current.rewardList),
+              const SettingPaneDivider(),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  child: _RewardList(rewardText: widget.rewardText, flat: true),
                 ),
               ),
-            ),
-          ],
+              const SettingPaneDivider(indent: 12),
+              const SizedBox(height: 6),
+              Row(children: [_scrollButton(Icons.keyboard_arrow_up, -100), _scrollButton(Icons.keyboard_arrow_down, 100)]),
+            ],
+          ),
         ),
-      ),
+      ],
     );
+    if (widget.embedded) return content;
+    return Padding(padding: const EdgeInsets.fromLTRB(24, 16, 24, 20), child: content);
   }
 }

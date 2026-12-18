@@ -16,6 +16,7 @@ import '../provider/theme_provider.dart';
 import '../util/app_theme.dart';
 import '../util/log_util.dart';
 import '../widget/app_toast.dart';
+import 'setting_pane_style.dart';
 
 class SettingRemote extends StatefulWidget {
   /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
@@ -132,48 +133,15 @@ class _SettingRemoteState extends State<SettingRemote> {
     super.dispose();
   }
 
-  /// 与设置页分组卡片同款：深色面板、圆角 18、内边距 6，不再用特殊大玻璃卡。
-  BoxDecoration _panelDecoration() {
-    return BoxDecoration(color: const Color(0xFF161A20), borderRadius: BorderRadius.circular(18));
-  }
-
-  /// 与设置页 _IconBadge 同规格：40×40、圆角 12、主题色淡底 + 主题色图标。
-  Widget _iconBadge(IconData icon) {
+  /// 竖屏独立打开时是设置页分组卡片（深色面板、圆角 18、内边距 6）；
+  /// 内嵌右栏时与分组内容页一样黑底平铺，不套卡片。
+  Widget _panel({required Widget child}) {
+    if (widget.embedded) return child;
     return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
-      child: Icon(icon, size: 22, color: AppTheme.accent),
-    );
-  }
-
-  /// 设置页同款行间分隔线。
-  Widget _divider() => const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF));
-
-  /// 设置页同款行：图标徽标 + 标题 16 + 副标题 13，最小高 60、内边距与设置行一致。
-  Widget _settingRow({required IconData icon, required String title, String? subtitle}) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 60),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      child: Row(
-        children: [
-          _iconBadge(icon),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(title, style: const TextStyle(fontSize: 16, color: Colors.white)),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+      decoration: BoxDecoration(color: SettingPaneStyle.panelColor, borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(6),
+      child: child,
     );
   }
 
@@ -250,16 +218,13 @@ class _SettingRemoteState extends State<SettingRemote> {
 
     // 右栏/竖屏已有标题栏，卡内不再重复大标题；按设置页分组卡片行排布：
     // 说明行 → 输入框 → 生效提示 → 按钮（输入框下面）。远程配置只有一个链接。
-    return Container(
-      decoration: _panelDecoration(),
-      clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.all(6),
+    return _panel(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _settingRow(icon: Icons.cloud_outlined, title: S.current.setRemoteConfigAddress, subtitle: S.current.setRemoteConfigDesc),
-          _divider(),
+          SettingPaneRow(icon: Icons.cloud_outlined, title: S.current.setRemoteConfigAddress, subtitle: S.current.setRemoteConfigDesc),
+          const SettingPaneDivider(),
           Padding(padding: const EdgeInsets.fromLTRB(12, 14, 12, 6), child: input),
           if (themeProvider.isOpenRemoteControl)
             Padding(
@@ -300,16 +265,17 @@ class _SettingRemoteState extends State<SettingRemote> {
 
   Widget _buildScanCard({required bool compact}) {
     // 扫码区与主卡同款分组卡片：标题行 + 分隔线 + 二维码，不用特殊玻璃卡。
-    return Container(
-      decoration: _panelDecoration(),
-      clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.all(6),
+    return _panel(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _settingRow(icon: Icons.qr_code_2_outlined, title: S.current.setRemoteConfigScanPush, subtitle: S.current.setRemoteConfigScanTip),
-          _divider(),
+          SettingPaneRow(
+            icon: Icons.qr_code_2_outlined,
+            title: S.current.setRemoteConfigScanPush,
+            subtitle: S.current.setRemoteConfigScanTip,
+          ),
+          const SettingPaneDivider(),
           const Gap(18),
           Center(
             child: Container(
@@ -336,45 +302,56 @@ class _SettingRemoteState extends State<SettingRemote> {
     final showQR = EnvUtil.isTV() && _address != null;
     final querySize = MediaQuery.of(context).size;
     final isHorizontal = querySize.width > querySize.height;
+    // 内嵌右栏：不用竖屏标题栏，分组页同款小标题头 + 平铺内容，
+    // 边距由设置页右栏统一给（与分组页一致），这里不再自带。
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingPaneHeader(title: S.current.setRemoteConfig),
+          Expanded(child: _buildBody(showQR: showQR, embedded: true)),
+        ],
+      );
+    }
     return Scaffold(
-      appBar: widget.embedded
-          ? AppBar(automaticallyImplyLeading: false, title: Text(S.current.setRemoteConfig), centerTitle: false)
-          : isHorizontal
-          ? null
-          : AppBar(title: Text(S.current.setRemoteConfig), centerTitle: false),
+      appBar: isHorizontal ? null : AppBar(title: Text(S.current.setRemoteConfig), centerTitle: false),
       backgroundColor: Colors.black,
-      body: Consumer<ThemeProvider>(
-        builder: (BuildContext context, ThemeProvider themeProvider, Widget? child) {
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 760;
-              final compact = constraints.maxWidth < 560;
-              final mainCard = _buildMainCard(themeProvider);
-              final content = wide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: mainCard),
-                        if (showQR) ...[const Gap(20), SizedBox(width: 300, child: _buildScanCard(compact: false))],
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        mainCard,
-                        if (showQR) ...[const Gap(20), _buildScanCard(compact: compact)],
-                      ],
-                    );
-              return SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(compact ? 16 : 24, 14, compact ? 16 : 24, 36),
-                child: Center(
-                  child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1180), child: content),
-                ),
-              );
-            },
-          );
-        },
-      ),
+      body: _buildBody(showQR: showQR, embedded: false),
+    );
+  }
+
+  Widget _buildBody({required bool showQR, required bool embedded}) {
+    return Consumer<ThemeProvider>(
+      builder: (BuildContext context, ThemeProvider themeProvider, Widget? child) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 760;
+            final compact = constraints.maxWidth < 560;
+            final mainCard = _buildMainCard(themeProvider);
+            final content = wide
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: mainCard),
+                      if (showQR) ...[const Gap(20), SizedBox(width: 300, child: _buildScanCard(compact: false))],
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      mainCard,
+                      if (showQR) ...[const Gap(20), _buildScanCard(compact: compact)],
+                    ],
+                  );
+            return SingleChildScrollView(
+              padding: embedded ? EdgeInsets.zero : EdgeInsets.fromLTRB(compact ? 16 : 24, 14, compact ? 16 : 24, 36),
+              child: Center(
+                child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1180), child: content),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

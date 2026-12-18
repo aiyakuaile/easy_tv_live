@@ -37,8 +37,8 @@ class FocusButton extends StatelessWidget {
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOutCubic,
           child: PhysicalModel(
-            shadowColor: focused ? AppTheme.accent : Colors.transparent,
-            elevation: focused ? 30 : 0,
+            shadowColor: Colors.transparent,
+            elevation: 0,
             color: Colors.transparent,
             shape: BoxShape.rectangle,
             child: AnimatedContainer(
@@ -48,7 +48,7 @@ class FocusButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
               decoration: BoxDecoration(
                 color: _backgroundColor(focused),
-                border: Border.all(width: 1, color: _borderColor()),
+                border: Border.all(width: focused || selected ? 1.6 : 1, color: _borderColor(focused)),
                 borderRadius: BorderRadius.circular(100),
               ),
               child: Text(
@@ -64,20 +64,21 @@ class FocusButton extends StatelessWidget {
     );
   }
 
+  // 与设置行焦点语言一致：聚焦/选中主题色淡底 + 主题色描边，
+  // 未选中深色面板底，不再整块高饱和 + 大光晕。
   Color _backgroundColor(bool focused) {
-    if (selected) return Colors.transparent;
-    if (focused) return AppTheme.bright;
-    return const Color(0xFF393B40);
+    if (focused || selected) return AppTheme.accent.withValues(alpha: 0.16);
+    return const Color(0xFF161A20);
   }
 
-  Color _borderColor() {
-    if (selected) return AppTheme.accent;
-    return const Color(0xFF393B40);
+  Color _borderColor(bool focused) {
+    if (focused || selected) return AppTheme.accent;
+    return const Color(0x14FFFFFF);
   }
 
   Color _textColor(bool focused) {
-    if (selected) return AppTheme.accent;
     if (focused) return Colors.white;
+    if (selected) return AppTheme.accent;
     return Colors.white54;
   }
 }

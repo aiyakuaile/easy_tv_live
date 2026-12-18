@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../entity/sub_scribe_model.dart';
 import '../util/app_theme.dart';
 import '../generated/l10n.dart';
+import '../setting/setting_pane_style.dart';
 
 class FocusCard extends StatefulWidget {
   final SubScribeModel model;
@@ -73,11 +74,13 @@ class _FocusCardState extends State<FocusCard> {
     final compact = widget.compact;
     return Container(
       padding: compact
-          ? const EdgeInsets.only(top: 16, left: 16, right: 6, bottom: 8)
-          : const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
+          ? const EdgeInsets.only(top: 12, left: 12, right: 6, bottom: 8)
+          : const EdgeInsets.only(top: 12, left: 12, right: 10, bottom: 8),
       decoration: BoxDecoration(
-        color: widget.active ? AppTheme.bright.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
-        borderRadius: BorderRadius.circular(12),
+        // 与设置分组卡片同底色；使用中主题色淡底 + 细描边，不整卡高饱和。
+        color: widget.active ? AppTheme.accent.withValues(alpha: 0.14) : SettingPaneStyle.panelColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: widget.active ? AppTheme.accent.withValues(alpha: 0.55) : Colors.transparent),
       ),
       child: Column(
         // 紧凑（两列同行等高）时撑满高度，按钮靠 Spacer 底对齐。
@@ -86,30 +89,35 @@ class _FocusCardState extends State<FocusCard> {
         children: [
           Row(
             children: [
-              if (widget.model.local == true)
-                Container(
-                  margin: const EdgeInsets.only(right: 10),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                  // 本地标签跟随主题色深档，与影视标签同色系，不用杂色。
-                  decoration: BoxDecoration(color: AppTheme.deep, borderRadius: BorderRadius.circular(4)),
-                  child: Text(S.current.vodLocal, style: const TextStyle(color: Colors.white, fontSize: 12)),
-                ),
+              SettingIconBadge(icon: widget.model.local == true ? Icons.folder_outlined : Icons.live_tv_outlined),
+              const SizedBox(width: 14),
               Expanded(
                 child: Text(
                   _calcLinkName(),
-                  style: TextStyle(fontSize: compact ? 17 : 20),
+                  style: const TextStyle(fontSize: 16, color: Colors.white),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (widget.model.local == true) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
+                  child: Text(S.current.vodLocal, style: TextStyle(color: AppTheme.accent, fontSize: 12)),
+                ),
+              ],
             ],
           ),
-          SizedBox(height: compact ? 10 : 12),
-          Text(
-            '${S.current.createTime}：${widget.model.time}',
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: compact ? 13 : 14),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(left: 54),
+            child: Text(
+              '${S.current.createTime}：${widget.model.time}',
+              style: const TextStyle(color: Colors.white54, fontSize: 13),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           if (compact) const Spacer() else const SizedBox(height: 12),
           if (compact) const SizedBox(height: 6),
@@ -128,7 +136,7 @@ class _FocusCardState extends State<FocusCard> {
                         final controller = TextEditingController(text: widget.model.link);
                         return AlertDialog(
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          backgroundColor: const Color(0xFF393B40),
+                          backgroundColor: const Color(0xFF1F242D),
                           title: Text(S.current.edit, style: const TextStyle(color: Colors.white, fontSize: 20)),
                           content: SingleChildScrollView(
                             child: TextField(
@@ -197,7 +205,7 @@ class _FocusCardState extends State<FocusCard> {
                       builder: (context) {
                         return AlertDialog(
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          backgroundColor: const Color(0xFF393B40),
+                          backgroundColor: const Color(0xFF1F242D),
                           content: Text(S.current.dialogDeleteContent, style: const TextStyle(color: Colors.white, fontSize: 20)),
                           actions: [
                             TextButton(
