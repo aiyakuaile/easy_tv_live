@@ -35,8 +35,8 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF1E2022),
-      appBar: AppBar(leading: const SizedBox.shrink(), title: Text(S.current.wechatRewardTitle), backgroundColor: const Color(0xFF1E2022)),
+      backgroundColor: Colors.black,
+      appBar: AppBar(leading: const SizedBox.shrink(), title: Text(S.current.wechatRewardTitle), backgroundColor: Colors.black),
       body: RewardLandscapeView(rewardText: rewardText),
     );
   }

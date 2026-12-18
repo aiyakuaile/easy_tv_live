@@ -1,10 +1,51 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
+import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../util/http_util.dart';
+
+/// 赞赏页视觉与设置页统一：黑底、#161A20 圆角面板、主题色图标徽标与点缀。
+const _panelColor = Color(0xFF161A20);
+const _panelRadius = 18.0;
+
+/// 主题色图标徽标（与设置页行图标同规格：40×40、圆角 12、主题色淡底）。
+class _HeartBadge extends StatelessWidget {
+  const _HeartBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+      child: Icon(Icons.favorite_border, size: 22, color: AppTheme.accent),
+    );
+  }
+}
+
+/// 赞赏码图：圆角收边 + 细描边 + 主题色微光，不再整幅白图贴边。
+class _AppreciateImage extends StatelessWidget {
+  const _AppreciateImage();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(_panelRadius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.16), blurRadius: 28, spreadRadius: -6)],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(_panelRadius),
+        child: Image.asset('assets/images/appreciate.png', fit: BoxFit.contain),
+      ),
+    );
+  }
+}
 
 class RewardPage extends StatefulWidget {
   /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
@@ -38,26 +79,55 @@ class _RewardPageState extends State<RewardPage> {
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height;
     return Scaffold(
-      appBar: AppBar(automaticallyImplyLeading: !widget.embedded, title: Text(S.current.setDonateList)),
-      body: landscape
-          ? RewardLandscapeView(rewardText: rewardText)
-          : SingleChildScrollView(
-              padding: const EdgeInsets.only(left: 20, right: 20, bottom: 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(S.current.setDonateWechatTip),
-                  const Divider(),
-                  Image.asset('assets/images/appreciate.png'),
-                  const SizedBox(height: 20),
-                  Text(S.current.setDonateThanks, style: const TextStyle(fontSize: 17)),
-                  Text(S.current.setDonateMissingTip, style: const TextStyle(fontSize: 10)),
-                  const Divider(),
-                  Text(rewardText, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 2.0)),
-                ],
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
+        backgroundColor: Colors.black,
+        surfaceTintColor: Colors.transparent,
+        title: Text(S.current.setDonateList),
+      ),
+      body: landscape ? RewardLandscapeView(rewardText: rewardText) : _buildPortrait(),
+    );
+  }
+
+  /// 竖屏保持原结构：提示 → 赞赏码 → 鸣谢 → 名单，仅换视觉语言。
+  Widget _buildPortrait() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const _HeartBadge(),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(S.current.setDonateWechatTip, style: const TextStyle(fontSize: 15, height: 1.45, color: Colors.white70)),
               ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const _AppreciateImage(),
+          const SizedBox(height: 22),
+          Text(
+            S.current.setDonateThanks,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
+          ),
+          const SizedBox(height: 6),
+          Text(S.current.setDonateMissingTip, style: const TextStyle(fontSize: 12, height: 1.45, color: Colors.white38)),
+          const SizedBox(height: 18),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            decoration: BoxDecoration(color: _panelColor, borderRadius: BorderRadius.circular(_panelRadius)),
+            child: Text(
+              rewardText,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.95, color: Colors.white70),
             ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -134,40 +204,89 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
     _scrollController.animateTo(target, duration: const Duration(milliseconds: 300), curve: Curves.linear);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(child: Image.asset('assets/images/appreciate.png', fit: BoxFit.contain)),
-        Expanded(
-          child: Container(
-            color: Theme.of(context).cardColor,
-            child: Column(
-              children: [
-                const SizedBox(height: 10.0),
-                Text(S.current.rewardList, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                const Divider(),
-                Expanded(
-                  child: SingleChildScrollView(
-                    controller: _scrollController,
-                    child: Text(widget.rewardText, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
-                  ),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: IconButton(onPressed: () => _scrollBy(-100), icon: const Icon(Icons.keyboard_arrow_up)),
-                    ),
-                    Expanded(
-                      child: IconButton(onPressed: () => _scrollBy(100), icon: const Icon(Icons.keyboard_arrow_down)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+  Widget _scrollButton(IconData icon, double delta) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: IconButton(
+          onPressed: () => _scrollBy(delta),
+          icon: Icon(icon, size: 26),
+          color: Colors.white70,
+          focusColor: AppTheme.accent.withValues(alpha: 0.22),
+          hoverColor: AppTheme.accent.withValues(alpha: 0.14),
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.white.withValues(alpha: 0.05),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
-      ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 黑底 + 主题深档色微光，与设置页氛围一致；内嵌右栏时同样成立。
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: const Alignment(-0.7, -0.9),
+          radius: 1.4,
+          colors: [AppTheme.deep.withValues(alpha: 0.28), Colors.black],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
+        child: Row(
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // 赞赏码方形适中居中，不再整栏铺满白图。
+                  final side = math.min(constraints.maxWidth, constraints.maxHeight);
+                  return Center(
+                    child: SizedBox(width: side, height: side, child: const _AppreciateImage()),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 24),
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(color: _panelColor, borderRadius: BorderRadius.circular(_panelRadius)),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const _HeartBadge(),
+                        const SizedBox(width: 12),
+                        Text(
+                          S.current.rewardList,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.only(top: 14),
+                        child: Text(
+                          widget.rewardText,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.9, color: Colors.white70),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(children: [_scrollButton(Icons.keyboard_arrow_up, -100), _scrollButton(Icons.keyboard_arrow_down, 100)]),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
