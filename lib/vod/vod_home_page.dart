@@ -469,8 +469,9 @@ class _VodHomePageState extends State<VodHomePage> {
     if (_error != null) {
       return VodErrorState(title: S.current.vodSourceLoadFailed, error: _error, onRetry: () => _openSource(_sourceIndex));
     }
-    // 加载中用海报骨架屏占位（带微光扫过），比孤零零的转圈有质感。
-    return VodSkeleton(sectionRows: form.isPortrait);
+    // 加载中用栏目行骨架屏占位（带微光扫过），与首页真实栏目行
+    // 同形并铺满内容区；大屏此前走网格骨架只画两行，下半屏是空的。
+    return const VodSkeleton(sectionRows: true);
   }
 
   Widget _buildPlaceholder(VodForm form) {

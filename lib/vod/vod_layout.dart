@@ -625,7 +625,11 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
     } else if (!_controller.isAnimating) {
       _controller.repeat();
     }
-    // 海报占位要和真实卡片同形：用 Stack 把色块铺满 2:3 区域。
+    final metrics = VodLandscapeMetrics.of(context);
+    // 卡片文字区与真实卡片同高（大屏 metrics.cardTextHeight，
+    // 竖屏栏目卡 6 + 标题行 + 副标题行 ≈ 40），骨架行高才和
+    // 真实栏目行/网格行对齐，加载完成不跳动。
+    final textHeight = form.isPortrait ? 40.0 : metrics.cardTextHeight;
     Widget card() => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -633,49 +637,69 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
           aspectRatio: 2 / 3,
           child: _block(radius: form.isPortrait ? 8 : 12),
         ),
-        const SizedBox(height: 8),
-        _block(height: 13, radius: 4),
-        const SizedBox(height: 6),
-        FractionallySizedBox(widthFactor: 0.6, child: _block(height: 11, radius: 4)),
+        const SizedBox(height: 7),
+        _block(height: (textHeight - 11) * 0.55, radius: 4),
+        const SizedBox(height: 4),
+        FractionallySizedBox(widthFactor: 0.6, child: _block(height: (textHeight - 11) * 0.45, radius: 4)),
       ],
     );
-    final metrics = VodLandscapeMetrics.of(context);
+    // 按内容区实际高度算要画几栏/几行，铺满整个内容区：
+    // 固定 3 栏/2 行在大屏（桌面高窗、TV）下半屏是空的。
+    // 多画一栏/一行让底部露半截，与真实列表可滚动的观感一致；
+    // 高度无界时（不应发生）退回旧的固定数量。
     if (widget.sectionRows) {
-      // 横屏骨架与真实栏目行同形：卡宽/张数按指标，不再三张均分撑满
-      // （大屏三张巨卡、小屏一栏占满一屏都和真实布局对不上）。
+      // 与真实栏目行同形：边距/标题高/标题到行距/卡宽/行高
+      // 全部对齐 _HomeSectionsView 大屏与竖屏两套真实排布。
       final pad = form.isPortrait ? 12.0 : metrics.pagePadding;
+      final topPad = form.isPortrait ? 14.0 : (metrics.compactHeight ? 12.0 : 18.0);
+      final headerHeight = form.isPortrait ? 18.0 : metrics.sectionTitleSize;
+      final headerGap = form.isPortrait ? 10.0 : (metrics.compactHeight ? 8.0 : 12.0);
+      // 栏间距：竖屏栏底 18；大屏下一栏标题的顶部内边距即栏间距。
+      final sectionGap = form.isPortrait ? 18.0 : topPad;
       return LayoutBuilder(
         builder: (context, constraints) {
           final avail = constraints.maxWidth - pad * 2;
-          final cardWidth = form.isPortrait ? (avail - 16) / 3 : metrics.sectionCardWidthFor(avail);
-          final count = form.isPortrait ? 3 : (avail / (cardWidth + metrics.gridSpacing)).ceil().clamp(3, 9);
+          final cardWidth = form.isPortrait ? (avail - 16) / 3.15 : metrics.sectionCardWidthFor(avail);
+          final spacing = form.isPortrait ? 8.0 : metrics.gridSpacing;
+          final railHeight = cardWidth * 1.5 + textHeight;
+          final sectionExtent = headerHeight + headerGap + railHeight + sectionGap;
+          final sections = constraints.maxHeight.isFinite
+              ? ((constraints.maxHeight - topPad + sectionExtent) / sectionExtent).ceil().clamp(2, 10)
+              : 3;
+          // 横向张数铺到右边缘并露半张，和真实横滑行一致。
+          final count = ((constraints.maxWidth - pad + spacing) / (cardWidth + spacing)).ceil().clamp(3, 14);
           final list = ListView(
             physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(pad, metrics.compactHeight ? 10 : 14, pad, 20),
+            padding: EdgeInsets.only(top: topPad, bottom: 20),
             children: [
-              for (var section = 0; section < 3; section++) ...[
-                Row(
-                  children: [
-                    Container(
-                      width: 4,
-                      height: form.isPortrait ? 18 : metrics.sectionTitleSize,
-                      decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
-                    ),
-                    const SizedBox(width: 8),
-                    _block(width: 96, height: 17, radius: 4),
-                  ],
-                ),
-                SizedBox(height: metrics.compactHeight ? 8 : 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var i = 0; i < count; i++) ...[
-                      if (i > 0) SizedBox(width: form.isPortrait ? 8 : metrics.gridSpacing),
-                      SizedBox(width: cardWidth, child: card()),
+              for (var section = 0; section < sections; section++) ...[
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 4,
+                        height: headerHeight,
+                        decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
+                      ),
+                      SizedBox(width: form.isPortrait ? 8 : 10),
+                      _block(width: 96, height: headerHeight * 0.72, radius: 4),
                     ],
-                  ],
+                  ),
                 ),
-                SizedBox(height: metrics.compactHeight ? 14 : 22),
+                SizedBox(height: headerGap),
+                SizedBox(
+                  height: railHeight,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsets.symmetric(horizontal: pad),
+                    itemCount: count,
+                    separatorBuilder: (_, _) => SizedBox(width: spacing),
+                    itemBuilder: (context, index) => SizedBox(width: cardWidth, child: card()),
+                  ),
+                ),
+                SizedBox(height: sectionGap),
               ],
             ],
           );
@@ -686,19 +710,26 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
     return LayoutBuilder(
       builder: (context, constraints) {
         final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
+        final topPad = form.isPortrait ? 14.0 : (metrics.compactHeight ? 10.0 : 14.0);
         final avail = constraints.maxWidth - pad * 2;
         final columns = form.isPortrait ? form.posterColumns(constraints.maxWidth) : metrics.posterColumnsFor(avail);
-        final cardWidth = (avail - metrics.gridSpacing * (columns - 1)) / columns;
+        final crossSpacing = form.isPortrait ? 12.0 : metrics.gridSpacing;
+        final mainSpacing = form.isPortrait ? 16.0 : metrics.gridMainSpacing;
+        final cardWidth = (avail - crossSpacing * (columns - 1)) / columns;
+        final cellHeight = cardWidth * 1.5 + textHeight;
+        final rows = constraints.maxHeight.isFinite
+            ? ((constraints.maxHeight - topPad + cellHeight + mainSpacing) / (cellHeight + mainSpacing)).ceil().clamp(2, 12)
+            : 2;
         final grid = GridView.builder(
           physics: const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(pad, 12, pad, 20),
+          padding: EdgeInsets.fromLTRB(pad, topPad, pad, 20),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
-            crossAxisSpacing: form.isPortrait ? 12 : metrics.gridSpacing,
-            mainAxisSpacing: form.isPortrait ? 16 : metrics.gridMainSpacing,
-            childAspectRatio: form.isPortrait ? 0.60 : metrics.gridAspectFor(cardWidth),
+            crossAxisSpacing: crossSpacing,
+            mainAxisSpacing: mainSpacing,
+            childAspectRatio: cardWidth / cellHeight,
           ),
-          itemCount: columns * 2,
+          itemCount: columns * rows,
           itemBuilder: (context, index) => card(),
         );
         return reduced ? grid : RepaintBoundary(child: _shimmer(grid));

@@ -1,0 +1,49 @@
+import 'package:easy_tv_live/vod/vod_layout.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  Future<void> pumpSkeleton(WidgetTester tester, {required bool sectionRows}) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              const SizedBox(height: 72),
+              Expanded(child: VodSkeleton(sectionRows: sectionRows)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  double bottommostBlock(WidgetTester tester) {
+    var bottom = 0.0;
+    for (final element in find.byType(Container).evaluate()) {
+      final box = element.renderObject;
+      if (box is RenderBox && box.hasSize) {
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (rect.bottom > bottom) bottom = rect.bottom;
+      }
+    }
+    return bottom;
+  }
+
+  testWidgets('large section skeleton fills content height', (tester) async {
+    await pumpSkeleton(tester, sectionRows: true);
+    expect(tester.takeException(), isNull);
+    // 骨架块应延伸到画面底部附近，而不是只占上半屏。
+    expect(bottommostBlock(tester), greaterThan(1000));
+  });
+
+  testWidgets('large grid skeleton fills content height', (tester) async {
+    await pumpSkeleton(tester, sectionRows: false);
+    expect(tester.takeException(), isNull);
+    expect(bottommostBlock(tester), greaterThan(1000));
+  });
+}
