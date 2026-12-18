@@ -218,6 +218,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setRemoteConfigItem": MessageLookupByLibrary.simpleMessage("远程配置项"),
     "setRemoteConfigScanTip": MessageLookupByLibrary.simpleMessage("手机扫描下方二维码进行推送远程配置地址"),
     "setScan": MessageLookupByLibrary.simpleMessage("扫一扫"),
+    "setScanHint": MessageLookupByLibrary.simpleMessage("将二维码放入取景框内，即可自动识别"),
     "setScanToDonate": MessageLookupByLibrary.simpleMessage("扫码赞赏"),
     "setShowAdultSources": MessageLookupByLibrary.simpleMessage("显示成人内容源"),
     "setShowAdultSourcesSubtitle": MessageLookupByLibrary.simpleMessage("默认隐藏标记为成人内容的影视源"),

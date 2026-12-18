@@ -902,6 +902,11 @@ class S {
     return Intl.message('扫一扫', name: 'setScan', desc: '', args: []);
   }
 
+  /// `将二维码放入取景框内，即可自动识别`
+  String get setScanHint {
+    return Intl.message('将二维码放入取景框内，即可自动识别', name: 'setScanHint', desc: '', args: []);
+  }
+
   /// `相机不可用：{code} 请检查相机权限后重试`
   String setCameraUnavailable(Object code) {
     return Intl.message('相机不可用：${code}\n请检查相机权限后重试', name: 'setCameraUnavailable', desc: '', args: [code]);

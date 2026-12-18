@@ -226,6 +226,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Scan the QR code below with your phone to push the remote config address",
     ),
     "setScan": MessageLookupByLibrary.simpleMessage("Scan"),
+    "setScanHint": MessageLookupByLibrary.simpleMessage("Place the QR code inside the frame to scan"),
     "setScanToDonate": MessageLookupByLibrary.simpleMessage("Scan to Donate"),
     "setShowAdultSources": MessageLookupByLibrary.simpleMessage("Show Adult Content Sources"),
     "setShowAdultSourcesSubtitle": MessageLookupByLibrary.simpleMessage("VOD sources marked as adult content are hidden by default"),

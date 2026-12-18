@@ -118,7 +118,7 @@ class MyApp extends StatelessWidget {
             RouterKeys.setting: (BuildContext context) => const SettingPage(),
             RouterKeys.settingFont: (BuildContext context) => const AdaptiveSubPage(child: SettingFontPage()),
             RouterKeys.settingReward: (BuildContext context) => const AdaptiveSubPage(child: RewardPage()),
-            RouterKeys.settingQrScan: (BuildContext context) => const AdaptiveSubPage(maxWidth: 720, child: QrScanPage()),
+            RouterKeys.settingQrScan: (BuildContext context) => const QrScanPage(),
             RouterKeys.settingRemote: (BuildContext context) => const AdaptiveSubPage(child: SettingRemote()),
           },
           localizationsDelegates: [S.delegate, ...GlobalMaterialLocalizations.delegates],
