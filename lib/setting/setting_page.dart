@@ -189,13 +189,6 @@ class _SettingPageState extends State<SettingPage> {
                 CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
               },
             ),
-          _SettingRow(
-            icon: Icons.description_outlined,
-            title: S.current.releaseHistory,
-            onTap: () {
-              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.releaseLink);
-            },
-          ),
         ],
       ),
       _SettingGroupDef(
