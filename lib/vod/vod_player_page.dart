@@ -16,9 +16,13 @@ import 'media_proxy.dart';
 import 'playback_history.dart';
 import 'vod_layout.dart';
 
+/// 播放页独立面板：选集、倍速、线路各自打开，不再合并。
+enum _PanelKind { episodes, speed, server }
+
 /// 影视独立播放页：与现有直播播放逻辑完全分开。
 /// 点播显示进度条（带缓冲段），遥控器左右快退/快进（长按步进加大）、
-/// 确认暂停/继续、上下切集、菜单键呼出选集/倍速/线路面板、数字键选集；
+/// 确认暂停/继续、上下切集、菜单键呼出选集面板、数字键选集；
+/// 选集与倍速是控制条上两个独立按钮，各自打开对应面板；
 /// 直播不显示进度条，左右切换线路。
 /// 手机触摸（横竖屏统一）：单击显隐控制条、双击暂停/继续、
 /// 左右滑调进度、长按倍速；横屏另有左侧上下滑调亮度、右侧上下滑调音量。
@@ -121,9 +125,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 新控制器初始化完成后先 seek 到这里再播放，避免先出声后跳。
   Duration? _pendingSeek;
 
-  /// 选集/倍速/线路面板是否打开。打开时暂停控制层自动隐藏，
-  /// 返回键先关面板而不是退出播放页。
-  bool _panelOpen = false;
+  /// 当前打开的面板（选集/倍速/线路各自独立，null 为未打开）。
+  /// 打开时暂停控制层自动隐藏，返回键先关面板而不是退出播放页。
+  _PanelKind? _panelKind;
+  bool get _panelOpen => _panelKind != null;
 
   /// 本集已取消自动下一集的代次；往回拖出片尾区后重新允许提示。
   int _autoNextCancelledGeneration = -1;
@@ -666,20 +671,20 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  // ---- 面板（选集 / 倍速 / 线路）----
+  // ---- 面板（选集 / 倍速 / 线路各自独立）----
 
-  void _openPanel() {
-    if (_panelOpen) return;
+  void _openPanel(_PanelKind kind) {
+    if (_panelKind == kind) return;
     _hideTimer?.cancel();
     setState(() {
-      _panelOpen = true;
+      _panelKind = kind;
       _showControls = true;
     });
   }
 
   void _closePanel({bool refocus = true}) {
     if (!_panelOpen) return;
-    setState(() => _panelOpen = false);
+    setState(() => _panelKind = null);
     _pokeControls();
     if (refocus) _refocusVideo();
   }
@@ -900,7 +905,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.contextMenu) {
-      _panelOpen ? _closePanel() : _openPanel();
+      _panelOpen
+          ? _closePanel()
+          : _openPanel(widget.isLive ? _PanelKind.server : (widget.episodes.length > 1 ? _PanelKind.episodes : _PanelKind.speed));
       return KeyEventResult.handled;
     }
     if (_panelOpen) return KeyEventResult.ignored;
@@ -985,24 +992,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final stage = Stack(
       fit: StackFit.expand,
       children: [
-        // 品牌色调暗底：加载/出错/黑边时不是纯黑，和占位新风格同调。
-        Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                // 主题深色档派生暗底，换主题色时舞台底色同步变调。
-                colors: [
-                  Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.22), VodColors.background),
-                  VodColors.background,
-                  Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.10), VodColors.background),
-                ],
-                stops: const [0, 0.55, 1],
-              ),
-            ),
-          ),
-        ),
+        // 舞台底色纯黑：加载/出错/黑边时不带主题色。
+        const Positioned.fill(child: ColoredBox(color: Colors.black)),
         if (controller != null && value != null && value.isInitialized)
           Center(
             child: AspectRatio(aspectRatio: value.aspectRatio == 0 ? 16 / 9 : value.aspectRatio, child: VideoPlayer(controller)),
@@ -1079,7 +1070,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         }
       },
       child: Scaffold(
-        backgroundColor: VodColors.background,
+        backgroundColor: Colors.black,
         body: Focus(
           canRequestFocus: false,
           skipTraversal: true,
@@ -1109,7 +1100,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 画面手势层。手机横竖屏统一：单击显隐控制条、双击暂停/继续、
   /// 左右滑调进度、长按倍速；横屏另有左亮度/右音量上下滑。
   /// 原横屏单击暂停改为双击暂停（与竖屏及主流播放器一致），
-  /// 快进快退靠左右滑进度、长按倍速与控制条 ±10 秒键。
+  /// 快进快退靠左右滑进度与长按倍速（无 ±10 秒按钮）。
   /// 拖动/长按识别成功后单击自动取消，不会误触显隐；
   /// 安卓 TV 不挂触摸手势，只留点按呼出控制条作鼠标兜底。
   Widget _buildGestureLayer(VodForm form) {
@@ -1631,8 +1622,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 顶部渐变标题栏：返回 + 标题/集名两级，右侧线路/选集入口。
-  /// 次要功能收在顶栏右侧与面板里，底栏只留播放核心操作。
+  /// 顶部黑渐变标题栏：返回 + 标题/集名两级，右侧线路入口。
+  /// 选集与倍速是底栏两个独立按钮，各自打开对应面板。
   Widget _topBar(VodForm form, double t) {
     final pad = form.isPortrait ? 12.0 : form.pagePadding;
     final subtitle = widget.isLive ? '直播中' : (widget.episodes.length > 1 ? _episode.label : null);
@@ -1723,25 +1714,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   row: _topFocusOrder,
                   isTop: true,
                   icon: Icons.swap_horiz,
-                  // 竖屏顶栏宽度有限，线路/选集只留图标给标题让位。
+                  // 竖屏顶栏宽度有限，线路只留图标给标题让位。
                   label: form.isPortrait ? null : '线路',
                   pill: !form.isPortrait,
                   tooltip: '线路',
-                  onPressed: _openPanel,
-                ),
-              ],
-              if (!widget.isLive && widget.episodes.length > 1) ...[
-                const SizedBox(width: 10),
-                _controlButton(
-                  id: 'episodes',
-                  form: form,
-                  row: _topFocusOrder,
-                  isTop: true,
-                  icon: Icons.playlist_play,
-                  label: form.isPortrait ? null : '选集',
-                  pill: !form.isPortrait,
-                  tooltip: '选集',
-                  onPressed: _openPanel,
+                  onPressed: () => _openPanel(_PanelKind.server),
                 ),
               ],
             ],
@@ -1814,6 +1791,36 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
+  /// 选集独立按钮：直接打开选集面板（与倍速分开）。
+  Widget _episodesButton(VodForm form) {
+    return _controlButton(
+      id: 'episodes',
+      form: form,
+      row: _bottomFocusOrder,
+      isTop: false,
+      icon: Icons.playlist_play,
+      label: form.isPortrait ? null : '选集',
+      pill: !form.isPortrait,
+      tooltip: '选集',
+      onPressed: () => _openPanel(_PanelKind.episodes),
+    );
+  }
+
+  /// 倍速独立按钮：直接打开倍速面板（与选集分开）。
+  Widget _speedButton(VodForm form) {
+    return _controlButton(
+      id: 'speed',
+      form: form,
+      row: _bottomFocusOrder,
+      isTop: false,
+      icon: form.isPortrait ? null : Icons.speed,
+      label: _speedLabel,
+      pill: true,
+      tooltip: '倍速',
+      onPressed: () => _openPanel(_PanelKind.speed),
+    );
+  }
+
   /// 显示用当前位置：拖进度时跟随拖动目标，松手后回到真实位置。
   Duration _displayPosition(VideoPlayerValue value) {
     if (_scrubbing && _scrubFraction != null) {
@@ -1842,9 +1849,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 竖屏控制层：顶栏返回+标题+线路/选集；底栏进度行（时间+可拖进度）
-  /// 加一排均布核心键（播放/-10/+10/倍速/下一集/全屏），
-  /// 次要功能（线路/选集/倍速选项）收进面板，不挤占竖屏宽度。
+  /// 竖屏控制层：顶栏返回+标题+线路；底栏进度行（时间+可拖进度）
+  /// 加一排均布核心键（播放/选集/倍速/下一集/全屏），选集与倍速
+  /// 是两个独立按钮。无快进快退键，快进靠左右滑与长按倍速。
   Widget _buildPortraitControls(VideoPlayerValue? value, double t) {
     const form = VodForm.phonePortrait;
     _topFocusOrder = [];
@@ -1881,35 +1888,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     _playButton(form, value),
-                    _controlButton(
-                      id: 'rewind10',
-                      form: form,
-                      row: _bottomFocusOrder,
-                      isTop: false,
-                      icon: Icons.replay_10,
-                      tooltip: '快退 10 秒',
-                      onPressed: () => _seekBy(-10),
-                    ),
-                    _controlButton(
-                      id: 'forward10',
-                      form: form,
-                      row: _bottomFocusOrder,
-                      isTop: false,
-                      icon: Icons.forward_10,
-                      tooltip: '快进 10 秒',
-                      onPressed: () => _seekBy(10),
-                    ),
+                    if (widget.episodes.length > 1) _episodesButton(form),
                     // 竖屏倍速只留文字胶囊（倍速/1.5x），省下图标宽度防拥挤。
-                    _controlButton(
-                      id: 'speed',
-                      form: form,
-                      row: _bottomFocusOrder,
-                      isTop: false,
-                      label: _speedLabel,
-                      pill: true,
-                      tooltip: '倍速',
-                      onPressed: _openPanel,
-                    ),
+                    _speedButton(form),
                     if (widget.episodes.length > 1)
                       _controlButton(
                         id: 'next',
@@ -1930,16 +1911,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 选集 / 倍速 / 线路统一面板：竖屏底部抽屉，横屏/TV 右侧栏。
-  /// 菜单键、控制层按钮都能打开；播放不中断，返回键先关面板。
+  /// 独立面板：选集/倍速/线路各开各的，只显示对应内容。
+  /// 竖屏底部抽屉，横屏/TV 右侧栏；播放不中断，返回键先关面板。
   Widget _buildPanel(VodForm form) {
-    Widget sectionLabel(String text) => Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 10),
-      child: Text(
-        text,
-        style: TextStyle(fontSize: form.isTv ? 18 : 15, fontWeight: FontWeight.w700, color: VodColors.textSecondary),
-      ),
-    );
     final content = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
@@ -1961,16 +1935,17 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    widget.isLive ? '播放线路' : '选集 · 共 ${widget.episodes.length} 集',
-                    style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w800),
-                  ),
+                  child: Text(switch (_panelKind) {
+                    _PanelKind.speed => '倍速',
+                    _PanelKind.server => '播放线路',
+                    _ => '选集 · 共 ${widget.episodes.length} 集',
+                  }, style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w800)),
                 ),
                 VodIconButton(onPressed: _closePanel, icon: Icons.close),
               ],
             ),
-            if (!widget.isLive) ...[
-              sectionLabel('倍速'),
+            const SizedBox(height: 16),
+            if (_panelKind == _PanelKind.speed) ...[
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -1979,15 +1954,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     VodChip(
                       title: '${option}x',
                       selected: _speed == option,
-                      // 没有选集网格可落焦时（单集），遥控先落在当前倍速上。
-                      autofocus: form.usesRemoteFocus && widget.episodes.length <= 1 && _speed == option,
+                      autofocus: form.usesRemoteFocus && _speed == option,
                       onTap: () => _setSpeed(option),
                     ),
                 ],
               ),
             ],
-            if (_servers.length > 1) ...[
-              sectionLabel('线路'),
+            if (_panelKind == _PanelKind.server && _servers.length > 1) ...[
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -1996,19 +1969,17 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     VodChip(
                       title: _servers[i].label.isEmpty ? '线路 ${i + 1}' : _servers[i].label,
                       selected: _serverId == null ? i == 0 : _servers[i].id == _serverId,
-                      // 直播没有选集网格，遥控先落在当前线路上。
-                      autofocus: form.usesRemoteFocus && widget.isLive && (_serverId == null ? i == 0 : _servers[i].id == _serverId),
+                      autofocus: form.usesRemoteFocus && (_serverId == null ? i == 0 : _servers[i].id == _serverId),
                       onTap: () => _switchServerTo(_servers[i].id),
                     ),
                 ],
               ),
-            ] else if (widget.isLive)
+            ] else if (_panelKind == _PanelKind.server)
               const Padding(
                 padding: EdgeInsets.only(top: 16),
                 child: Text('暂无可切换的线路', style: TextStyle(color: VodColors.textSecondary)),
               ),
-            if (!widget.isLive && widget.episodes.length > 1) ...[
-              sectionLabel('选集'),
+            if (_panelKind == _PanelKind.episodes && widget.episodes.length > 1) ...[
               Flexible(
                 // 与详情页同一套流式动态宽度：长集名按钮变宽完整显示，
                 // 短集名紧凑；集多时面板内纵向滚动。
@@ -2182,8 +2153,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 横屏/TV 控制层：顶栏同竖屏（字号放大）；底栏整行进度条，
-  /// 下一行播放/-10/+10/下一集/时间，右侧倍速与全屏（手机），
-  /// 安卓 TV 右侧留一句遥控提示（菜单/数字键入口）。
+  /// 下一行播放/下一集/时间，右侧选集与倍速两个独立按钮加全屏（手机）。
+  /// 无快进快退键，快进靠左右滑、长按倍速与遥控左右键。
   Widget _buildLargeControls(VideoPlayerValue? value, VodForm form, double t) {
     _topFocusOrder = [];
     _bottomFocusOrder = [];
@@ -2205,26 +2176,6 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 children: [
                   _playButton(form, value),
                   if (!widget.isLive) ...[
-                    SizedBox(width: gap),
-                    _controlButton(
-                      id: 'rewind10',
-                      form: form,
-                      row: _bottomFocusOrder,
-                      isTop: false,
-                      icon: Icons.replay_10,
-                      tooltip: '快退 10 秒',
-                      onPressed: () => _seekBy(-10),
-                    ),
-                    SizedBox(width: gap),
-                    _controlButton(
-                      id: 'forward10',
-                      form: form,
-                      row: _bottomFocusOrder,
-                      isTop: false,
-                      icon: Icons.forward_10,
-                      tooltip: '快进 10 秒',
-                      onPressed: () => _seekBy(10),
-                    ),
                     if (widget.episodes.length > 1) ...[
                       SizedBox(width: gap),
                       _controlButton(
@@ -2248,21 +2199,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     Padding(
                       padding: const EdgeInsets.only(right: 18),
                       child: Text(
-                        widget.isLive ? '左右切换线路 · 菜单选线路' : '菜单选集/倍速/线路 · 数字键选集',
+                        widget.isLive ? '左右切换线路 · 菜单选线路' : '左右快退快进 · 菜单选集 · 数字键选集',
                         style: const TextStyle(fontSize: 15, color: Colors.white54),
                       ),
                     ),
-                  if (!widget.isLive)
-                    _controlButton(
-                      id: 'speed',
-                      form: form,
-                      row: _bottomFocusOrder,
-                      isTop: false,
-                      icon: Icons.speed,
-                      label: _speedLabel,
-                      pill: true,
-                      onPressed: _openPanel,
-                    ),
+                  if (!widget.isLive && widget.episodes.length > 1) ...[_episodesButton(form), SizedBox(width: gap)],
+                  if (!widget.isLive) _speedButton(form),
                   if (!form.isTv && _showFullscreenButton) ...[SizedBox(width: gap), _fullscreenControlButton(form)],
                 ],
               ),
