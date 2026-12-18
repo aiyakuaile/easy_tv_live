@@ -742,9 +742,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   // ---- 触摸手势（手机横竖屏；安卓 TV 不挂）----
 
   Future<void> _loadBrightnessVolume() async {
-    try {
-      _brightness = await ScreenBrightness().application;
-    } catch (_) {}
+    // 亮度只给手机手势：桌面端不调用（Windows 无应用亮度会抛错），
+    // 音量插件桌面可用，保留并靠异常捕获兜底。
+    if (_touchGestures) {
+      try {
+        _brightness = await ScreenBrightness().application;
+      } catch (_) {}
+    }
     try {
       _volume = await FlutterVolumeController.getVolume() ?? 0.5;
       // 手势调音量时不弹系统音量条，用自己的浮层；离开页面恢复。
@@ -813,6 +817,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (_panelOpen) return;
     final width = MediaQuery.sizeOf(context).width;
     _verticalKind = details.localPosition.dx < width / 2 ? 1 : 2;
+    // 左侧亮度手势仅手机；桌面鼠标拖动左侧不调亮度。
+    if (_verticalKind == 1 && !_touchGestures) {
+      _verticalKind = 0;
+      return;
+    }
     // 首次手势前若还没读到系统值，补读一次，避免从默认值跳变。
     if ((_verticalKind == 1 && _brightness == null) || (_verticalKind == 2 && _volume == null)) {
       unawaited(_loadBrightnessVolume());
@@ -824,6 +833,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final height = MediaQuery.sizeOf(context).height;
     final delta = -details.delta.dy / (height * 0.7);
     if (_verticalKind == 1) {
+      if (!_touchGestures) return;
       final next = ((_brightness ?? 0.5) + delta).clamp(0.0, 1.0);
       if ((next - (_brightness ?? 0.5)).abs() < 0.005 && _brightness != null) return;
       _brightness = next;

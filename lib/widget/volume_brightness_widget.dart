@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
+import '../util/env_util.dart';
 
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:screen_brightness/screen_brightness.dart';
@@ -20,6 +23,12 @@ class _VolumeBrightnessWidgetState extends State<VolumeBrightnessWidget> {
   // 2.volume
   int _controlType = 0;
 
+  bool _volumeUiHidden = false;
+
+  /// 手势调亮度只给手机：桌面端显示器亮度接口不可靠
+  /// （Windows 无应用亮度时会抛 PlatformException），TV 也用不上。
+  bool get _brightnessEnabled => EnvUtil.isMobile && !EnvUtil.isTV();
+
   @override
   void initState() {
     _loadSystemData();
@@ -27,16 +36,26 @@ class _VolumeBrightnessWidgetState extends State<VolumeBrightnessWidget> {
   }
 
   Future<void> _loadSystemData() async {
-    _brightness = await ScreenBrightness().application;
-    _volume = await FlutterVolumeController.getVolume() ?? 0.5;
-    await FlutterVolumeController.updateShowSystemUI(false);
+    if (_brightnessEnabled) {
+      try {
+        _brightness = await ScreenBrightness().application;
+      } catch (_) {}
+    }
+    try {
+      _volume = await FlutterVolumeController.getVolume() ?? 0.5;
+      await FlutterVolumeController.updateShowSystemUI(false);
+      _volumeUiHidden = true;
+    } catch (_) {}
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     // 恢复系统音量 UI，避免全局状态泄漏到其他页面
-    FlutterVolumeController.updateShowSystemUI(true);
+    if (_volumeUiHidden) {
+      _volumeUiHidden = false;
+      unawaited(FlutterVolumeController.updateShowSystemUI(true).catchError((_) {}));
+    }
     super.dispose();
   }
 
@@ -50,17 +69,21 @@ class _VolumeBrightnessWidgetState extends State<VolumeBrightnessWidget> {
           final width = MediaQuery.of(context).size.width;
           if (details.localPosition.dx > width / 2) {
             _controlType = 2;
-          } else {
+          } else if (_brightnessEnabled) {
             _controlType = 1;
+          } else {
+            _controlType = 0;
           }
         },
         onVerticalDragUpdate: (DragUpdateDetails details) {
           if (_controlType == 2) {
             _volume = (_volume + (-details.delta.dy / 500)).clamp(0.0, 1.0);
-            FlutterVolumeController.setVolume(_volume);
-          } else {
+            unawaited(FlutterVolumeController.setVolume(_volume).catchError((_) {}));
+          } else if (_controlType == 1 && _brightnessEnabled) {
             _brightness = (_brightness + (-details.delta.dy / 500)).clamp(0.0, 1.0);
-            ScreenBrightness().setApplicationScreenBrightness(_brightness);
+            unawaited(ScreenBrightness().setApplicationScreenBrightness(_brightness).catchError((_) {}));
+          } else {
+            return;
           }
           setState(() {});
         },
