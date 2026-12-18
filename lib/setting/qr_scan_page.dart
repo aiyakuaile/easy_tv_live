@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -19,7 +18,9 @@ class QrScanPage extends StatefulWidget {
 class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final MobileScannerController controller = MobileScannerController(autoStart: false, formats: [BarcodeFormat.qrCode]);
 
-  late final AnimationController _scanLine = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+  late final AnimationController _scanLine = AnimationController(vsync: this, duration: const Duration(milliseconds: 2000));
+
+  late final Animation<double> _scanCurve = CurvedAnimation(parent: _scanLine, curve: Curves.easeInOut);
 
   String? _code;
 
@@ -90,7 +91,7 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, Si
             },
           ),
           // 取景框 + 框外压暗 + 扫描线（不拦截触摸）
-          IgnorePointer(child: _ScanFrameOverlay(animation: _scanLine)),
+          IgnorePointer(child: _ScanFrameOverlay(animation: _scanCurve)),
           // 顶部浮动返回 + 标题
           Positioned(
             top: 0,
@@ -118,7 +119,32 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, Si
               ),
             ),
           ),
-          // 底部浮动提示
+          // 框下方提示（主流扫码样式，紧跟取景框）
+          Positioned(
+            left: 0,
+            right: 0,
+            top: _frameBottom(context) + 20,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(999)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.qr_code_scanner, size: 18, color: AppTheme.accent),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(S.current.setScanHint, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // 底部闪光灯（相机支持才显示）
           Positioned(
             left: 0,
             right: 0,
@@ -126,21 +152,25 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, Si
             child: SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+                padding: const EdgeInsets.only(bottom: 32),
                 child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(999)),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.qr_code_scanner, size: 18, color: AppTheme.accent),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(S.current.setScanHint, style: const TextStyle(color: Colors.white, fontSize: 14)),
-                        ),
-                      ],
-                    ),
+                  child: ValueListenableBuilder<MobileScannerState>(
+                    valueListenable: controller,
+                    builder: (context, state, _) {
+                      if (state.torchState == TorchState.unavailable) return const SizedBox.shrink();
+                      final on = state.torchState == TorchState.on;
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _FloatingIconButton(
+                            icon: on ? Icons.flash_on : Icons.flash_off_outlined,
+                            onTap: () => unawaited(controller.toggleTorch()),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(S.current.setFlashlight, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -149,6 +179,13 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, Si
         ],
       ),
     );
+  }
+
+  double _frameBottom(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final landscape = size.width > size.height;
+    final side = landscape ? size.height * 0.68 : size.width * 0.68;
+    return size.height * (landscape ? 0.5 : 0.42) + side / 2;
   }
 
   @override
@@ -202,8 +239,14 @@ class _ScanFrameOverlay extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
-        final frameSide = math.min(size.width, size.height) * (size.width > size.height ? 0.62 : 0.72);
-        final frame = Rect.fromCenter(center: Offset(size.width / 2, size.height / 2), width: frameSide, height: frameSide);
+        final landscape = size.width > size.height;
+        final frameSide = landscape ? size.height * 0.68 : size.width * 0.68;
+        // 主流扫码框略高于屏幕中心，给下方提示和闪光灯留位置。
+        final frame = Rect.fromCenter(
+          center: Offset(size.width / 2, size.height * (landscape ? 0.5 : 0.42)),
+          width: frameSide,
+          height: frameSide,
+        );
         return AnimatedBuilder(
           animation: animation,
           builder: (context, _) {
@@ -232,7 +275,7 @@ class _ScanFramePainter extends CustomPainter {
       ..addRect(Offset.zero & size)
       ..addRRect(RRect.fromRectAndRadius(frame, const Radius.circular(20)))
       ..fillType = PathFillType.evenOdd;
-    canvas.drawPath(dimPath, Paint()..color = Colors.black.withValues(alpha: 0.45));
+    canvas.drawPath(dimPath, Paint()..color = Colors.black.withValues(alpha: 0.6));
 
     // 四角括号
     const cornerLength = 30.0;

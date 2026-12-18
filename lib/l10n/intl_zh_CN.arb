@@ -350,6 +350,7 @@
     }
   },
   "setScan": "扫一扫",
+  "setFlashlight": "闪光灯",
   "setScanHint": "将二维码放入取景框内，即可自动识别",
   "setCameraUnavailable": "相机不可用：{code}\n请检查相机权限后重试",
   "@setCameraUnavailable": {

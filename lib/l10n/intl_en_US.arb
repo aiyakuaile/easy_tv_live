@@ -350,6 +350,7 @@
     }
   },
   "setScan": "Scan",
+  "setFlashlight": "Flashlight",
   "setScanHint": "Place the QR code inside the frame to scan",
   "setCameraUnavailable": "Camera unavailable: {code}\nPlease check the camera permission and try again",
   "@setCameraUnavailable": {

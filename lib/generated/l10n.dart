@@ -903,6 +903,10 @@ class S {
   }
 
   /// `将二维码放入取景框内，即可自动识别`
+  String get setFlashlight {
+    return Intl.message('闪光灯', name: 'setFlashlight', desc: '', args: []);
+  }
+
   String get setScanHint {
     return Intl.message('将二维码放入取景框内，即可自动识别', name: 'setScanHint', desc: '', args: []);
   }
