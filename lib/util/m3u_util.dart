@@ -13,6 +13,7 @@ import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
+import '../router_keys.dart';
 import '../setting/setting_page.dart';
 import 'log_util.dart';
 import '../widget/app_toast.dart';
@@ -269,6 +270,7 @@ class M3uUtil {
     return Navigator.push<bool>(
       context,
       PageRouteBuilder(
+        settings: const RouteSettings(name: RouterKeys.setting),
         pageBuilder: (context, animation, secondaryAnimation) {
           return const SettingPage();
         },

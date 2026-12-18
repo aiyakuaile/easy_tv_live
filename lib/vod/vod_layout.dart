@@ -1,4 +1,6 @@
-import 'package:dpad/dpad.dart';
+
+import '../widget/app_focusable.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
@@ -19,7 +21,7 @@ enum VodForm { phonePortrait, phoneLandscape, tv }
 
 VodForm vodFormOf(BuildContext context) {
   if (EnvUtil.isTV()) return VodForm.tv;
-  // 桌面端按大屏处理（键盘方向键导航），手机按横竖屏切换。
+  // 桌面端按大屏布局处理（键鼠操作，不走遥控焦点），手机按横竖屏切换。
   if (!EnvUtil.isMobile) return VodForm.tv;
   return MediaQuery.orientationOf(context) == Orientation.portrait ? VodForm.phonePortrait : VodForm.phoneLandscape;
 }
@@ -28,8 +30,8 @@ extension VodFormX on VodForm {
   bool get isPortrait => this == VodForm.phonePortrait;
   bool get isTv => this == VodForm.tv;
 
-  /// 大屏形态（横屏/TV）走遥控焦点；竖屏纯触摸。
-  bool get usesRemoteFocus => !isPortrait;
+  /// 遥控焦点只给安卓 TV；桌面键鼠、手机触摸都不占焦点。
+  bool get usesRemoteFocus => EnvUtil.isTV();
 
   /// 页面左右边距：电视要留安全区，竖屏贴边。
   double get pagePadding => switch (this) {
@@ -737,7 +739,7 @@ class VodIconButton extends StatelessWidget {
 }
 
 /// 胶囊选项（源 Tab / 分类 / 线路 / 选集通用）。
-/// 竖屏纯触摸；大屏可遥控聚焦，焦点时红底放大。
+/// TV 可遥控聚焦，桌面悬停、手机触摸，呈现一致。
 class VodChip extends StatelessWidget {
   final String title;
   final bool selected;
@@ -830,7 +832,7 @@ class VodChip extends StatelessWidget {
         child: InkWell(onTap: enabled ? onTap : null, borderRadius: BorderRadius.circular(999), child: chip(false)),
       );
     }
-    return DpadFocusable(
+    return AppFocusable(
       autofocus: autofocus,
       tapToSelect: false,
       onFocusChange: onFocusChange,
@@ -841,8 +843,8 @@ class VodChip extends StatelessWidget {
   }
 }
 
-/// 大屏焦点外壳：海报卡、频道卡等可聚焦元素共用。
-/// 竖屏直接返回子件（纯触摸），不引入遥控焦点。
+/// 大屏交互外壳：海报卡、频道卡等共用。TV 遥控聚焦，
+/// 桌面悬停放大，手机触摸；竖屏直接返回子件。
 class VodFocusShell extends StatelessWidget {
   final bool autofocus;
   final VoidCallback? onTap;
@@ -865,7 +867,7 @@ class VodFocusShell extends StatelessWidget {
         child: InkWell(onTap: onTap, onLongPress: onLongPress, borderRadius: BorderRadius.circular(radius), child: child),
       );
     }
-    return DpadFocusable(
+    return AppFocusable(
       autofocus: autofocus,
       // 触摸走内层 GestureDetector，避免一次点击触发两次叠页。
       tapToSelect: false,

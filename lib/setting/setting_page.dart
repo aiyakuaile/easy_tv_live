@@ -1,4 +1,7 @@
 import 'package:dpad/dpad.dart';
+
+import '../widget/app_focusable.dart';
+
 import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/app_version.dart';
@@ -93,9 +96,9 @@ class _SettingPageState extends State<SettingPage> {
     final twoPane = EnvUtil.isTV() || size.width > size.height || size.width >= 840;
     // 扫一扫是手机端操作，放页面右上角；订阅管理各端都有。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
-    // 焦点语言只给 TV（dpad 遥控）与桌面（原生键盘遍历 + 鼠标悬停）；
-    // 手机/平板横屏双栏纯触摸点选，不设 autofocus、不做聚焦预览。
-    final focusable = EnvUtil.isTV() || !EnvUtil.isMobile;
+    // 焦点语言只给 TV（dpad 遥控）：不设 autofocus、不做聚焦预览；
+    // 桌面靠鼠标悬停 + 点击，手机/平板纯触摸点选。
+    final focusable = EnvUtil.isTV();
     // 双栏时赞赏/订阅管理/字体/远程配置在左栏滚动列表、主页抽到返回栏右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
     final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
@@ -146,12 +149,20 @@ class _SettingPageState extends State<SettingPage> {
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final contentWidth = constraints.maxWidth < _twoPaneMaxWidth ? constraints.maxWidth : _twoPaneMaxWidth;
+              // 桌面窗口铺满（键鼠操作，居中留空浪费宽度）；
+              // TV/手机横屏保持限宽居中，遥控/触摸视线集中。
+              final isDesktop = !EnvUtil.isMobile && !EnvUtil.isTV();
+              final contentWidth = isDesktop || constraints.maxWidth < _twoPaneMaxWidth ? constraints.maxWidth : _twoPaneMaxWidth;
               return Center(
                 child: SizedBox(
                   width: contentWidth,
                   height: constraints.maxHeight,
-                  child: _buildTwoPane(groups, Size(contentWidth, constraints.maxHeight), showScan: showMobileEntries, focusable: focusable),
+                  child: _buildTwoPane(
+                    groups,
+                    Size(contentWidth, constraints.maxHeight),
+                    showScan: showMobileEntries,
+                    focusable: focusable,
+                  ),
                 ),
               );
             },
@@ -174,6 +185,7 @@ class _SettingPageState extends State<SettingPage> {
     }
     await navigator.push(
       MaterialPageRoute(
+        settings: const RouteSettings(name: RouterKeys.subScribe),
         builder: (ctx) => AdaptiveSubPage(child: SubScribePage(remoteIp: uri.host, isTV: false)),
       ),
     );
@@ -202,6 +214,7 @@ class _SettingPageState extends State<SettingPage> {
   void _openSubscriptionManagement(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
+        settings: const RouteSettings(name: RouterKeys.subScribe),
         builder: (_) => AdaptiveSubPage(child: SubScribePage(isTV: EnvUtil.isTV())),
       ),
     );
@@ -648,7 +661,7 @@ class _SettingPageState extends State<SettingPage> {
       );
     }
 
-    final button = DpadFocusable(
+    final button = AppFocusable(
       semanticLabel: S.current.setBack,
       onSelect: () {
         if (_sidePage != null) {
@@ -687,7 +700,7 @@ class _SettingPageState extends State<SettingPage> {
 
     return Tooltip(
       message: S.current.setScan,
-      child: DpadFocusable(
+      child: AppFocusable(
         semanticLabel: S.current.setScan,
         onSelect: () => _openScan(context),
         builder: (context, state, child) => content(state.focused, state.pressed),
@@ -721,7 +734,7 @@ class _SettingPageState extends State<SettingPage> {
 
     return Tooltip(
       message: S.current.homePage,
-      child: DpadFocusable(
+      child: AppFocusable(
         semanticLabel: S.current.homePage,
         onSelect: () => CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink),
         builder: (context, state, child) => content(state.focused, state.pressed),
@@ -934,7 +947,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 选项值与原下拉完全一致，只是换成大屏友好的整行选择。
   /// 数据代理选择：关闭（直连，默认）/ 手动选一条线路，打开时测速各线路并显示耗时。
   Future<void> _showProxyDialog(BuildContext context) async {
-    final remoteFocus = EnvUtil.isTV() || !EnvUtil.isMobile;
+    final remoteFocus = EnvUtil.isTV();
     final theme = context.read<ThemeProvider>();
     await showDialog<void>(
       context: context,
@@ -1015,7 +1028,7 @@ class _SettingPageState extends State<SettingPage> {
     required List<({int value, String label})> options,
     required ValueChanged<int> onChanged,
   }) async {
-    final remoteFocus = EnvUtil.isTV() || !EnvUtil.isMobile;
+    final remoteFocus = EnvUtil.isTV();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
@@ -1145,7 +1158,7 @@ class _SideNavItem extends StatelessWidget {
       );
     }
 
-    return DpadFocusable(
+    return AppFocusable(
       autofocus: autofocus,
       // 右栏左移回左栏时落到当前选中导航，不按行位置乱对齐。
       entry: selected,
@@ -1294,14 +1307,11 @@ class _SettingRowViewState extends State<_SettingRowView> {
       );
     }
 
-    if (!widget.remoteFocus) {
-      // 竖屏纯触摸：水波纹反馈，不引入遥控焦点框。
-      return InkWell(onTap: row.onTap, canRequestFocus: false, borderRadius: BorderRadius.circular(13), child: content(false, false));
-    }
+    // TV 走遥控焦点；桌面悬停、手机触摸都由 AppFocusable 呈现，不占焦点。
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: DpadFocusable(
+      child: AppFocusable(
         entry: widget.entry,
         // 触摸走内层 InkWell，避免一次点击触发两次；开关/值等子件不单独占焦点。
         tapToSelect: false,
@@ -1442,10 +1452,7 @@ class _OptionRow extends StatelessWidget {
       );
     }
 
-    if (!remoteFocus) {
-      return InkWell(onTap: onTap, canRequestFocus: false, borderRadius: BorderRadius.circular(13), child: content(false, false));
-    }
-    return DpadFocusable(
+    return AppFocusable(
       autofocus: selected,
       tapToSelect: false,
       onSelect: onTap,
@@ -1667,10 +1674,7 @@ class _ThemeColorDot extends StatelessWidget {
       label: S.current.setThemeColorName(color.name),
       child: Tooltip(message: color.name, child: dot(false, false)),
     );
-    if (!remoteFocus) {
-      return InkWell(onTap: onSelect, canRequestFocus: false, customBorder: const CircleBorder(), child: semantics);
-    }
-    return DpadFocusable(
+    return AppFocusable(
       semanticLabel: S.current.setThemeColorName(color.name),
       tapToSelect: false,
       // 色点行自己负责横向跟随滚动；dpad 再自动滚动会双动画抢同一

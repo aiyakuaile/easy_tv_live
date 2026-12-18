@@ -2,27 +2,107 @@ import 'package:material_ui/material_ui.dart';
 
 import 'live_home_page.dart';
 import 'plugin/plugin_store.dart';
+import 'router_keys.dart';
 import 'vod/vod_home_page.dart';
+
+/// 设置/订阅页覆盖首页时为 true：首页不切换、不启动播放，
+/// 切源只更新状态，回首页才按最新订阅重建并播放。
+class HomeCoverObserver extends RouteObserver<ModalRoute<void>> {
+  final ValueNotifier<bool> covered = ValueNotifier(false);
+  int _coverCount = 0;
+
+  bool _isCoverRoute(Route<dynamic>? route) {
+    final name = route?.settings.name;
+    return name == RouterKeys.setting || name == RouterKeys.subScribe;
+  }
+
+  void _update(int delta) {
+    _coverCount = (_coverCount + delta).clamp(0, 99);
+    covered.value = _coverCount > 0;
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    if (_isCoverRoute(route)) _update(1);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPop(route, previousRoute);
+    if (_isCoverRoute(route)) _update(-1);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didRemove(route, previousRoute);
+    if (_isCoverRoute(route)) _update(-1);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+    if (_isCoverRoute(oldRoute)) _update(-1);
+    if (_isCoverRoute(newRoute)) _update(1);
+  }
+}
+
+final homeCoverObserver = HomeCoverObserver();
+
+typedef _HomeDescriptor = ({bool isVod, String url, int revision});
 
 /// 首页动态切换：订阅页激活哪个订阅，首页就显示哪种界面。
 /// 激活直播源显示直播首页，激活影视源显示影视首页，状态持久化。
-class HomePage extends StatelessWidget {
+/// 设置/订阅页在前台时不切换首页（否则直播会在订阅页后台出声），
+/// 回到首页才按最新状态重建；直播首页同时暂停。
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
   @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  _HomeDescriptor? _shown;
+  bool _pendingSwitch = false;
+  int _liveEpoch = 0;
+
+  _HomeDescriptor get _current =>
+      (isVod: PluginStore.isVodActive, url: PluginStore.activeVodUrl, revision: PluginStore.subscriptionsRevision);
+
+  Widget _buildChild(_HomeDescriptor descriptor, {required bool covered}) {
+    if (descriptor.isVod) {
+      // key 带订阅刷新代次：刷新当前订阅后整页连同各源会话重建，
+      // 不继续用刷新前的旧源列表/旧插件会话。
+      return VodHomePage(key: ValueKey('vod-${descriptor.url}-r${descriptor.revision}'), subscriptionUrl: descriptor.url);
+    }
+    return LiveHomePage(key: ValueKey('live-$_liveEpoch'), active: !covered);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: PluginStore.activeNotifier,
-      builder: (context, _, _) {
-        if (PluginStore.isVodActive) {
-          // key 带订阅刷新代次：刷新当前订阅后整页连同各源会话重建，
-          // 不继续用刷新前的旧源列表/旧插件会话。
-          return VodHomePage(
-            key: ValueKey('vod-${PluginStore.activeVodUrl}-r${PluginStore.subscriptionsRevision}'),
-            subscriptionUrl: PluginStore.activeVodUrl,
-          );
-        }
-        return const LiveHomePage();
+    return ValueListenableBuilder<bool>(
+      valueListenable: homeCoverObserver.covered,
+      builder: (context, covered, _) {
+        return ValueListenableBuilder<int>(
+          valueListenable: PluginStore.activeNotifier,
+          builder: (context, _, _) {
+            final current = _current;
+            if (covered) {
+              // 前台是设置/订阅页：保持原首页（直播暂停），切源只记待办。
+              if (_shown != null && _shown != current) _pendingSwitch = true;
+              _shown ??= current;
+              return _buildChild(_shown!, covered: true);
+            }
+            if (_pendingSwitch) {
+              // 回首页才切换；直播切直播也要重建，加载新源频道。
+              if (!current.isVod && _shown != null && !_shown!.isVod) _liveEpoch++;
+              _pendingSwitch = false;
+            }
+            _shown = current;
+            return _buildChild(current, covered: false);
+          },
+        );
       },
     );
   }

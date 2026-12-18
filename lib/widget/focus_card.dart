@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 
 import '../entity/sub_scribe_model.dart';
 import '../util/app_theme.dart';
+import '../util/env_util.dart';
 import '../generated/l10n.dart';
 import '../setting/setting_pane_style.dart';
 
@@ -215,7 +216,7 @@ class _FocusCardState extends State<FocusCard> {
                           actions: [
                             TextButton(
                               style: _buttonStyle(),
-                              autofocus: true,
+                              autofocus: EnvUtil.isTV(),
                               onPressed: () {
                                 Navigator.pop(context, false);
                               },

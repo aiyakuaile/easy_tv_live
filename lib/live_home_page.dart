@@ -30,7 +30,9 @@ import 'widget/empty_page.dart';
 import 'widget/app_toast.dart';
 
 class LiveHomePage extends StatefulWidget {
-  const LiveHomePage({super.key});
+  /// false 表示设置/订阅页在前台：暂停且不启动播放，回首页恢复。
+  final bool active;
+  const LiveHomePage({super.key, this.active = true});
 
   @override
   State<LiveHomePage> createState() => _LiveHomePageState();
@@ -63,6 +65,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
   bool _forceFvp = false;
 
   Future<void> _playVideo(String entMsg) async {
+    if (!widget.active) return;
     if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) return;
     final generation = ++_playGeneration;
     _errorHandling = false;
@@ -130,6 +133,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
         return;
       }
       controller.addListener(_videoListener);
+      if (!widget.active) {
+        // 初始化期间进了设置/订阅页：不启动，回首页再播。
+        await controller.pause();
+        return;
+      }
       unawaited(controller.play());
       setState(() {
         toastString = S.current.loading;
@@ -264,6 +272,23 @@ class _LiveHomePageState extends State<LiveHomePage> {
         } else {
           CheckVersionUtil.checkVersion(context, false, false);
         }
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(LiveHomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      // 设置/订阅页到前台：立即暂停，订阅页期间不出声。
+      unawaited(_playerController?.pause().catchError((_) {}));
+    } else if (!oldWidget.active && widget.active) {
+      // 回首页恢复：有控制器直接续播，没有则重新起播当前频道。
+      final controller = _playerController;
+      if (controller != null && controller.value.isInitialized) {
+        unawaited(controller.play());
+      } else if (_currentChannel != null) {
+        unawaited(_playVideo('回首页恢复播放'));
       }
     }
   }

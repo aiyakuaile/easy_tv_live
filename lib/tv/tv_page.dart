@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:easy_tv_live/widget/app_focusable.dart';
 
 import 'package:dpad/dpad.dart';
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
@@ -251,7 +252,7 @@ class _TvPageState extends State<TvPage> {
               behavior: HitTestBehavior.opaque,
               onTap: () => Scaffold.of(context).openDrawer(),
               onLongPress: () => _openSetting(context),
-              child: DpadFocusable(
+              child: AppFocusable(
                 focusNode: _videoNode,
                 autofocus: true,
                 effects: const [],

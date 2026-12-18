@@ -1,4 +1,4 @@
-import 'package:dpad/dpad.dart';
+import 'app_focusable.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
@@ -25,7 +25,7 @@ class FocusButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DpadFocusable(
+    return AppFocusable(
       autofocus: autofocus,
       onFocusChange: onFocusChange,
       // 已选中项按确认无反应（保持旧行为），但仍可聚焦让用户看到光标位置

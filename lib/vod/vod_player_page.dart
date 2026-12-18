@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../widget/app_focusable.dart';
+
 import 'package:dpad/dpad.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
@@ -870,17 +872,52 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 这里记录连发次数决定本次 seek 步进。
   bool _onHardwareKey(KeyEvent event) {
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.arrowLeft && key != LogicalKeyboardKey.arrowRight) return false;
-    if (event is KeyDownEvent) {
-      _arrowKey = key;
-      _arrowRepeat = 0;
-    } else if (event is KeyRepeatEvent && key == _arrowKey) {
-      _arrowRepeat++;
-    } else if (event is KeyUpEvent && key == _arrowKey) {
-      _arrowKey = null;
-      _arrowRepeat = 0;
+    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
+      if (event is KeyDownEvent) {
+        _arrowKey = key;
+        _arrowRepeat = 0;
+      } else if (event is KeyRepeatEvent && key == _arrowKey) {
+        _arrowRepeat++;
+      } else if (event is KeyUpEvent && key == _arrowKey) {
+        _arrowKey = null;
+        _arrowRepeat = 0;
+      }
     }
-    return false;
+    // 桌面不占焦点，播放快捷键直接走硬件键盘：空格暂停/继续、
+    // 左右快退/快进（直播切线路）、上下切集、Esc 关面板/返回，
+    // 数字/媒体/菜单键复用页面级处理。TV 走遥控焦点，手机走触摸。
+    if (EnvUtil.isTV() || EnvUtil.isMobile || _stopped) return false;
+    if (event is KeyUpEvent) return false;
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is! KeyDownEvent) return true;
+      if (_panelOpen) {
+        _closePanel();
+      } else if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+      return true;
+    }
+    if (_panelOpen) return false;
+    if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.enter) {
+      if (event is KeyDownEvent && _error == null && !_ended) _togglePlay();
+      return true;
+    }
+    switch (key) {
+      case LogicalKeyboardKey.arrowLeft:
+        if (_error == null && !_ended) widget.isLive ? _switchServer(-1) : _remoteSeek(-1);
+        return true;
+      case LogicalKeyboardKey.arrowRight:
+        if (_error == null && !_ended) widget.isLive ? _switchServer(1) : _remoteSeek(1);
+        return true;
+      case LogicalKeyboardKey.arrowUp:
+        if (event is KeyDownEvent) _switchEpisode(-1);
+        return true;
+      case LogicalKeyboardKey.arrowDown:
+        if (event is KeyDownEvent) _switchEpisode(1);
+        return true;
+      default:
+        return _onPageKeyEvent(_videoNode, event) == KeyEventResult.handled;
+    }
   }
 
   /// 长按左右的 seek 步进：点按 10 秒，连发越久步进越大。
@@ -1091,7 +1128,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               // 横屏/TV：视频面接遥控方向键与确认键。
               // excludeChildFocus 必须关：控制条按钮是视频面的子件，
               // 默认排除会让遥控永远进不了控制条。
-              : DpadFocusable(
+              : AppFocusable(
                   focusNode: _videoNode,
                   autofocus: true,
                   tapToSelect: false,
@@ -1304,7 +1341,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               VodChip(title: S.current.vodReplay, icon: Icons.replay, selected: true, autofocus: form.usesRemoteFocus, onTap: _replay),
               if (_nextEpisodeIndex != null) ...[
                 const SizedBox(width: 12),
-                VodChip(title: S.current.vodPlayNextEpisode, icon: Icons.skip_next, onTap: () => _goToEpisode(_nextEpisodeIndex!, saveCurrent: false)),
+                VodChip(
+                  title: S.current.vodPlayNextEpisode,
+                  icon: Icons.skip_next,
+                  onTap: () => _goToEpisode(_nextEpisodeIndex!, saveCurrent: false),
+                ),
               ],
             ],
           ),
@@ -1591,7 +1632,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       button: true,
       label: semanticLabel,
       enabled: enabled,
-      child: DpadFocusable(
+      child: AppFocusable(
         focusNode: node,
         enabled: enabled,
         tapToSelect: false,

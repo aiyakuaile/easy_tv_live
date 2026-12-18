@@ -342,6 +342,7 @@ class _SubScribePageState extends State<SubScribePage> {
               // 列表内边距占掉的宽度不算可用宽度（内嵌时边距由设置页给）。
               final columns = landscape ? _subscriptionColumns(listWidth - (widget.embedded ? 0 : 24)) : 1;
               return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SizedBox(
                     width: listWidth,
@@ -350,38 +351,66 @@ class _SubScribePageState extends State<SubScribePage> {
                   if (showSidePanel) const VerticalDivider(width: 1, thickness: 1, color: SettingPaneStyle.dividerColor),
                   if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
                     Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.only(left: 24),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SettingPaneRow(icon: Icons.qr_code_2_outlined, title: S.current.tvScanTip),
-                            const SettingPaneDivider(),
-                            const SizedBox(height: 18),
-                            Center(
-                              child: Container(
-                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                                padding: const EdgeInsets.all(14),
-                                width: 178,
-                                child: _address == null ? const SizedBox(height: 150) : PrettyQrView.data(data: _address!),
+                      // 扫码栏在右区水平居中、上下居中：左右对称边距，
+                      // 内容限宽 300，标题/二维码/说明同一中轴对齐；
+                      // 高度不够时可滚动，不裁切。
+                      child: LayoutBuilder(
+                        builder: (context, sideConstraints) {
+                          return SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(minHeight: sideConstraints.maxHeight > 32 ? sideConstraints.maxHeight - 32 : 0),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 300),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          const SettingIconBadge(icon: Icons.qr_code_2_outlined),
+                                          const SizedBox(width: 12),
+                                          Flexible(
+                                            child: Text(
+                                              S.current.tvScanTip,
+                                              style: const TextStyle(fontSize: 16, color: Colors.white),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 18),
+                                      Center(
+                                        child: Container(
+                                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                                          padding: const EdgeInsets.all(14),
+                                          width: 178,
+                                          child: _address == null ? const SizedBox(height: 150) : PrettyQrView.data(data: _address!),
+                                        ),
+                                      ),
+                                      if (_address != null) ...[
+                                        const SizedBox(height: 14),
+                                        Text(
+                                          S.current.pushAddress(_address ?? ''),
+                                          style: const TextStyle(fontSize: 12.5, color: Colors.white38),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        S.current.tvPushContent,
+                                        style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
-                            if (_address != null) ...[
-                              const SizedBox(height: 14),
-                              Text(
-                                S.current.pushAddress(_address ?? ''),
-                                style: const TextStyle(fontSize: 12.5, color: Colors.white38),
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            Text(
-                              S.current.tvPushContent,
-                              style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
                   if (showSidePanel && widget.isTV && (_remoteIP != null && _remoteIP != ''))

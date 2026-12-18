@@ -99,12 +99,17 @@ class MyApp extends StatelessWidget {
           ..userInteractions = false;
         return MaterialApp(
           navigatorKey: AppToast.navigatorKey,
+          navigatorObservers: [homeCoverObserver],
           onGenerateTitle: (context) => S.current.appName,
           theme: ThemeData(
             brightness: Brightness.dark,
             fontFamily: fontFamily,
             colorScheme: ColorScheme.fromSeed(seedColor: AppTheme.accent, brightness: Brightness.dark),
             scaffoldBackgroundColor: Colors.black,
+            // 焦点样式只给 TV：桌面/手机点击后不保留焦点高亮，
+            // 桌面靠悬停反馈（hoverColor），手机靠水波纹。
+            focusColor: EnvUtil.isTV() ? null : Colors.transparent,
+            hoverColor: AppTheme.accent.withValues(alpha: 0.08),
             appBarTheme: const AppBarTheme(
               backgroundColor: Colors.black,
               foregroundColor: Colors.white,
@@ -144,9 +149,8 @@ class MyApp extends StatelessWidget {
           builder: (context, child) {
             // dpad 只在安卓 TV 启用：全局遥控焦点导航包住 Navigator，
             // 路由/dialog/sheet 都覆盖，debug overlay 也只在 TV debug 出现。
-            // 手机/平板/桌面不装 dpad 根：焦点走原生遍历（触摸点选、
-            // 桌面 Tab/方向键），只保留 DpadTheme 给各处 DpadFocusable
-            // 提供主题色焦点效果与点按/回车触发，不接管导航。
+            // 手机/平板/桌面不装 dpad 根、也不占焦点：AppFocusable
+            // 在非 TV 只做悬停/点按呈现，DpadTheme 只提供悬停效果参数。
             // 效果色显式给主题色（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
             // 横屏纯沉浸式（隐藏状态栏、内容铺满含刘海区）、竖屏恢复，
             // 由方向统一驱动，覆盖所有路由；TV/桌面不干预。

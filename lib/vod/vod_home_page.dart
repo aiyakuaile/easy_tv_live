@@ -1,6 +1,6 @@
 import 'dart:async';
+import '../widget/app_focusable.dart';
 
-import 'package:dpad/dpad.dart';
 import 'package:flutter/gestures.dart' show Drag;
 import 'package:material_ui/material_ui.dart';
 
@@ -760,7 +760,7 @@ class _TopBarAction extends StatelessWidget {
     final metrics = VodLandscapeMetrics.of(context);
     return Padding(
       padding: const EdgeInsets.only(left: 4),
-      child: DpadFocusable(
+      child: AppFocusable(
         autofocus: autofocus,
         tapToSelect: false,
         semanticLabel: label,
@@ -2109,7 +2109,7 @@ class _PosterMenuOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    return DpadFocusable(
+    return AppFocusable(
       autofocus: autofocus,
       tapToSelect: false,
       semanticLabel: label,
@@ -3223,7 +3223,7 @@ class _CategoryTab extends StatelessWidget {
         child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(10), child: tab(false)),
       );
     }
-    return DpadFocusable(
+    return AppFocusable(
       tapToSelect: false,
       semanticLabel: title,
       onSelect: onTap,
@@ -3876,7 +3876,7 @@ class _SearchBackButton extends StatelessWidget {
     if (form.isPortrait) {
       return VodIconButton(tooltip: S.current.vodBack, onPressed: onTap, icon: Icons.arrow_back, color: Colors.white);
     }
-    return DpadFocusable(
+    return AppFocusable(
       tapToSelect: false,
       semanticLabel: S.current.vodBack,
       onSelect: onTap,

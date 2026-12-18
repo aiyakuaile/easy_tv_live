@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'app_focusable.dart';
 
 import 'package:dpad/dpad.dart';
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
@@ -234,7 +235,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                     itemCount: _groups.length,
                     itemBuilder: (context, index) {
                       final isPlayingGroup = index == _playGroupIndex;
-                      return DpadFocusable(
+                      return AppFocusable(
                         entry: isPlayingGroup,
                         highlight: DpadHighlight.none,
                         onFocusChange: (focused) {
@@ -289,7 +290,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                           itemBuilder: (context, index) {
                             final channel = previewChannels[index];
                             final isPlaying = _previewGroupIndex == _playGroupIndex && index == _playChannelIndex;
-                            return DpadFocusable(
+                            return AppFocusable(
                               entry: isPlaying,
                               focusNode: _focusNodeOf(channel),
                               autofocus: widget.autofocusPlaying && isPlaying,
@@ -360,7 +361,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                               itemBuilder: (context, index) {
                                 final data = _epgData![index];
                                 final isCurrent = index == _selEPGIndex;
-                                return DpadFocusable(
+                                return AppFocusable(
                                   entry: isCurrent,
                                   highlight: DpadHighlight.none,
                                   onSelect: null,
