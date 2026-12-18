@@ -18,7 +18,8 @@ import '../provider/theme_provider.dart';
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
 ///
 /// 布局按形态自适应，不丢任何行：
-/// - 手机竖屏：AppBar + 头部 + 分组卡片单列，纯触摸；
+/// - 手机竖屏：沉浸式可伸缩头部（logo 打底 + 主题色渐变）+ 分组卡片
+///   单列，纯触摸；主页入口在头部右上角 GitHub 图标；
 /// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏 logo、返回
 ///   与分组导航，右栏只显示选中组，导航聚焦即预览切换；TV 遥控左右在
 ///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
@@ -73,30 +74,40 @@ class _SettingPageState extends State<SettingPage> {
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
     final focusable = twoPane || !EnvUtil.isMobile;
-    final groups = _buildGroups(context, theme, remoteFocus: focusable);
+    // 竖屏主页入口已移到头部右上角 GitHub 图标，分组里不再重复；
+    // 横屏双栏保持原样，主页行仍在首组。
+    final groups = _buildGroups(context, theme, remoteFocus: focusable, showHomeRow: twoPane);
 
     if (!twoPane) {
       return Scaffold(
-        appBar: AppBar(
-          title: Text(S.current.settings),
-          actions: [
-            if (showMobileEntries)
-              IconButton(icon: const Icon(Icons.qr_code_scanner_outlined), tooltip: '扫一扫', onPressed: () => _openScan(context)),
-          ],
-        ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: ListView(
-              // 每次进入都从顶部起始，不恢复上次滚动位置。
-              primary: false,
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-              children: [
-                _buildHeader(),
-                for (final group in groups) _SettingGroup(group: group, remoteFocus: focusable),
-              ],
+        backgroundColor: Colors.black,
+        body: CustomScrollView(
+          // 每次进入都从顶部起始，不恢复上次滚动位置。
+          primary: false,
+          slivers: [
+            _buildImmersiveHeader(context, showScan: showMobileEntries),
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: Transform.translate(
+                    // 分组区圆角上浮压住头部底边，沉浸式衔接。
+                    offset: const Offset(0, -20),
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        color: Colors.black,
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 56),
+                      child: Column(
+                        children: [for (final group in groups) _SettingGroup(group: group, remoteFocus: focusable)],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       );
     }
@@ -138,7 +149,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
   /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
-  List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus}) {
+  List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool showHomeRow}) {
     return [
       _SettingGroupDef(
         title: '关于应用',
@@ -170,13 +181,14 @@ class _SettingPageState extends State<SettingPage> {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => SubScribePage(isTV: EnvUtil.isTV())));
             },
           ),
-          _SettingRow(
-            icon: Icons.home_outlined,
-            title: S.current.homePage,
-            onTap: () {
-              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
-            },
-          ),
+          if (showHomeRow)
+            _SettingRow(
+              icon: Icons.home_outlined,
+              title: S.current.homePage,
+              onTap: () {
+                CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
+              },
+            ),
           _SettingRow(
             icon: Icons.description_outlined,
             title: S.current.releaseHistory,
@@ -572,29 +584,190 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 竖屏头部：logo 居中 + 应用名，版本号缀在右上角。
-  Widget _buildHeader() {
-    return Column(
-      children: [
-        const SizedBox(height: 16),
-        Image.asset('assets/images/logo.png', width: 80),
-        const SizedBox(height: 12),
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Text(S.current.appName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            Positioned(
-              top: 0,
-              right: -45,
-              child: Text(
-                AppVersion.display,
-                style: TextStyle(fontSize: 12, color: AppTheme.accent, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
+  /// 竖屏沉浸式头部：猫头鹰 logo 打底 + 主题色渐变氛围，
+  /// 滚动时伸缩收起，收起后只剩标题栏（返回 / 设置 / 扫一扫 / GitHub）。
+  /// 应用名与真实版本号压在头部左下，随收起淡出；「设置」标题反之淡入。
+  Widget _buildImmersiveHeader(BuildContext context, {required bool showScan}) {
+    const expandedHeight = 252.0;
+    final topPadding = MediaQuery.paddingOf(context).top;
+    return SliverAppBar(
+      pinned: true,
+      expandedHeight: expandedHeight,
+      collapsedHeight: kToolbarHeight,
+      backgroundColor: Colors.black,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      automaticallyImplyLeading: false,
+      leading: _headerIconButton(
+        tooltip: '返回',
+        onPressed: () => Navigator.of(context).maybePop(),
+        child: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
+      ),
+      actions: [
+        if (showScan)
+          _headerIconButton(
+            tooltip: '扫一扫',
+            onPressed: () => _openScan(context),
+            child: const Icon(Icons.qr_code_scanner_outlined, color: Colors.white, size: 22),
+          ),
+        _headerIconButton(
+          tooltip: S.current.homePage,
+          onPressed: () => CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink),
+          child: const _GithubIcon(size: 22, color: Colors.white),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(width: 4),
       ],
+      flexibleSpace: LayoutBuilder(
+        builder: (context, constraints) {
+          final minHeight = kToolbarHeight + topPadding;
+          final maxHeight = expandedHeight + topPadding;
+          // 0 = 完全展开，1 = 完全收起。
+          final t = ((maxHeight - constraints.maxHeight) / (maxHeight - minHeight)).clamp(0.0, 1.0);
+          final expandOpacity = (1 - t * 1.6).clamp(0.0, 1.0);
+          final titleOpacity = ((t - 0.55) / 0.45).clamp(0.0, 1.0);
+          return ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // 主题色渐变氛围：深档压底、强调色光晕，底边融入页面黑底。
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [AppTheme.deep.withValues(alpha: 0.85), Colors.black],
+                      stops: const [0, 0.75],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: -70,
+                  right: -40,
+                  child: Container(
+                    width: 260,
+                    height: 260,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(colors: [AppTheme.accent.withValues(alpha: 0.45), Colors.transparent]),
+                    ),
+                  ),
+                ),
+                // 猫头鹰 logo 打底：右侧大图，左/下渐隐融入渐变。
+                Positioned(
+                  right: -18,
+                  bottom: 6,
+                  child: Opacity(
+                    opacity: expandOpacity,
+                    child: Transform.translate(
+                      offset: Offset(0, t * 36),
+                      child: ShaderMask(
+                        shaderCallback: (rect) => const LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [Colors.transparent, Colors.white],
+                          stops: [0, 0.38],
+                        ).createShader(rect),
+                        blendMode: BlendMode.dstIn,
+                        child: Image.asset('assets/images/logo.png', width: 208, height: 208, fit: BoxFit.cover),
+                      ),
+                    ),
+                  ),
+                ),
+                // 底边渐隐到黑，与上浮的分组区衔接。
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black],
+                      stops: [0.55, 1],
+                    ),
+                  ),
+                ),
+                // 应用名 + 真实版本号：压头部左下，收起时淡出上移。
+                Positioned(
+                  left: 20,
+                  right: 120,
+                  bottom: 34,
+                  child: Opacity(
+                    opacity: expandOpacity,
+                    child: Transform.translate(
+                      offset: Offset(0, t * 18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text.rich(
+                            TextSpan(
+                              children: [
+                                const TextSpan(text: '极简TV '),
+                                TextSpan(
+                                  text: 'EasyTV',
+                                  style: TextStyle(color: AppTheme.accent),
+                                ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white, height: 1.1),
+                          ),
+                          if (AppVersion.display.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: AppTheme.accent.withValues(alpha: 0.55)),
+                              ),
+                              child: Text(
+                                AppVersion.display,
+                                style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                // 收起后的标题栏标题。
+                Positioned(
+                  top: topPadding,
+                  left: 64,
+                  right: 112,
+                  height: kToolbarHeight,
+                  child: Opacity(
+                    opacity: titleOpacity,
+                    child: Center(
+                      child: Text(
+                        S.current.settings,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 头部图标按钮：半透明深色圆底，压在 logo / 渐变上也可辨。
+  Widget _headerIconButton({required String tooltip, required VoidCallback onPressed, required Widget child}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.28),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: IconButton(tooltip: tooltip, onPressed: onPressed, icon: child),
+      ),
     );
   }
 
@@ -1303,4 +1476,61 @@ class _ThemeColorDot extends StatelessWidget {
       child: semantics,
     );
   }
+}
+
+/// GitHub 标记图标（Material 图标集无品牌图标，手绘官方轮廓路径）。
+class _GithubIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const _GithubIcon({required this.size, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(size: Size.square(size), painter: _GithubIconPainter(color));
+  }
+}
+
+class _GithubIconPainter extends CustomPainter {
+  final Color color;
+
+  const _GithubIconPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24;
+    canvas.scale(scale, scale);
+    final path = Path()..moveTo(12, 0.297);
+    void r(double x1, double y1, double x2, double y2, double x3, double y3) => path.relativeCubicTo(x1, y1, x2, y2, x3, y3);
+    r(-6.63, 0, -12, 5.373, -12, 12);
+    r(0, 5.303, 3.438, 9.8, 8.205, 11.385);
+    r(0.6, 0.113, 0.82, -0.258, 0.82, -0.577);
+    r(0, -0.285, -0.01, -1.04, -0.015, -2.04);
+    r(-3.338, 0.724, -4.042, -1.61, -4.042, -1.61);
+    path.cubicTo(4.422, 18.07, 3.633, 17.7, 3.633, 17.7);
+    r(-1.087, -0.744, 0.084, -0.729, 0.084, -0.729);
+    r(1.205, 0.084, 1.838, 1.236, 1.838, 1.236);
+    r(1.07, 1.835, 2.809, 1.305, 3.495, 0.998);
+    r(0.108, -0.776, 0.417, -1.305, 0.76, -1.605);
+    r(-2.665, -0.3, -5.466, -1.332, -5.466, -5.93);
+    r(0, -1.31, 0.465, -2.38, 1.235, -3.22);
+    r(-0.135, -0.303, -0.54, -1.523, 0.105, -3.176);
+    r(0, 0, 1.005, -0.322, 3.3, 1.23);
+    r(0.96, -0.267, 1.98, -0.399, 3, -0.405);
+    r(1.02, 0.006, 2.04, 0.138, 3, 0.405);
+    r(2.28, -1.552, 3.285, -1.23, 3.285, -1.23);
+    r(0.645, 1.653, 0.24, 2.873, 0.12, 3.176);
+    r(0.765, 0.84, 1.23, 1.91, 1.23, 3.22);
+    r(0, 4.61, -2.805, 5.625, -5.475, 5.92);
+    r(0.42, 0.36, 0.81, 1.096, 0.81, 2.22);
+    r(0, 1.606, -0.015, 2.896, -0.015, 3.286);
+    r(0, 0.315, 0.21, 0.69, 0.825, 0.57);
+    path.cubicTo(20.565, 22.092, 24, 17.592, 24, 12.297);
+    r(0, -6.627, -5.373, -12, -12, -12);
+    path.close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_GithubIconPainter oldDelegate) => oldDelegate.color != color;
 }
