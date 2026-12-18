@@ -268,8 +268,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
     final backdrop = detail.backdrop.isNotEmpty ? detail.backdrop : cover;
     final width = MediaQuery.sizeOf(context).width;
     final topPadding = MediaQuery.paddingOf(context).top;
-    // 大图约占竖屏上半部；没有横版图时封面放大裁切打底。
-    final headerHeight = (width * 0.98).clamp(300.0, 440.0);
+    // 大图展开高度约 320；没有横版图时封面放大裁切打底。
+    final headerHeight = (width * 0.82).clamp(300.0, 340.0);
     final collapseRange = (headerHeight - kToolbarHeight - topPadding).clamp(1.0, double.infinity);
     final collapse = _scrollOffset.isFinite ? (_scrollOffset / collapseRange).clamp(0.0, 1.0) : 0.0;
     final title = detail.title.isEmpty ? widget.item.title : detail.title;
@@ -1166,7 +1166,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
   Widget _buildPortrait() {
     final width = MediaQuery.sizeOf(context).width;
     // 与真实竖屏详情同一大图高度，加载完布局不跳。
-    final headerHeight = (width * 0.98).clamp(300.0, 440.0);
+    final headerHeight = (width * 0.82).clamp(300.0, 340.0);
     final backdrop = widget.item.backdrop.isNotEmpty ? widget.item.backdrop : widget.item.cover;
     return ListView(
       physics: const NeverScrollableScrollPhysics(),
