@@ -5,6 +5,7 @@ import 'package:sp_util/sp_util.dart';
 
 import '../util/app_theme.dart';
 import '../util/font_util.dart';
+import '../util/github_proxy.dart';
 
 class ThemeProvider extends ChangeNotifier {
   String _fontFamily = 'system';
@@ -12,7 +13,6 @@ class ThemeProvider extends ChangeNotifier {
   String _fontUrl = '';
   bool _isBingBg = false;
   bool _useLightVersionCheck = true;
-  int _useDataValueProxy = 1;
   bool _useAutoUpdate = false;
   bool _useLeftRightSelect = false;
   int _prePlaySerialNum = 1;
@@ -23,7 +23,9 @@ class ThemeProvider extends ChangeNotifier {
   bool get useLeftRightSelect => _useLeftRightSelect;
   bool get useAutoUpdate => _useAutoUpdate;
   bool get useLightVersionCheck => _useLightVersionCheck;
-  int get useDataValueProxy => _useDataValueProxy;
+  /// 数据代理模式（直连/自动/手动），旧整数设置已在 GithubProxy 内迁移。
+  DataProxyMode get dataProxyMode => GithubProxy.mode;
+  ProxyRoute get dataProxyManualRoute => GithubProxy.manualRoute;
   String get fontFamily => _fontFamily;
   double get textScaleFactor => _textScaleFactor;
   String get fontUrl => _fontUrl;
@@ -38,7 +40,8 @@ class ThemeProvider extends ChangeNotifier {
   ThemeProvider() {
     _useAutoUpdate = SpUtil.getBool('autoUpdate', defValue: false)!;
     _useLightVersionCheck = SpUtil.getBool('lightVersionCheck', defValue: true)!;
-    _useDataValueProxy = SpUtil.getInt('dataValueProxy', defValue: 1)!;
+    // 触发数据代理旧设置迁移（0 直连 / 1 自动 / 2 手动 keleyaa）。
+    GithubProxy.mode;
     _fontFamily = SpUtil.getString('appFontFamily', defValue: 'system')!;
     _fontUrl = SpUtil.getString('appFontUrl', defValue: '')!;
     _textScaleFactor = SpUtil.getDouble('fontScale', defValue: 1.0)!;
@@ -89,9 +92,14 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDataValueProxy(int val) {
-    SpUtil.putInt('dataValueProxy', val);
-    _useDataValueProxy = val;
+  void setDataProxyMode(DataProxyMode mode) {
+    GithubProxy.setMode(mode);
+    notifyListeners();
+  }
+
+  void setDataProxyManualRoute(String routeId) {
+    GithubProxy.setManualRoute(routeId);
+    GithubProxy.setMode(DataProxyMode.manual);
     notifyListeners();
   }
 
@@ -128,8 +136,10 @@ class ThemeProvider extends ChangeNotifier {
   Future<void> setRemoteData(RemoteModel model) async {
     SpUtil.putInt('remoteDtaId', model.dtaId!);
     await M3uUtil.saveLocalData(model.channels ?? []);
-    SpUtil.putInt('dataValueProxy', model.dataValueProxy!);
-    _useDataValueProxy = model.dataValueProxy!;
+    // 远程配置下发的仍是旧整数值，按迁移规则转成新模式。
+    final migrated = GithubProxy.migrateLegacy(model.dataValueProxy ?? 1);
+    GithubProxy.setMode(migrated.mode);
+    if (migrated.manualRouteId != null) GithubProxy.setManualRoute(migrated.manualRouteId!);
     SpUtil.putInt('timeoutSwitchLine', model.timeoutSwitchLine!);
     _timeoutSwitchLine = model.timeoutSwitchLine!;
     SpUtil.putBool('leftRightSelect', model.leftRightSelect!);

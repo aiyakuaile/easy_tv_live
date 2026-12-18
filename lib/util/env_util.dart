@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:sp_util/sp_util.dart';
 
 /// 单个 Android 安装包同时支持手机与电视：启动时通过原生层
 /// （官方电视标志 + 屏幕物理尺寸）自动识别设备类型，走对应显示逻辑。
@@ -13,8 +12,6 @@ class EnvUtil {
   static bool? _isMobile;
   static bool _detectedTV = false;
   static String _detectedInfo = '';
-
-  static const List<String> proxyList = ['', 'https://easytv.suntengfei.top/', 'http://ghp.keleyaa.com/'];
 
   /// 必须在 SpUtil 初始化之后、runApp 之前调用。
   static Future<void> init() async {
@@ -45,8 +42,6 @@ class EnvUtil {
 
   static bool isTV() => _detectedTV;
 
-  static int get _proxyIndex => SpUtil.getInt('dataValueProxy', defValue: 1)!;
-
   static bool get isMobile {
     if (_isMobile != null) return _isMobile!;
     _isMobile = Platform.isAndroid || Platform.isIOS;
@@ -54,7 +49,8 @@ class EnvUtil {
   }
 
   static String sourceDownloadHost() {
-    return '${proxyList[_proxyIndex]}https://github.com/aiyakuaile/easy_tv_live/releases/download';
+    // 原始 GitHub 地址，实际请求时由 GithubProxy 按数据代理模式展开线路。
+    return 'https://github.com/aiyakuaile/easy_tv_live/releases/download';
   }
 
   static String sourceReleaseHost() {
@@ -66,18 +62,18 @@ class EnvUtil {
   }
 
   static String videoDefaultChannelHost() {
-    return '${proxyList[_proxyIndex]}https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/temp';
+    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/temp';
   }
 
   static String checkVersionHost() {
-    return '${proxyList[_proxyIndex]}https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions.json';
+    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions.json';
   }
 
   static String fontLink() {
-    return '${proxyList[_proxyIndex]}https://raw.githubusercontent.com/aiyakuaile/easy_tv_font/main';
+    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_font/main';
   }
 
   static String rewardLink() {
-    return '${proxyList[_proxyIndex]}https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/reward.txt';
+    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/reward.txt';
   }
 }

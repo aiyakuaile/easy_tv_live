@@ -52,7 +52,11 @@ class CheckVersionUtil {
   static Future<VersionEntity?> checkRelease([bool isShowLoading = true, isShowLatestToast = true]) async {
     if (latestVersionEntity != null) return latestVersionEntity;
     try {
-      final res = await HttpUtil().getRequest(EnvUtil.checkVersionHost(), isShowLoading: isShowLoading);
+      final res = await HttpUtil().getRequest(
+        EnvUtil.checkVersionHost(),
+        isShowLoading: isShowLoading,
+        validator: (data) => data is String && data.contains('latest_version'),
+      );
       if (res != null) {
         final resMap = json.decode(res);
         final latestVersion = resMap['latest_version'] as String?;

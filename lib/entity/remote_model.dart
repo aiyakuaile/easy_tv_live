@@ -2,7 +2,6 @@ import 'dart:convert' as convert;
 
 import 'package:easy_tv_live/entity/sub_scribe_model.dart';
 import 'package:easy_tv_live/util/date_util.dart';
-import 'package:easy_tv_live/util/env_util.dart';
 
 class RemoteModel {
   RemoteModel({
@@ -42,7 +41,8 @@ class RemoteModel {
     final appFont = convert.json.decode(json['appFontFamily']);
     appFontFamily = appFont['font_key'];
     if (appFont['font_key'] != 'system') {
-      final fontLink = '${EnvUtil.proxyList[dataValueProxy!]}https://raw.githubusercontent.com/aiyakuaile/easy_tv_font/main';
+      // 原始地址存下来，下载时由 GithubProxy 按当前模式选线路。
+      const fontLink = 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_font/main';
       final fontUrl = '$fontLink/fonts/${appFontFamily!}.${appFont['font_type']}';
       appFontUrl = fontUrl;
     } else {

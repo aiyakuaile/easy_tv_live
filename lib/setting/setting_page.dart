@@ -3,6 +3,7 @@ import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
+import 'package:easy_tv_live/util/github_proxy.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:easy_tv_live/plugin/plugin_store.dart';
 import 'package:easy_tv_live/tv/tv_appreciate_page.dart';
@@ -259,21 +260,15 @@ class _SettingPageState extends State<SettingPage> {
           _SettingRow(
             icon: Icons.hub_outlined,
             title: '数据代理',
-            subtitle: 'Github访问受限的用户需开启',
+            subtitle: 'GitHub 资源访问加速，自动模式多线路竞速',
             trailing: _ValueTrailing(
-              label: switch (theme.useDataValueProxy) {
-                1 => '代理1',
-                2 => '代理2',
-                _ => '关闭',
+              label: switch (theme.dataProxyMode) {
+                DataProxyMode.auto => '自动',
+                DataProxyMode.direct => '直连',
+                DataProxyMode.manual => theme.dataProxyManualRoute.label,
               },
             ),
-            onTap: () => _showOptionDialog(
-              context,
-              title: '数据代理',
-              currentValue: theme.useDataValueProxy,
-              options: const [(value: 0, label: '关闭'), (value: 1, label: '代理1'), (value: 2, label: '代理2')],
-              onChanged: (value) => context.read<ThemeProvider>().setDataValueProxy(value),
-            ),
+            onTap: () => _showProxyDialog(context),
           ),
         ],
       ),
@@ -561,6 +556,99 @@ class _SettingPageState extends State<SettingPage> {
 
   /// 单选弹窗：整行可点 / 可遥控聚焦，当前值落焦并带选中标记。
   /// 选项值与原下拉完全一致，只是换成大屏友好的整行选择。
+  /// 数据代理选择：自动 / 直连 / 手动选线路，打开时测速各线路并显示耗时。
+  Future<void> _showProxyDialog(BuildContext context) async {
+    final size = MediaQuery.sizeOf(context);
+    final remoteFocus = EnvUtil.isTV() || size.width > size.height;
+    final theme = context.read<ThemeProvider>();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        Map<String, ProxyProbeResult>? probeResults;
+        var probing = false;
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            if (!probing && probeResults == null) {
+              probing = true;
+              GithubProxy.probeAll().then((results) {
+                if (dialogContext.mounted) {
+                  setDialogState(() => probeResults = {for (final r in results) r.route.id: r});
+                }
+              });
+            }
+            String? statusOf(String routeId) {
+              final result = probeResults?[routeId];
+              if (result == null) return '测速中…';
+              return result.statusLabel;
+            }
+
+            final mode = theme.dataProxyMode;
+            final manualId = theme.dataProxyManualRoute.id;
+            void close() => Navigator.of(dialogContext).pop();
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1F242D),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: const Text('数据代理', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              content: SizedBox(
+                width: 360,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _OptionRow(
+                        label: '自动（推荐）',
+                        selected: mode == DataProxyMode.auto,
+                        remoteFocus: remoteFocus,
+                        onTap: () {
+                          theme.setDataProxyMode(DataProxyMode.auto);
+                          close();
+                        },
+                      ),
+                      _OptionRow(
+                        label: '直连',
+                        selected: mode == DataProxyMode.direct,
+                        remoteFocus: remoteFocus,
+                        trailingLabel: statusOf(GithubProxy.directRoute.id),
+                        onTap: () {
+                          theme.setDataProxyMode(DataProxyMode.direct);
+                          close();
+                        },
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(14, 14, 14, 4),
+                        child: Text('手动选择线路', style: TextStyle(fontSize: 13, color: Colors.white54)),
+                      ),
+                      for (final route in GithubProxy.proxyRoutes)
+                        _OptionRow(
+                          label: route.label,
+                          selected: mode == DataProxyMode.manual && manualId == route.id,
+                          remoteFocus: remoteFocus,
+                          trailingLabel: statusOf(route.id),
+                          onTap: () {
+                            theme.setDataProxyManualRoute(route.id);
+                            close();
+                          },
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+                        child: Text(
+                          'jsDelivr ${statusOf(GithubProxy.jsDelivrRoute.id)}，自动模式下用于版本、字体等小文件',
+                          style: const TextStyle(fontSize: 12, color: Colors.white38),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _showOptionDialog(
     BuildContext context, {
     required String title,
@@ -933,7 +1021,10 @@ class _OptionRow extends StatelessWidget {
   final bool remoteFocus;
   final VoidCallback onTap;
 
-  const _OptionRow({required this.label, required this.selected, required this.remoteFocus, required this.onTap});
+  /// 右侧附加信息（如线路测速结果）。
+  final String? trailingLabel;
+
+  const _OptionRow({required this.label, required this.selected, required this.remoteFocus, required this.onTap, this.trailingLabel});
 
   @override
   Widget build(BuildContext context) {
@@ -964,6 +1055,10 @@ class _OptionRow extends StatelessWidget {
                   ),
                 ),
               ),
+              if (trailingLabel != null) ...[
+                Text(trailingLabel!, style: const TextStyle(fontSize: 13, color: Colors.white54)),
+                const SizedBox(width: 10),
+              ],
               Icon(
                 selected ? Icons.radio_button_checked_outlined : Icons.radio_button_unchecked_outlined,
                 size: 22,
