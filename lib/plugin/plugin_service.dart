@@ -1,14 +1,73 @@
+import '../util/log_util.dart';
 import 'plugin_host.dart' show PluginCallException, PluginRuntime;
 import 'plugin_models.dart';
 import 'plugin_store.dart';
 
+/// 会话引用计数：打开者持有一份（[disposeOwner] 释放），
+/// 借用方（详情/播放/搜索页）[retain]/[release] 成对增减。
+/// 计数归零才真正释放运行时——旋转时首页分页容器卸载释放了
+/// 自己那份，压在上面的详情/播放页还持有引用，会话不死。
+class SessionRefCount {
+  int _refs = 1;
+  bool _ownerReleased = false;
+
+  int get refs => _refs;
+
+  void retain() => _refs++;
+
+  /// 释放一份借用引用；返回是否已归零（该释放运行时了）。
+  bool release() {
+    _refs--;
+    return _refs <= 0;
+  }
+
+  /// 打开者释放自己那份（幂等）；返回是否已归零。
+  bool disposeOwner() {
+    if (_ownerReleased) return false;
+    _ownerReleased = true;
+    return release();
+  }
+
+  /// 计数归零后又被调用而复活时，补回一份引用，
+  /// 免得复活的运行时没人负责释放（至少不被误判归零）。
+  void revive() {
+    if (_refs <= 0) _refs = 1;
+  }
+}
+
+/// 已卸载自动重建重试一次：调用前发现运行时已卸载、或调用中
+/// 被释放抛「插件已卸载」，都先 [reopen] 重建运行时再重试；
+/// 其他错误原样抛，不重试。重试仍失败也原样抛。
+Future<T> callWithRevive<T>({
+  required bool Function() isDisposed,
+  required Future<void> Function() reopen,
+  required Future<T> Function() call,
+}) async {
+  if (isDisposed()) await reopen();
+  try {
+    return await call();
+  } on PluginCallException catch (e) {
+    if (e.code != 'INTERNAL' || !e.message.contains('插件已卸载')) rethrow;
+    await reopen();
+    return call();
+  }
+}
+
 /// 已打开的影视源：插件运行时 + 类型化能力调用。
 /// UI 只跟这一层打交道，不直接碰 JS 返回的原始结构。
+///
+/// 所有权：打开者负责 [dispose]；借用方（详情/播放/搜索页）
+/// 用 [retain]/[release] 保活。即使所有引用都释放了运行时被
+/// 销毁，之后再调用也会自动重建运行时重试一次，不把内部的
+/// 「插件已卸载」抛给用户（旋转/切源释放首页会话、详情页还
+/// 在用同一会话就是这类路径）。
 class VodSourceSession {
   final PluginSourceInfo info;
-  final PluginRuntime runtime;
+  PluginRuntime _runtime;
+  final SessionRefCount _refCount = SessionRefCount();
+  Future<PluginRuntime>? _reopening;
 
-  VodSourceSession(this.info, this.runtime);
+  VodSourceSession(this.info, this._runtime);
 
   static Future<VodSourceSession> open(PluginSourceInfo info) async {
     final source = await PluginStore.loadPluginSource(info);
@@ -16,17 +75,60 @@ class VodSourceSession {
     return VodSourceSession(info, runtime);
   }
 
-  String get name => runtime.meta.name.isNotEmpty ? runtime.meta.name : info.name;
-  bool get hasHome => runtime.hasCapability('home');
-  bool get hasCatalog => runtime.hasCapability('catalog');
-  bool get hasSearch => runtime.hasCapability('search');
-  bool get hasMedia => runtime.hasCapability('media');
-  bool get hasLive => runtime.hasCapability('live');
+  /// 当前运行时（可能已释放待重建，仅供读 meta/能力）。
+  PluginRuntime get runtime => _runtime;
 
-  void dispose() => runtime.dispose();
+  String get name => _runtime.meta.name.isNotEmpty ? _runtime.meta.name : info.name;
+  bool get hasHome => _runtime.hasCapability('home');
+  bool get hasCatalog => _runtime.hasCapability('catalog');
+  bool get hasSearch => _runtime.hasCapability('search');
+  bool get hasMedia => _runtime.hasCapability('media');
+  bool get hasLive => _runtime.hasCapability('live');
+
+  /// 借用保活：详情/播放/搜索页打开时调用，关闭时 [release]。
+  void retain() => _refCount.retain();
+
+  void release() {
+    if (_refCount.release()) _runtime.dispose();
+  }
+
+  /// 打开者释放自己那份引用（幂等）。还有借用方时运行时不死；
+  /// 全部释放后运行时销毁，但会话对象仍可被再次调用复活。
+  void dispose() {
+    if (_refCount.disposeOwner()) _runtime.dispose();
+  }
+
+  /// 重建运行时（并发调用共用同一次重建）。
+  Future<PluginRuntime> _reopen() {
+    return _reopening ??= () async {
+      try {
+        LogUtil.v('影视源会话已释放，自动重建运行时: ${info.name}');
+        final source = await PluginStore.loadPluginSource(info);
+        final runtime = await PluginRuntime.load(source);
+        _runtime = runtime;
+        _refCount.revive();
+        return runtime;
+      } finally {
+        _reopening = null;
+      }
+    }();
+  }
+
+  /// 所有插件调用的统一入口：运行时已卸载时自动重建并重试一次。
+  Future<T> _withRuntime<T>(Future<T> Function(PluginRuntime runtime) action) {
+    return callWithRevive(
+      isDisposed: () => _runtime.isDisposed,
+      reopen: () async {
+        // 调用中被释放的旧运行时先确保标记卸载，再重建新的。
+        _runtime.dispose();
+        await _reopen();
+      },
+      call: () => action(_runtime),
+    );
+  }
 
   Future<List<VodSection>> homeSections() async {
-    final value = await runtime.call('home', 'getSections', {});
+    final value = await _withRuntime((rt) => rt.call('home', 'getSections', {}));
     final items = _pageItems(value);
     return items
         .whereType<Map>()
@@ -47,7 +149,7 @@ class VodSourceSession {
   }
 
   Future<List<VodCategory>> categories() async {
-    final value = await runtime.call('catalog', 'getCategories', {});
+    final value = await _withRuntime((rt) => rt.call('catalog', 'getCategories', {}));
     final list = value is List ? value : _pageItems(value);
     final result = <VodCategory>[];
     void addAll(List<dynamic> entries) {
@@ -65,12 +167,12 @@ class VodSourceSession {
   }
 
   Future<VodPage<VodItem>> catalogList(String categoryId, {String? cursor}) async {
-    final value = await runtime.call('catalog', 'list', {'categoryId': categoryId, 'cursor': ?cursor});
+    final value = await _withRuntime((rt) => rt.call('catalog', 'list', {'categoryId': categoryId, 'cursor': ?cursor}));
     return _itemPage(value);
   }
 
   Future<VodPage<VodItem>> search(String query, {String? cursor}) async {
-    final value = await runtime.call('search', 'search', {'query': query, 'cursor': ?cursor});
+    final value = await _withRuntime((rt) => rt.call('search', 'search', {'query': query, 'cursor': ?cursor}));
     return _itemPage(value);
   }
 
@@ -80,7 +182,7 @@ class VodSourceSession {
   Future<List<String>> hotKeywords() async {
     for (final method in const ['getHotKeywords', 'hotKeywords', 'getHotWords']) {
       try {
-        final value = await runtime.call('search', method, {}, timeout: const Duration(seconds: 10));
+        final value = await _withRuntime((rt) => rt.call('search', method, {}, timeout: const Duration(seconds: 10)));
         final words = _keywordList(value);
         if (words.isNotEmpty) return words;
       } on PluginCallException catch (e) {
@@ -98,7 +200,7 @@ class VodSourceSession {
   Future<List<String>?> suggest(String query) async {
     for (final method in const ['suggest', 'getSuggestions']) {
       try {
-        final value = await runtime.call('search', method, {'query': query}, timeout: const Duration(seconds: 8));
+        final value = await _withRuntime((rt) => rt.call('search', method, {'query': query}, timeout: const Duration(seconds: 8)));
         return _keywordList(value);
       } on PluginCallException catch (e) {
         if (e.code != 'UNSUPPORTED') return const [];
@@ -126,7 +228,7 @@ class VodSourceSession {
   }
 
   Future<VodDetail> detail(String id) async {
-    final value = await runtime.call('media', 'getDetail', {'id': id});
+    final value = await _withRuntime((rt) => rt.call('media', 'getDetail', {'id': id}));
     final map = (value as Map).cast<String, dynamic>();
     final playlists = <VodPlaylist>[];
     for (final raw in ((map['playlists'] as List?) ?? const []).whereType<Map>()) {
@@ -200,19 +302,21 @@ class VodSourceSession {
   }
 
   Future<VodPlayback> resolvePlayback({required String mediaId, required String episodeId, String? playlistId, String? serverId}) async {
-    final value = await runtime.call('media', 'resolvePlayback', {
-      'mediaId': mediaId,
-      'episodeId': episodeId,
-      'playlistId': ?playlistId,
-      'serverId': ?serverId,
-      'reason': 'play',
-      'codecs': ['h264', 'hevc'],
-    }, timeout: const Duration(seconds: 45));
+    final value = await _withRuntime(
+      (rt) => rt.call('media', 'resolvePlayback', {
+        'mediaId': mediaId,
+        'episodeId': episodeId,
+        'playlistId': ?playlistId,
+        'serverId': ?serverId,
+        'reason': 'play',
+        'codecs': ['h264', 'hevc'],
+      }, timeout: const Duration(seconds: 45)),
+    );
     return _playback(value);
   }
 
   Future<List<VodLiveGroup>> liveGroups() async {
-    final value = await runtime.call('live', 'getGroups', {});
+    final value = await _withRuntime((rt) => rt.call('live', 'getGroups', {}));
     final list = value is List ? value : _pageItems(value);
     return list.whereType<Map>().map((raw) {
       final map = raw.cast<String, dynamic>();
@@ -221,7 +325,7 @@ class VodSourceSession {
   }
 
   Future<VodPage<VodLiveChannel>> liveChannels({String? groupId, String? cursor}) async {
-    final value = await runtime.call('live', 'listChannels', {'groupId': ?groupId, 'cursor': ?cursor});
+    final value = await _withRuntime((rt) => rt.call('live', 'listChannels', {'groupId': ?groupId, 'cursor': ?cursor}));
     final items = _pageItems(value)
         .whereType<Map>()
         .map((raw) {
@@ -239,12 +343,14 @@ class VodSourceSession {
   }
 
   Future<VodPlayback> resolveLive(String channelId, {String? serverId}) async {
-    final value = await runtime.call('live', 'resolve', {
-      'channelId': channelId,
-      'serverId': ?serverId,
-      'codecs': ['h264', 'hevc'],
-      'reason': 'play',
-    }, timeout: const Duration(seconds: 45));
+    final value = await _withRuntime(
+      (rt) => rt.call('live', 'resolve', {
+        'channelId': channelId,
+        'serverId': ?serverId,
+        'codecs': ['h264', 'hevc'],
+        'reason': 'play',
+      }, timeout: const Duration(seconds: 45)),
+    );
     final playback = _playback(value);
     // 直播流统一标记 live，播放页据此不显示进度条
     return VodPlayback(
@@ -272,7 +378,7 @@ class VodSourceSession {
         .toList();
     // 合并插件默认请求头（防盗链），流自身 headers 优先
     final merged = streams.map((stream) {
-      final headers = {...runtime.meta.defaultHeaders, ...stream.headers};
+      final headers = {..._runtime.meta.defaultHeaders, ...stream.headers};
       return VodStream(url: stream.url, format: stream.format, kind: stream.kind, label: stream.label, live: stream.live, headers: headers);
     }).toList();
     return VodPlayback(streams: merged, servers: servers);

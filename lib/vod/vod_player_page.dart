@@ -8,6 +8,7 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
 
 import '../plugin/plugin_models.dart';
+import '../plugin/plugin_service.dart' show VodSourceSession;
 import '../util/env_util.dart';
 import '../util/log_util.dart';
 import '../util/player_kernel_util.dart';
@@ -31,6 +32,10 @@ class VodPlayerPage extends StatefulWidget {
 
   /// 按集/频道解析播放信息（切集、切线路时调用）。
   final Future<VodPlayback> Function(int index, String? serverId) resolve;
+
+  /// 解析所用的源会话（保活用）：播放页存活期间 retain，
+  /// 旋转/切源释放首页会话也不会让切集解析报「插件已卸载」。
+  final VodSourceSession? session;
   final bool isLive;
 
   /// 切集（含自动下一集）时回调，详情页据此高亮当前集。
@@ -48,6 +53,7 @@ class VodPlayerPage extends StatefulWidget {
     required this.episodes,
     required this.initialIndex,
     required this.resolve,
+    this.session,
     this.isLive = false,
     this.onEpisodeChanged,
     this.startPosition,
@@ -169,6 +175,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   @override
   void initState() {
     super.initState();
+    widget.session?.retain();
     _index = widget.initialIndex.clamp(0, widget.episodes.length - 1);
     _pendingSeek = widget.startPosition;
     // 遥控长按连发计数：硬件键盘回调先于焦点分发，
@@ -189,6 +196,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   @override
   void dispose() {
+    widget.session?.release();
     _shutdown();
     _videoNode.dispose();
     for (final node in _controlNodes.values) {
@@ -408,9 +416,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       await _startStream(stream, generation);
     } catch (e) {
       if (!_isCurrent(generation)) return;
+      // 解析失败只给人话原因，内部错误（如插件已卸载）不直出；
+      // 原始异常进日志方便排查。
+      LogUtil.v('影视播放解析失败: $e');
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = vodFriendlyError(e);
       });
     }
   }

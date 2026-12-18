@@ -1204,6 +1204,8 @@ abstract final class VodCoverPrecache {
 /// 把插件/网络异常翻成用户能看懂的话（统一错误样式共用）。
 String vodFriendlyError(Object error) {
   final text = error.toString();
+  // 内部错误不直出：会话被释放/运行时内部异常统一成人话。
+  if (text.contains('插件已卸载') || text.contains('INTERNAL')) return '源连接已断开，请重试';
   if (text.contains('NETWORK') || text.contains('SocketException') || text.contains('Connection') || text.contains('下载失败')) {
     return '网络异常，请检查网络后重试';
   }
@@ -1211,7 +1213,7 @@ String vodFriendlyError(Object error) {
   if (text.contains('UNSUPPORTED') || text.contains('不支持')) return '该源暂不支持此功能';
   if (text.contains('LOAD_FAILED') || text.contains('插件')) return '该源加载失败，可能已失效';
   // 去掉 "CODE: " 前缀，只留人话部分；太长截断，避免把堆栈贴到界面上。
-  final message = text.replaceFirst(RegExp(r'^[A-Z_]+:\s*'), '').trim();
+  final message = text.replaceFirst(RegExp(r'^(Exception|[A-Z_]+):\s*'), '').trim();
   if (message.isEmpty) return '加载失败，请重试';
   return message.length > 80 ? '${message.substring(0, 80)}…' : message;
 }

@@ -35,6 +35,14 @@ class PluginRuntime {
   final _HostBridge _bridge;
   bool _disposed = false;
 
+  /// 进行中的调用数。释放时若还有调用在飞（旋转/切源把首页会话
+  /// 释放掉、详情/播放页的解析还没回来），JS 运行时延迟到最后
+  /// 一个调用结束再真正销毁，避免在飞的 Promise 被腰斩。
+  int _activeCalls = 0;
+  bool _disposePending = false;
+
+  bool get isDisposed => _disposed;
+
   PluginRuntime._(this.meta, this._js, this._bridge);
 
   /// 能力集合，如 {home, catalog, search, media}。
@@ -122,6 +130,16 @@ ${_transformModule(source)}
     Duration timeout = const Duration(seconds: 30),
   }) async {
     if (_disposed) throw const PluginCallException('INTERNAL', '插件已卸载');
+    _activeCalls++;
+    try {
+      return await _callLocked(namespace, method, params, timeout);
+    } finally {
+      _activeCalls--;
+      if (_disposePending && _activeCalls == 0) _disposeJs();
+    }
+  }
+
+  Future<dynamic> _callLocked(String namespace, String method, Map<String, dynamic> params, Duration timeout) async {
     final paramsJson = jsonEncode(params);
     final code =
         '''
@@ -165,6 +183,17 @@ ${_transformModule(source)}
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    // 还有调用在飞时只标记卸载（新调用会被拒、由会话层重建运行时），
+    // JS 本体等在飞调用落定后再销毁，不腰斩 Promise。
+    if (_activeCalls > 0) {
+      _disposePending = true;
+      return;
+    }
+    _disposeJs();
+  }
+
+  void _disposeJs() {
+    _disposePending = false;
     try {
       _js.evaluate('try { globalThis.__plugin && globalThis.__plugin.dispose && globalThis.__plugin.dispose(); } catch (_) {}');
     } catch (_) {}

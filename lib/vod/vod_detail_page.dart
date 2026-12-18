@@ -58,6 +58,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
 
   @override
   void dispose() {
+    // 释放保活引用：首页会话可能已因旋转/切源释放自己那份，
+    // 详情页这份释放后运行时才真正销毁。
+    widget.session.release();
     _portraitScroll.dispose();
     _largeScroll.dispose();
     super.dispose();
@@ -66,6 +69,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
   @override
   void initState() {
     super.initState();
+    // 保活源会话：旋转时首页分页容器卸载会释放它的会话，
+    // 详情/播放页还在用同一会话，不能被腰斩。
+    widget.session.retain();
     _loadDetail();
   }
 
@@ -169,6 +175,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
       await Navigator.of(context).push(
         VodPageRoute(
           builder: (_) => VodPlayerPage(
+            session: widget.session,
             title: detail.title.isEmpty ? widget.item.title : detail.title,
             episodes: playlist.episodes,
             initialIndex: episodeIndex,

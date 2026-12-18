@@ -1783,6 +1783,7 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
     await Navigator.of(context).push(
       VodPageRoute(
         builder: (_) => VodPlayerPage(
+          session: session,
           title: title,
           episodes: playlist.episodes,
           initialIndex: episodeIndex,
@@ -3369,6 +3370,11 @@ class _VodSearchPageState extends State<_VodSearchPage> {
   @override
   void initState() {
     super.initState();
+    // 借用的首页会话保活：旋转时首页分页容器卸载释放会话，
+    // 搜索页（及从搜索打开的详情）还在用，不能被腰斩。
+    for (final session in widget.existingSessions.values.toSet()) {
+      session.retain();
+    }
     _history = VodSearchHistory.all();
     // 热门词取初始源（源提供才显示，不造假数据）。
     _ensureSession(_initial).then((session) async {
@@ -3385,6 +3391,9 @@ class _VodSearchPageState extends State<_VodSearchPage> {
     _controller.dispose();
     for (final state in _states) {
       if (state.ownedSession) state.session?.dispose();
+    }
+    for (final session in widget.existingSessions.values.toSet()) {
+      session.release();
     }
     super.dispose();
   }
@@ -3953,6 +3962,7 @@ class _LiveViewState extends State<_LiveView> {
       await Navigator.of(context).push(
         VodPageRoute(
           builder: (_) => VodPlayerPage(
+            session: widget.session,
             title: channel.name,
             episodes: [VodEpisode(id: channel.id, label: channel.name)],
             initialIndex: 0,
