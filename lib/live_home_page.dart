@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/provider/download_provider.dart';
@@ -8,7 +9,6 @@ import 'package:easy_tv_live/util/remote_util.dart';
 import 'package:easy_tv_live/widget/focus_button.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:dpad/dpad.dart';
 import 'package:video_player/video_player.dart';
@@ -27,6 +27,7 @@ import 'util/log_util.dart';
 import 'util/m3u_util.dart';
 import 'util/player_kernel_util.dart';
 import 'widget/empty_page.dart';
+import 'widget/app_toast.dart';
 
 class LiveHomePage extends StatefulWidget {
   const LiveHomePage({super.key});
@@ -244,11 +245,6 @@ class _LiveHomePageState extends State<LiveHomePage> {
   @override
   void initState() {
     super.initState();
-    EasyLoading.instance
-      ..loadingStyle = EasyLoadingStyle.custom
-      ..indicatorColor = Colors.black
-      ..textColor = Colors.black
-      ..backgroundColor = Colors.white70;
     Future.delayed(Duration.zero, _loadData);
   }
 
@@ -259,7 +255,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       if (context.read<ThemeProvider>().useAutoUpdate && Platform.isAndroid) {
         final url = await CheckVersionUtil.checkVersionAndAutoUpdate();
         if (mounted && url != null) {
-          EasyLoading.showToast('新版本开始下载，稍后为您自动安装', toastPosition: EasyLoadingToastPosition.top);
+          AppToast.show('新版本开始下载，稍后为您自动安装', top: true);
           context.read<DownloadProvider>().downloadApk(url);
         }
       } else {
@@ -512,7 +508,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playGroupIndex = channel.groupIndex;
       _onTapChannel.call(channel);
     } else {
-      EasyLoading.showToast('已是最后一个节目');
+      AppToast.show('已是最后一个节目');
     }
   }
 
@@ -525,7 +521,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playGroupIndex = channel.groupIndex;
       _onTapChannel.call(channel);
     } else {
-      EasyLoading.showToast('已是第一个节目');
+      AppToast.show('已是第一个节目');
     }
   }
 
@@ -533,7 +529,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
     if (toastString == 'UNKNOWN') return;
     _sourceIndex = (_sourceIndex + 1) % _currentChannel!.urls!.length;
     if (_currentChannel!.urls!.length == 1) {
-      EasyLoading.showToast('🤣没有更多线路！');
+      AppToast.show('🤣没有更多线路！');
     }
     unawaited(_playVideo('switchSource点击屏幕切换线路方法进入'));
   }

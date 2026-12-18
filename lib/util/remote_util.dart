@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/entity/remote_model.dart';
@@ -11,6 +12,7 @@ import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
 
 import 'http_util.dart';
+import '../widget/app_toast.dart';
 
 class RemoteUtil {
   RemoteUtil._();
@@ -27,7 +29,7 @@ class RemoteUtil {
         } else if (res is String) {
           resJson = json.decode(res) as Map<String, dynamic>?;
         } else {
-          EasyLoading.showToast('远程配置无法解析');
+          AppToast.show('远程配置无法解析');
           return false;
         }
         if (resJson != null) {
@@ -43,7 +45,7 @@ class RemoteUtil {
         }
       } on Exception catch (e) {
         LogUtil.v('请求远程配置项失败::::::$e');
-        EasyLoading.showToast(e.toString());
+        AppToast.show(e.toString());
         return false;
       }
     } else {

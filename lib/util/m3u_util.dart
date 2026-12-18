@@ -9,13 +9,13 @@ import 'package:easy_tv_live/util/date_util.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
 import '../setting/setting_page.dart';
 import 'log_util.dart';
+import '../widget/app_toast.dart';
 
 class M3uUtil {
   M3uUtil._();
@@ -42,7 +42,7 @@ class M3uUtil {
           m3uData = await m3uFile.readAsString();
           await SpUtil.putString('m3u_cache', m3uData);
         } else {
-          EasyLoading.showToast(S.current.noFile);
+          AppToast.show(S.current.noFile);
           return null;
         }
       } else {
@@ -122,7 +122,7 @@ class M3uUtil {
     final defaultM3u = EnvUtil.videoDefaultChannelHost();
     final res = await HttpUtil().getRequest(defaultM3u);
     if (res == null) {
-      EasyLoading.showToast(S.current.getDefaultError);
+      AppToast.show(S.current.getDefaultError);
       return '';
     } else {
       return res;
@@ -258,9 +258,9 @@ class M3uUtil {
         ? await compute(_parsePlaylistIsolate, (m3u, ua, defaultGroup))
         : parsePlaylist(m3u, ua, defaultGroup);
     if (playListModel.playList!.isEmpty) {
-      EasyLoading.showError(S.current.parseError);
+      AppToast.error(S.current.parseError);
     }
-    if (playListModel.uaHint!.isNotEmpty) EasyLoading.showToast('User-Agent=${playListModel.uaHint}');
+    if (playListModel.uaHint!.isNotEmpty) AppToast.show('User-Agent=${playListModel.uaHint}');
     return playListModel;
   }
 

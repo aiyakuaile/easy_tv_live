@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 
 import '../generated/l10n.dart';
+import '../widget/app_toast.dart';
 
 class HttpUtil {
   static final HttpUtil _instance = HttpUtil._();
@@ -117,16 +119,16 @@ void formatError(DioException e, bool isShowLoading) {
   LogUtil.v('DioException>>>>>$e');
   if (!isShowLoading) return;
   if (e.type == DioExceptionType.connectionTimeout) {
-    EasyLoading.showToast(S.current.netTimeOut);
+    AppToast.show(S.current.netTimeOut);
   } else if (e.type == DioExceptionType.sendTimeout) {
-    EasyLoading.showToast(S.current.netSendTimeout);
+    AppToast.show(S.current.netSendTimeout);
   } else if (e.type == DioExceptionType.receiveTimeout) {
-    EasyLoading.showToast(S.current.netReceiveTimeout);
+    AppToast.show(S.current.netReceiveTimeout);
   } else if (e.type == DioExceptionType.badResponse) {
-    EasyLoading.showToast(S.current.netBadResponse(e.response?.statusCode ?? ''));
+    AppToast.show(S.current.netBadResponse(e.response?.statusCode ?? ''));
   } else if (e.type == DioExceptionType.cancel) {
-    EasyLoading.showToast(S.current.netCancel);
+    AppToast.show(S.current.netCancel);
   } else {
-    EasyLoading.showToast(e.message.toString());
+    AppToast.show(e.message.toString());
   }
 }

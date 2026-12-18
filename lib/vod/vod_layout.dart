@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
+import '../widget/app_toast.dart';
+
+export '../widget/app_toast.dart' show AppToastKind;
 import 'episode_groups.dart';
 
 /// 影视界面的三种形态，和直播源同一套分工：
@@ -48,14 +51,14 @@ extension VodFormX on VodForm {
 ///
 /// 断点策略（逻辑像素）：
 /// - 手机小横屏（高 < 430，如 640×360、844×390、915×412）：
-///   顶栏高 48、边距 16、源 Tab 高 48，栏目卡约 112 宽，
+///   顶栏高 62、边距 16，栏目卡约 112 宽，
 ///   一屏能看到一整栏 + 下一栏标题，不被大卡挤压；
 /// - 手机大横屏/小平板（宽 < 1050 且高 < 620）：
-///   顶栏高 52、边距 20、卡约 128；
-/// - 平板横屏（高 ≥ 620 或宽 ≥ 1100）：顶栏高 56、边距 28、卡约 144，
+///   顶栏高 68、边距 20、卡约 138；
+/// - 平板横屏（高 ≥ 620 或宽 ≥ 1100）：顶栏高 68、边距 28、卡约 152，
 ///   字号间距放大，不显空；
-/// - 安卓 TV 720p 档（高 ≤ 600，常见 960×540）：顶栏高 64、边距 36、
-///   卡约 148；1080p 档（高 ≤ 800）：顶栏高 72、边距 44、卡约 164；
+/// - 安卓 TV 720p 档（高 ≤ 600，常见 960×540）：顶栏高 70、边距 36、
+///   卡约 150；1080p 档（高 ≤ 800）：顶栏高 72、边距 44、卡约 164；
 ///   更大：顶栏高 80、边距 52、卡约 180。TV 保留安全边距与大字号，
 ///   遥控焦点尺寸不缩水。
 ///
@@ -107,9 +110,44 @@ class VodLandscapeMetrics {
     required this.targetCardWidth,
   });
 
-  factory VodLandscapeMetrics.of(BuildContext context) => VodLandscapeMetrics.resolve(vodFormOf(context), MediaQuery.sizeOf(context));
+  factory VodLandscapeMetrics.of(BuildContext context) =>
+      VodLandscapeMetrics.resolve(vodFormOf(context), MediaQuery.sizeOf(context), textScale: MediaQuery.textScalerOf(context).scale(1));
 
-  factory VodLandscapeMetrics.resolve(VodForm form, Size screen) {
+  /// Tab 胶囊实际高度：文字行高（字号×1.3）+ 上下内边距 9×2 + 描边 2×2。
+  /// 顶栏/胶囊条高度必须容纳它 × 焦点放大 1.07 + 上下光晕留白，
+  /// 否则横滑列表的视口会把胶囊上下裁掉（各档数值按此验算）。
+  double get chipHeight => chipFontSize * 1.3 + 22;
+
+  VodLandscapeMetrics _withBarHeights(double source, double chip) => VodLandscapeMetrics._(
+    form: form,
+    screen: screen,
+    compactHeight: compactHeight,
+    brandSize: brandSize,
+    pagePadding: pagePadding,
+    sourceBarHeight: source,
+    chipBarHeight: chip,
+    chipFontSize: chipFontSize,
+    chipHPadding: chipHPadding,
+    actionIconSize: actionIconSize,
+    actionLabelSize: actionLabelSize,
+    brandTitleSize: brandTitleSize,
+    sectionTitleSize: sectionTitleSize,
+    cardTitleSize: cardTitleSize,
+    cardSubtitleSize: cardSubtitleSize,
+    gridSpacing: gridSpacing,
+    gridMainSpacing: gridMainSpacing,
+    targetCardWidth: targetCardWidth,
+  );
+
+  factory VodLandscapeMetrics.resolve(VodForm form, Size screen, {double textScale = 1}) {
+    final metrics = VodLandscapeMetrics._resolveTier(form, screen);
+    // 用户调大字号时胶囊文字变高，顶栏/胶囊条同步抬高防裁切（封顶 1.25 倍）。
+    final scale = textScale.isFinite ? textScale.clamp(1.0, 1.25) : 1.0;
+    if (scale <= 1.0) return metrics;
+    return metrics._withBarHeights(metrics.sourceBarHeight * scale, metrics.chipBarHeight * scale);
+  }
+
+  factory VodLandscapeMetrics._resolveTier(VodForm form, Size screen) {
     final w = screen.width.isFinite && screen.width > 0 ? screen.width : 800.0;
     final h = screen.height.isFinite && screen.height > 0 ? screen.height : 400.0;
     final size = Size(w, h);
@@ -121,8 +159,8 @@ class VodLandscapeMetrics {
           compactHeight: false,
           brandSize: 36,
           pagePadding: 36,
-          sourceBarHeight: 64,
-          chipBarHeight: 56,
+          sourceBarHeight: 70,
+          chipBarHeight: 64,
           chipFontSize: 15,
           chipHPadding: 18,
           actionIconSize: 26,
@@ -144,7 +182,7 @@ class VodLandscapeMetrics {
           brandSize: 40,
           pagePadding: 44,
           sourceBarHeight: 72,
-          chipBarHeight: 60,
+          chipBarHeight: 66,
           chipFontSize: 16,
           chipHPadding: 20,
           actionIconSize: 28,
@@ -165,7 +203,7 @@ class VodLandscapeMetrics {
         brandSize: 44,
         pagePadding: 52,
         sourceBarHeight: 80,
-        chipBarHeight: 64,
+        chipBarHeight: 68,
         chipFontSize: 17,
         chipHPadding: 22,
         actionIconSize: 30,
@@ -210,8 +248,8 @@ class VodLandscapeMetrics {
         compactHeight: true,
         brandSize: 28,
         pagePadding: 16,
-        sourceBarHeight: 48,
-        chipBarHeight: 46,
+        sourceBarHeight: 62,
+        chipBarHeight: 60,
         chipFontSize: 13,
         chipHPadding: 13,
         actionIconSize: 20,
@@ -232,8 +270,8 @@ class VodLandscapeMetrics {
         compactHeight: false,
         brandSize: 30,
         pagePadding: 20,
-        sourceBarHeight: 52,
-        chipBarHeight: 50,
+        sourceBarHeight: 68,
+        chipBarHeight: 62,
         chipFontSize: 14,
         chipHPadding: 15,
         actionIconSize: 22,
@@ -253,8 +291,8 @@ class VodLandscapeMetrics {
       compactHeight: false,
       brandSize: 34,
       pagePadding: 28,
-      sourceBarHeight: 56,
-      chipBarHeight: 52,
+      sourceBarHeight: 68,
+      chipBarHeight: 62,
       chipFontSize: 14,
       chipHPadding: 16,
       actionIconSize: 24,
@@ -749,7 +787,7 @@ class VodChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: VodMotion.duration(context, VodMotion.normal),
           curve: VodMotion.curve,
-          padding: EdgeInsets.symmetric(horizontal: hPadding ?? (form.isTv ? 22 : 16), vertical: form.isPortrait ? 9 : 10),
+          padding: EdgeInsets.symmetric(horizontal: hPadding ?? (form.isTv ? 22 : 16), vertical: 9),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
@@ -773,6 +811,7 @@ class VodChip extends StatelessWidget {
                 style: TextStyle(
                   color: fg,
                   fontSize: fontSize ?? (form.isTv ? 17 : 14),
+                  height: 1.3,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                 ),
                 child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1340,28 +1379,10 @@ class VodInlineError extends StatelessWidget {
   }
 }
 
-/// 轻提示（收藏成功、源不可用等）：深色胶囊，底部居中，
-/// 不抢焦点，遥控操作不受影响。
-void showVodToast(BuildContext context, String message) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(
-    SnackBar(
-      content: Text(message, style: const TextStyle(color: Colors.white)),
-      backgroundColor: VodColors.surfaceHigh,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      // 横屏沉浸式不留手势条安全区；竖屏避开手势条。
-      margin: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + (MediaQuery.orientationOf(context) == Orientation.portrait ? MediaQuery.viewPaddingOf(context).bottom : 0),
-      ),
-      duration: const Duration(seconds: 2),
-    ),
-  );
+/// 轻提示（收藏成功、源不可用等）：统一走全应用 AppToast，
+/// 深色胶囊 + 主题色图标，不抢焦点，遥控操作不受影响。
+void showVodToast(BuildContext context, String message, {AppToastKind kind = AppToastKind.info}) {
+  AppToast.show(message, kind: kind);
 }
 
 /// 回到顶部按钮（竖屏纵滚用）：淡入淡出 + 轻微上浮，

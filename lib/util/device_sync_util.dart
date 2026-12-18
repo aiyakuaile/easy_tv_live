@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
@@ -7,6 +8,7 @@ import '../entity/sub_scribe_model.dart';
 import '../provider/theme_provider.dart';
 import 'font_util.dart';
 import 'm3u_util.dart';
+import '../widget/app_toast.dart';
 
 class DeviceSyncUtil {
   DeviceSyncUtil._();
@@ -39,7 +41,7 @@ class DeviceSyncUtil {
       await M3uUtil.saveLocalData(source.map((e) => SubScribeModel.fromJson(e)).toList());
       await SpUtil.remove('m3u_cache');
     }
-    EasyLoading.showSuccess('同步成功');
+    AppToast.success('同步成功');
   }
 
   static Future<Map<String, dynamic>> syncAllSettings(BuildContext context) async {

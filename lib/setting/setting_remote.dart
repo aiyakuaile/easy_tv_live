@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/generated/l10n.dart';
@@ -13,6 +14,7 @@ import 'package:provider/provider.dart';
 
 import '../provider/theme_provider.dart';
 import '../util/log_util.dart';
+import '../widget/app_toast.dart';
 
 class SettingRemote extends StatefulWidget {
   const SettingRemote({super.key});
@@ -34,7 +36,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     if (!EnvUtil.isTV()) return;
     _ip = await RemoteUtil.getCurrentIP();
     if (_ip == null || _ip == '') {
-      EasyLoading.showToast('无法获取本机IP');
+      AppToast.error('无法获取本机IP');
       return;
     }
     _server = await HttpServer.bind(_ip, _port);
@@ -73,7 +75,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     if (data.containsKey('url')) {
       final url = data['url'] as String?;
       if (url == '' || url == null || !url.startsWith('http')) {
-        EasyLoading.showError(S.current.tvParsePushError);
+        AppToast.error(S.current.tvParsePushError);
         rMsg = S.current.tvParsePushError;
       } else {
         rMsg = S.current.tvParseSuccess;
@@ -98,7 +100,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     EasyLoading.show(status: '处理远程配置');
     final isApply = await RemoteUtil.getRemoteData(context, false);
     if (isApply) {
-      EasyLoading.showSuccess('应用配置成功');
+      AppToast.success('应用配置成功');
     }
   }
 
@@ -171,10 +173,10 @@ class _SettingRemoteState extends State<SettingRemote> {
                                   themeProvider.setRemoteControlLink(url);
                                   _applyRemoteSetting();
                                 } else {
-                                  EasyLoading.showToast('请输入可访问的http链接');
+                                  AppToast.show('请输入可访问的http链接');
                                 }
                               } else {
-                                EasyLoading.showToast('请输入远程配置地址');
+                                AppToast.show('请输入远程配置地址');
                               }
                             },
                             child: Text('应用远程配置'),

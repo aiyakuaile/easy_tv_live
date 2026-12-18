@@ -1,9 +1,9 @@
 import 'dart:convert';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/widget/update_download_btn.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../generated/l10n.dart';
@@ -11,6 +11,7 @@ import 'app_theme.dart';
 import 'env_util.dart';
 import 'http_util.dart';
 import 'log_util.dart';
+import '../widget/app_toast.dart';
 
 class CheckVersionUtil {
   static const version = '3.0.0';
@@ -44,7 +45,7 @@ class CheckVersionUtil {
   static Future<void> checkLightVersion() async {
     final latestVersionEntity = await checkRelease(false, false);
     if (latestVersionEntity != null) {
-      EasyLoading.showToast('发现新版本，请及时更新哦！', toastPosition: EasyLoadingToastPosition.top);
+      AppToast.show('发现新版本，请及时更新哦！', top: true);
     }
   }
 
@@ -60,7 +61,7 @@ class CheckVersionUtil {
           latestVersionEntity = VersionEntity(latestVersion: latestVersion, latestMsg: latestMsg);
           return latestVersionEntity;
         } else {
-          if (isShowLatestToast) EasyLoading.showToast(S.current.latestVersion, toastPosition: EasyLoadingToastPosition.top);
+          if (isShowLatestToast) AppToast.show(S.current.latestVersion, top: true);
           LogUtil.v('已是最新版::::::::');
         }
       }

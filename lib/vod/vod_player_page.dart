@@ -1367,19 +1367,24 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         alignment: Alignment.topCenter,
         child: Padding(
           padding: EdgeInsets.only(top: form.isTv ? 72 : 56),
-          child: AnimatedOpacity(
-            opacity: text == null ? 0 : 1,
+          child: AnimatedSlide(
+            offset: text == null ? const Offset(0, -0.6) : Offset.zero,
             duration: VodMotion.duration(context, VodMotion.fast),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
-              decoration: BoxDecoration(
-                color: VodColors.surface.withValues(alpha: 0.88),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-              ),
-              child: Text(
-                text ?? '',
-                style: TextStyle(fontSize: form.isTv ? 34 : 24, fontWeight: FontWeight.w800),
+            curve: VodMotion.curve,
+            child: AnimatedOpacity(
+              opacity: text == null ? 0 : 1,
+              duration: VodMotion.duration(context, VodMotion.fast),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                decoration: BoxDecoration(
+                  color: VodColors.surface.withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: VodColors.accent.withValues(alpha: 0.45)),
+                ),
+                child: Text(
+                  text ?? '',
+                  style: TextStyle(fontSize: form.isTv ? 34 : 24, fontWeight: FontWeight.w800),
+                ),
               ),
             ),
           ),

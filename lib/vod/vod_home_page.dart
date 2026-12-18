@@ -603,7 +603,8 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
         return ListView.separated(
           controller: _scroll,
           scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.fromLTRB(2, metrics.compactHeight ? 7 : 12, 10, metrics.compactHeight ? 7 : 12),
+          // 上下留白容纳胶囊焦点放大 1.07 与光晕，防横滑视口裁切。
+          padding: EdgeInsets.fromLTRB(2, metrics.compactHeight ? 10 : 12, 10, metrics.compactHeight ? 10 : 12),
           itemCount: widget.titles.length,
           separatorBuilder: (_, _) => const SizedBox(width: 10),
           itemBuilder: (context, index) => VodChip(
@@ -1826,7 +1827,7 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
     try {
       detail = await session.detail(item.id);
     } catch (e) {
-      if (context.mounted) showVodToast(context, '播放失败：${vodFriendlyError(e)}');
+      if (context.mounted) showVodToast(context, '播放失败：${vodFriendlyError(e)}', kind: AppToastKind.error);
       return;
     }
     if (!context.mounted) return;
@@ -1912,22 +1913,22 @@ Future<void> _withSavedSession(
   }
   final found = PluginStore.lookupSource(sourceId, preferredSubscriptionUrl: subscriptionUrl);
   if (found == null) {
-    if (context.mounted) showVodToast(context, '该源已被删除，无法打开');
+    if (context.mounted) showVodToast(context, '该源已被删除，无法打开', kind: AppToastKind.error);
     return;
   }
   if (!found.enabled) {
-    if (context.mounted) showVodToast(context, '该源已关闭，请到订阅设置里开启后再打开');
+    if (context.mounted) showVodToast(context, '该源已关闭，请到订阅设置里开启后再打开', kind: AppToastKind.error);
     return;
   }
   if (!found.visible) {
-    if (context.mounted) showVodToast(context, '该源当前不可见，请检查成人内容开关');
+    if (context.mounted) showVodToast(context, '该源当前不可见，请检查成人内容开关', kind: AppToastKind.error);
     return;
   }
   VodSourceSession? session;
   try {
     session = await VodSourceSession.open(found.info);
   } catch (e) {
-    if (context.mounted) showVodToast(context, '源加载失败：${vodFriendlyError(e)}');
+    if (context.mounted) showVodToast(context, '源加载失败：${vodFriendlyError(e)}', kind: AppToastKind.error);
     return;
   }
   if (!context.mounted) {
@@ -2010,7 +2011,7 @@ Future<void> showVodPosterMenu(
             final now = await VodFavorites.toggle(
               FavoriteEntry(sourceId: session!.info.id, sourceName: session.name, mediaId: item.id, title: item.title, cover: item.cover),
             );
-            if (context.mounted) showVodToast(context, now ? '已收藏' : '已取消收藏');
+            if (context.mounted) showVodToast(context, now ? '已收藏' : '已取消收藏', kind: now ? AppToastKind.success : AppToastKind.info);
           },
         ),
         ...extraActions,
@@ -3153,7 +3154,7 @@ class _CategoryFilterBar extends StatelessWidget {
           : ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-              padding: EdgeInsets.symmetric(horizontal: pad),
+              padding: EdgeInsets.symmetric(horizontal: pad, vertical: form.isPortrait ? 4 : 6),
               itemCount: categories.length,
               separatorBuilder: (_, _) => SizedBox(width: form.isTv ? 28 : 20),
               itemBuilder: (context, index) {
@@ -3749,7 +3750,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
             ),
             if (state.items.isEmpty && state.error != null)
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: pad),
+                padding: EdgeInsets.symmetric(horizontal: pad, vertical: form.isPortrait ? 4 : 6),
                 child: Row(
                   children: [
                     Expanded(
@@ -3969,7 +3970,7 @@ class _SourceResultRowState extends State<_SourceResultRow> with AutomaticKeepAl
         controller: _scroll,
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        padding: EdgeInsets.symmetric(horizontal: pad),
+        padding: EdgeInsets.symmetric(horizontal: pad, vertical: form.isPortrait ? 4 : 6),
         itemCount: state.items.length + (showTail ? 1 : 0),
         separatorBuilder: (_, _) => SizedBox(width: form.isPortrait ? 8 : metrics.gridSpacing),
         itemBuilder: (context, index) {
@@ -4077,9 +4078,9 @@ class _LiveViewState extends State<_LiveView> {
                   scrollDirection: Axis.horizontal,
                   padding: EdgeInsets.fromLTRB(
                     VodLandscapeMetrics.of(context).pagePadding,
-                    6,
+                    8,
                     VodLandscapeMetrics.of(context).pagePadding,
-                    6,
+                    8,
                   ),
                   itemCount: groups.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 10),

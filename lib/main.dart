@@ -26,6 +26,7 @@ import 'generated/l10n.dart';
 import 'home_page.dart';
 import 'provider/download_provider.dart';
 import 'router_keys.dart';
+import 'widget/app_toast.dart';
 import 'setting/setting_page.dart';
 
 Future<void> main() async {
@@ -80,7 +81,20 @@ class MyApp extends StatelessWidget {
         if (fontFamily == 'system') {
           fontFamily = null;
         }
+        // EasyLoading 只剩 loading 转圈，样式跟深色主题走；
+        // Toast 统一走 AppToast。主题切换重建时同步刷新。
+        EasyLoading.instance
+          ..loadingStyle = EasyLoadingStyle.custom
+          ..backgroundColor = const Color(0xFF1F242D)
+          ..indicatorColor = AppTheme.accent
+          ..textColor = Colors.white
+          ..radius = 16
+          ..fontSize = EnvUtil.isTV() ? 19 : 15
+          ..indicatorSize = EnvUtil.isTV() ? 52 : 40
+          ..maskType = EasyLoadingMaskType.none
+          ..userInteractions = false;
         return MaterialApp(
+          navigatorKey: AppToast.navigatorKey,
           title: '极简TV',
           theme: ThemeData(
             brightness: Brightness.dark,

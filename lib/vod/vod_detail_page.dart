@@ -119,7 +119,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     );
     if (!mounted) return;
     setState(() => _isFavorite = now);
-    showVodToast(context, now ? '已收藏' : '已取消收藏');
+    showVodToast(context, now ? '已收藏' : '已取消收藏', kind: now ? AppToastKind.success : AppToastKind.info);
   }
 
   /// 读取续播记录并定位当前集。集 id 对不上时按 id 在各线路里找，
@@ -520,12 +520,15 @@ class _VodDetailPageState extends State<VodDetailPage> {
                   ),
                 ],
               ),
-              SizedBox(width: form.isTv ? 44 : 28),
+              // 栏间距扣掉内容区左侧内边距，视觉间距不变。
+              SizedBox(width: form.isTv ? 32 : 16),
               Expanded(
                 child: ListView(
                   controller: _largeScroll,
                   physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                  padding: const EdgeInsets.only(bottom: 16),
+                  // 左右/上内边距容纳播放钮等焦点放大 1.07 与光晕，
+                  // 否则滚动视口会把贴边按钮左边裁掉一点。
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
                   children: [
                     _titleAndMeta(detail, form),
                     if (_loadError != null) ...[

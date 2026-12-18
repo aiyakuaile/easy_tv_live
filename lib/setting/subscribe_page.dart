@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/util/app_theme.dart';
@@ -24,6 +25,7 @@ import 'package:sp_util/sp_util.dart';
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
 import '../util/env_util.dart';
+import '../widget/app_toast.dart';
 
 class SubScribePage extends StatefulWidget {
   final bool isTV;
@@ -63,12 +65,12 @@ class _SubScribePageState extends State<SubScribePage> {
     if (EnvUtil.isTV() || _remoteIP == null || _remoteIP == '') return;
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/ip', data: {'ip': _ip});
     if (response != null) {
-      EasyLoading.showToast('设备已连接');
+      AppToast.success('设备已连接');
     } else {
       setState(() {
         _remoteIP = null;
       });
-      EasyLoading.showToast('连接失败');
+      AppToast.error('连接失败');
     }
   }
 
@@ -125,7 +127,7 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _localNet() async {
     _ip = await RemoteUtil.getCurrentIP();
     if (_ip == null || _ip == '') {
-      EasyLoading.showToast('无法获取本机IP');
+      AppToast.error('无法获取本机IP');
       return;
     }
     await _bindRemoteIP();
@@ -179,7 +181,7 @@ class _SubScribePageState extends State<SubScribePage> {
     if (data.containsKey('url')) {
       final url = data['url'] as String?;
       if (url == '' || url == null || !url.startsWith('http')) {
-        EasyLoading.showError(S.current.tvParsePushError);
+        AppToast.error(S.current.tvParsePushError);
         rMsg = S.current.tvParsePushError;
       } else {
         rMsg = S.current.tvParseSuccess;
@@ -221,7 +223,7 @@ class _SubScribePageState extends State<SubScribePage> {
   void _handleIpExitPost() {
     _remoteIP = null;
     setState(() {});
-    EasyLoading.showToast('连接已断开');
+    AppToast.show('连接已断开');
   }
 
   Future<void> _getData() async {
@@ -457,7 +459,7 @@ class _SubScribePageState extends State<SubScribePage> {
                     : () async {
                         await PluginStore.activateVod(subscription.url);
                         setState(() {});
-                        EasyLoading.showToast('已切换到影视首页');
+                        AppToast.show('已切换到影视首页');
                       },
                 child: Text(active ? S.current.inUse : S.current.setDefault),
               ),
@@ -542,7 +544,7 @@ class _SubScribePageState extends State<SubScribePage> {
       final hasIndex = _m3uList.indexWhere((element) => element.link == file.path);
       LogUtil.v('添加:hasIndex:::：$hasIndex');
       if (hasIndex != -1) {
-        EasyLoading.showToast(S.current.addRepeat);
+        AppToast.show(S.current.addRepeat);
         return;
       }
       final sub = SubScribeModel(
@@ -632,7 +634,7 @@ class _SubScribePageState extends State<SubScribePage> {
       final isVod = await PluginStore.tryAddVodSubscription(res);
       EasyLoading.dismiss();
       if (isVod) {
-        EasyLoading.showSuccess('已添加影视订阅');
+        AppToast.success('已添加影视订阅');
         await _getData();
         return;
       }
@@ -640,7 +642,7 @@ class _SubScribePageState extends State<SubScribePage> {
     final hasIndex = _m3uList.indexWhere((element) => element.link == res);
     LogUtil.v('添加:hasIndex:::：$hasIndex');
     if (hasIndex != -1) {
-      EasyLoading.showToast(S.current.addRepeat);
+      AppToast.show(S.current.addRepeat);
       return;
     }
     if (res.startsWith('http') && hasIndex == -1) {
@@ -664,7 +666,7 @@ class _SubScribePageState extends State<SubScribePage> {
         });
       });
     } else {
-      EasyLoading.showToast(S.current.addNoHttpLink);
+      AppToast.show(S.current.addNoHttpLink);
     }
   }
 
@@ -731,9 +733,9 @@ class _SubScribePageState extends State<SubScribePage> {
     }
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/sync', data: params, isShowLoading: false);
     if (response != null) {
-      EasyLoading.showSuccess('同步成功');
+      AppToast.success('同步成功');
     } else {
-      EasyLoading.showToast('同步失败');
+      AppToast.error('同步失败');
     }
   }
 }
