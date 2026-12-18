@@ -725,20 +725,23 @@ class _SettingPageState extends State<SettingPage> {
                     ),
                   ),
                 ),
-                // 收起后的标题栏标题。
+                // 收起后的标题栏标题：全宽居中，不受左右图标数量影响
+                // （左返回 1 个、右扫一扫+GitHub 2 个，按图标预留边距会偏左）。
                 Positioned(
                   top: topPadding,
-                  left: 64,
-                  right: 112,
+                  left: 0,
+                  right: 0,
                   height: kToolbarHeight,
-                  child: Opacity(
-                    opacity: titleOpacity,
-                    child: Center(
-                      child: Text(
-                        S.current.settings,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: titleOpacity,
+                      child: Center(
+                        child: Text(
+                          S.current.settings,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
+                        ),
                       ),
                     ),
                   ),
