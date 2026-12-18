@@ -811,7 +811,7 @@ class _SettingPageState extends State<SettingPage> {
                           width: 208,
                           height: 208,
                           fit: BoxFit.cover,
-                          color: AppTheme.deep.withValues(alpha: 0.32),
+                          color: AppTheme.deep.withValues(alpha: 0.5),
                           colorBlendMode: BlendMode.srcATop,
                         ),
                       ),
