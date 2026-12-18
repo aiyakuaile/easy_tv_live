@@ -993,9 +993,10 @@ class _OptionRow extends StatelessWidget {
   }
 }
 
-/// 主题色选择：色点横排，选中打勾 + 白描边；横屏/安卓 TV 每点可遥控聚焦，
-/// 确认即切换并持久化（整应用即时跟随，不用重启），竖屏点按。
-class _ThemeColorPicker extends StatelessWidget {
+/// 主题色选择：色点一排横向滚动（不换行），选中打勾 + 白描边；
+/// 横屏/安卓 TV 每点可遥控聚焦，左右移动跟随滚动，确认即切换并持久化
+/// （整应用即时跟随，不用重启），竖屏点按。选中项自动滚到可见区。
+class _ThemeColorPicker extends StatefulWidget {
   final bool remoteFocus;
   final String selectedId;
   final ValueChanged<String> onSelect;
@@ -1003,8 +1004,49 @@ class _ThemeColorPicker extends StatelessWidget {
   const _ThemeColorPicker({required this.remoteFocus, required this.selectedId, required this.onSelect});
 
   @override
+  State<_ThemeColorPicker> createState() => _ThemeColorPickerState();
+}
+
+class _ThemeColorPickerState extends State<_ThemeColorPicker> {
+  final _scrollController = ScrollController();
+  final _dotKeys = <String, GlobalKey>{};
+
+  GlobalKey _keyFor(String id) => _dotKeys.putIfAbsent(id, GlobalKey.new);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureVisible(widget.selectedId, animate: false));
+  }
+
+  @override
+  void didUpdateWidget(_ThemeColorPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedId != widget.selectedId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureVisible(widget.selectedId, animate: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _ensureVisible(String id, {required bool animate}) {
+    final ctx = _dotKeys[id]?.currentContext;
+    if (ctx == null || !mounted) return;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.5,
+      duration: animate ? const Duration(milliseconds: 260) : Duration.zero,
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final selected = AppTheme.byId(selectedId);
+    final selected = AppTheme.byId(widget.selectedId);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
       child: Column(
@@ -1024,18 +1066,28 @@ class _ThemeColorPicker extends StatelessWidget {
           const SizedBox(height: 14),
           Padding(
             padding: const EdgeInsets.only(left: 54),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final color in AppTheme.colors)
-                  _ThemeColorDot(
+            child: SizedBox(
+              height: 56,
+              child: ListView.separated(
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                clipBehavior: Clip.none,
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                itemCount: AppTheme.colors.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final color = AppTheme.colors[index];
+                  return _ThemeColorDot(
+                    key: _keyFor(color.id),
                     color: color,
-                    selected: color.id == selectedId,
-                    remoteFocus: remoteFocus,
-                    onSelect: () => onSelect(color.id),
-                  ),
-              ],
+                    selected: color.id == widget.selectedId,
+                    remoteFocus: widget.remoteFocus,
+                    onSelect: () => widget.onSelect(color.id),
+                    onFocus: () => _ensureVisible(color.id, animate: true),
+                  );
+                },
+              ),
             ),
           ),
         ],
@@ -1051,8 +1103,9 @@ class _ThemeColorDot extends StatelessWidget {
   final bool selected;
   final bool remoteFocus;
   final VoidCallback onSelect;
+  final VoidCallback? onFocus;
 
-  const _ThemeColorDot({required this.color, required this.selected, required this.remoteFocus, required this.onSelect});
+  const _ThemeColorDot({super.key, required this.color, required this.selected, required this.remoteFocus, required this.onSelect, this.onFocus});
 
   @override
   Widget build(BuildContext context) {
@@ -1091,6 +1144,9 @@ class _ThemeColorDot extends StatelessWidget {
       semanticLabel: '主题色 ${color.name}',
       tapToSelect: false,
       onSelect: onSelect,
+      onFocusChange: (focused) {
+        if (focused) onFocus?.call();
+      },
       builder: (context, state, child) =>
           InkWell(onTap: onSelect, canRequestFocus: false, customBorder: const CircleBorder(), child: dot(state.focused, state.pressed)),
       child: semantics,
