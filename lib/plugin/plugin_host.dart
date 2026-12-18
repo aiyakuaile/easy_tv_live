@@ -187,7 +187,13 @@ ${_transformModule(source)}
     if (decoded is Map && decoded['__error'] is Map) {
       final error = (decoded['__error'] as Map).cast<String, dynamic>();
       LogUtil.v('插件抛错详情: code=${error['code']} message=${error['message']}');
-      throw PluginCallException(error['code']?.toString() ?? 'INTERNAL', error['message']?.toString() ?? S.current.pluginCallFailed);
+      final rawMessage = error['message']?.toString() ?? '';
+      // 插件返回循环引用/超深结构时 JSON.stringify 抛 stack overflow /
+      // circular，界面只给友好文案，原文留在日志。
+      if (rawMessage.contains('stack overflow') || rawMessage.toLowerCase().contains('circular')) {
+        throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+      }
+      throw PluginCallException(error['code']?.toString() ?? 'INTERNAL', rawMessage.isEmpty ? S.current.pluginCallFailed : rawMessage);
     }
     return decoded is Map ? decoded['__value'] : null;
   }
@@ -245,26 +251,41 @@ ${_transformModule(source)}
   const __settings = ${jsonEncode(settings)};
   const __metaSettings = ${jsonEncode(meta.settings)};
 
-  function encodeValue(v) {
+  // 插件可能传循环引用/超深结构（如把响应对象原样塞回 fetch 请求），
+  // 无保护递归会 stack overflow。限深 64 + 路径集查环（共享引用放行），
+  // 超限抛友好 PluginError，插件 await 处能 catch，界面走解析失败文案。
+  const __maxDepth = 64;
+  function encodeValue(v, depth, seen) {
+    depth = depth || 0;
     if (v instanceof Uint8Array) {
       let bin = '';
       for (let i = 0; i < v.length; i++) bin += String.fromCharCode(v[i]);
       return {__bytes: btoa(bin)};
     }
-    if (Array.isArray(v)) return v.map(encodeValue);
-    if (v && typeof v === 'object') {
-      const out = {};
-      for (const k of Object.keys(v)) {
-        if (v[k] === undefined || typeof v[k] === 'function') continue;
-        out[k] = encodeValue(v[k]);
+    if (Array.isArray(v) || (v && typeof v === 'object')) {
+      if (depth >= __maxDepth) throw new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
+      seen = seen || new Set();
+      if (seen.has(v)) throw new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
+      seen.add(v);
+      try {
+        if (Array.isArray(v)) return v.map(item => encodeValue(item, depth + 1, seen));
+        const out = {};
+        for (const k of Object.keys(v)) {
+          if (v[k] === undefined || typeof v[k] === 'function') continue;
+          out[k] = encodeValue(v[k], depth + 1, seen);
+        }
+        return out;
+      } finally {
+        seen.delete(v);
       }
-      return out;
     }
     return v;
   }
-  function decodeValue(v) {
-    if (Array.isArray(v)) return v.map(decodeValue);
-    if (v && typeof v === 'object') {
+  function decodeValue(v, depth) {
+    depth = depth || 0;
+    if (Array.isArray(v) || (v && typeof v === 'object')) {
+      if (depth >= __maxDepth) throw new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
+      if (Array.isArray(v)) return v.map(item => decodeValue(item, depth + 1));
       if (typeof v.__bytes === 'string' && Object.keys(v).length === 1) {
         const bin = atob(v.__bytes);
         const bytes = new Uint8Array(bin.length);
@@ -273,7 +294,7 @@ ${_transformModule(source)}
       }
       if (typeof v.__node === 'number' && Object.keys(v).length === 1) return wrapNode(v.__node);
       const out = {};
-      for (const k of Object.keys(v)) out[k] = decodeValue(v[k]);
+      for (const k of Object.keys(v)) out[k] = decodeValue(v[k], depth + 1);
       return out;
     }
     return v;
@@ -284,11 +305,18 @@ ${_transformModule(source)}
     if (result && result.__hostError) throw new PluginError(result.__hostError.code, result.__hostError.message);
     return decodeValue(result ? result.__value : null);
   }
-  async function asyncCall(method, args) {
-    const raw = await sendMessage('__hostAsync', JSON.stringify({method, args: encodeValue(args || [])}));
-    const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (result && result.__hostError) throw new PluginError(result.__hostError.code, result.__hostError.message);
-    return decodeValue(result ? result.__value : null);
+  function asyncCall(method, args) {
+    const promise = (async () => {
+      const raw = await sendMessage('__hostAsync', JSON.stringify({method, args: encodeValue(args || [])}));
+      const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (result && result.__hostError) throw new PluginError(result.__hostError.code, result.__hostError.message);
+      return decodeValue(result ? result.__value : null);
+    })();
+    // 插件若不 await/catch（fire-and-forget），拒绝会被引擎报
+    // Unhandled promise rejection；挂空 catch 标记已处理，
+    // 真正 await 的调用方仍能收到同一个拒绝。
+    promise.catch(() => {});
+    return promise;
   }
 
   class PluginError extends Error {
@@ -438,21 +466,30 @@ class _HostBridge {
     return (method: map['method']?.toString() ?? '', args: ((map['args'] as List?) ?? const []).map(_decodeValue).toList());
   }
 
-  dynamic _decodeValue(dynamic value) {
-    if (value is List) return value.map(_decodeValue).toList();
+  // 与 JS 垫片同限深：超深结构抛友好错误，不让 Dart 递归栈溢出。
+  static const _maxDepth = 64;
+
+  dynamic _decodeValue(dynamic value, [int depth = 0]) {
+    if (value is List || value is Map) {
+      if (depth >= _maxDepth) throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+    }
+    if (value is List) return value.map((e) => _decodeValue(e, depth + 1)).toList();
     if (value is Map) {
       if (value.length == 1 && value['__bytes'] is String) {
         return base64Decode(value['__bytes'] as String);
       }
-      return value.map((k, v) => MapEntry(k.toString(), _decodeValue(v)));
+      return value.map((k, v) => MapEntry(k.toString(), _decodeValue(v, depth + 1)));
     }
     return value;
   }
 
-  dynamic _encodeValue(dynamic value) {
+  dynamic _encodeValue(dynamic value, [int depth = 0]) {
+    if (value is List || value is Map) {
+      if (depth >= _maxDepth) throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+    }
     if (value is Uint8List) return {'__bytes': base64Encode(value)};
-    if (value is List) return value.map(_encodeValue).toList();
-    if (value is Map) return value.map((k, v) => MapEntry(k.toString(), _encodeValue(v)));
+    if (value is List) return value.map((e) => _encodeValue(e, depth + 1)).toList();
+    if (value is Map) return value.map((k, v) => MapEntry(k.toString(), _encodeValue(v, depth + 1)));
     return value;
   }
 
