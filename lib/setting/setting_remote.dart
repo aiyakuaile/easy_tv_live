@@ -132,26 +132,52 @@ class _SettingRemoteState extends State<SettingRemote> {
     super.dispose();
   }
 
-  /// 深色玻璃卡片：与设置/赞赏页同一语言，主题色细描边 + 微光。
+  /// 与设置页分组卡片同款：深色面板、圆角 18、内边距 6，不再用特殊大玻璃卡。
   BoxDecoration _panelDecoration() {
-    return BoxDecoration(
-      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1B1F27), Color(0xFF12151B)]),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: AppTheme.accent.withValues(alpha: 0.28)),
-      boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.12), blurRadius: 26, spreadRadius: -8)],
-    );
+    return BoxDecoration(color: const Color(0xFF161A20), borderRadius: BorderRadius.circular(18));
   }
 
-  Widget _iconBadge(IconData icon, {double size = 44}) {
+  /// 与设置页 _IconBadge 同规格：40×40、圆角 12、主题色淡底 + 主题色图标。
+  Widget _iconBadge(IconData icon) {
     return Container(
-      width: size,
-      height: size,
+      width: 40,
+      height: 40,
       decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
       child: Icon(icon, size: 22, color: AppTheme.accent),
     );
   }
 
-  Widget _buildMainCard(ThemeProvider themeProvider, {required bool compact}) {
+  /// 设置页同款行间分隔线。
+  Widget _divider() => const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF));
+
+  /// 设置页同款行：图标徽标 + 标题 16 + 副标题 13，最小高 60、内边距与设置行一致。
+  Widget _settingRow({required IconData icon, required String title, String? subtitle}) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 60),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        children: [
+          _iconBadge(icon),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 16, color: Colors.white)),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 3),
+                  Text(subtitle, style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54)),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainCard(ThemeProvider themeProvider) {
     final input = TextField(
       controller: _controller,
       canRequestFocus: !EnvUtil.isTV(),
@@ -164,17 +190,17 @@ class _SettingRemoteState extends State<SettingRemote> {
         prefixIcon: Icon(Icons.link, size: 20, color: AppTheme.accent),
         filled: true,
         fillColor: Colors.white.withValues(alpha: 0.04),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(13),
           borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(13),
           borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(13),
           borderSide: BorderSide(color: AppTheme.accent, width: 1.6),
         ),
       ),
@@ -192,10 +218,10 @@ class _SettingRemoteState extends State<SettingRemote> {
         foregroundColor: Colors.white,
         disabledBackgroundColor: AppTheme.bright.withValues(alpha: 0.45),
         disabledForegroundColor: Colors.white70,
-        minimumSize: const Size(0, 54),
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        minimumSize: const Size(0, 50),
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       icon: _applying
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
@@ -212,62 +238,47 @@ class _SettingRemoteState extends State<SettingRemote> {
       style: OutlinedButton.styleFrom(
         foregroundColor: Colors.white70,
         disabledForegroundColor: Colors.white38,
-        minimumSize: const Size(0, 54),
-        padding: const EdgeInsets.symmetric(horizontal: 28),
+        minimumSize: const Size(0, 50),
+        padding: const EdgeInsets.symmetric(horizontal: 24),
         side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       icon: const Icon(Icons.delete_outline, size: 20),
       label: Text(S.current.setDeleteRemoteConfig),
     );
 
+    // 右栏/竖屏已有标题栏，卡内不再重复大标题；按设置页分组卡片行排布：
+    // 说明行 → 输入框 → 生效提示 → 按钮（输入框下面）。远程配置只有一个链接。
     return Container(
-      padding: EdgeInsets.all(compact ? 20 : 28),
       decoration: _panelDecoration(),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              _iconBadge(Icons.cloud_outlined),
-              const Gap(14),
-              Expanded(
-                child: Text(
-                  S.current.setRemoteConfig,
-                  style: TextStyle(fontSize: compact ? 21 : 24, fontWeight: FontWeight.w700, color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-          const Gap(14),
-          Text(S.current.setRemoteConfigDesc, style: const TextStyle(fontSize: 14, height: 1.6, color: Colors.white60)),
-          if (themeProvider.isOpenRemoteControl) ...[
-            const Gap(16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              decoration: BoxDecoration(
-                color: AppTheme.accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.accent.withValues(alpha: 0.30)),
-              ),
+          _settingRow(icon: Icons.cloud_outlined, title: S.current.setRemoteConfigAddress, subtitle: S.current.setRemoteConfigDesc),
+          _divider(),
+          Padding(padding: const EdgeInsets.fromLTRB(12, 14, 12, 6), child: input),
+          if (themeProvider.isOpenRemoteControl)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, size: 18, color: AppTheme.accent),
-                  const Gap(10),
+                  Icon(Icons.info_outline, size: 17, color: AppTheme.accent),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(S.current.setRemoteConfigActiveTip, style: TextStyle(fontSize: 13, height: 1.45, color: AppTheme.accent)),
                   ),
                 ],
               ),
             ),
-          ],
-          const Gap(22),
-          // 远程配置只有一个链接，就在输入框里；按钮在输入框下面。
-          input,
-          const Gap(18),
-          Wrap(spacing: 14, runSpacing: 12, children: [applyButton, if (themeProvider.isOpenRemoteControl) deleteButton]),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+            child: Wrap(spacing: 12, runSpacing: 10, children: [applyButton, if (themeProvider.isOpenRemoteControl) deleteButton]),
+          ),
         ],
       ),
     );
@@ -288,40 +299,33 @@ class _SettingRemoteState extends State<SettingRemote> {
   }
 
   Widget _buildScanCard({required bool compact}) {
+    // 扫码区与主卡同款分组卡片：标题行 + 分隔线 + 二维码，不用特殊玻璃卡。
     return Container(
-      padding: EdgeInsets.all(compact ? 20 : 24),
       decoration: _panelDecoration(),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            S.current.setRemoteConfigScanPush,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white),
-            textAlign: TextAlign.center,
-          ),
-          const Gap(10),
-          Text(
-            S.current.setRemoteConfigScanTip,
-            style: const TextStyle(fontSize: 13.5, height: 1.55, color: Colors.white60),
-            textAlign: TextAlign.center,
-          ),
-          const Gap(20),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.20), blurRadius: 24, spreadRadius: -6)],
+          _settingRow(icon: Icons.qr_code_2_outlined, title: S.current.setRemoteConfigScanPush, subtitle: S.current.setRemoteConfigScanTip),
+          _divider(),
+          const Gap(18),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+              width: compact ? 168 : 196,
+              child: PrettyQrView.data(data: _address!),
             ),
-            width: compact ? 168 : 196,
-            child: PrettyQrView.data(data: _address!),
           ),
-          const Gap(16),
+          const Gap(14),
           Text(
             _address!,
             style: const TextStyle(fontSize: 12.5, color: Colors.white38),
             textAlign: TextAlign.center,
           ),
+          const Gap(12),
         ],
       ),
     );
@@ -345,7 +349,7 @@ class _SettingRemoteState extends State<SettingRemote> {
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 760;
               final compact = constraints.maxWidth < 560;
-              final mainCard = _buildMainCard(themeProvider, compact: compact);
+              final mainCard = _buildMainCard(themeProvider);
               final content = wide
                   ? Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -362,7 +366,7 @@ class _SettingRemoteState extends State<SettingRemote> {
                       ],
                     );
               return SingleChildScrollView(
-                padding: EdgeInsets.all(compact ? 16 : 24),
+                padding: EdgeInsets.fromLTRB(compact ? 16 : 24, 14, compact ? 16 : 24, 36),
                 child: Center(
                   child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1180), child: content),
                 ),
