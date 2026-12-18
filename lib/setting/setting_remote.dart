@@ -17,7 +17,9 @@ import '../util/log_util.dart';
 import '../widget/app_toast.dart';
 
 class SettingRemote extends StatefulWidget {
-  const SettingRemote({super.key});
+  /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
+  final bool embedded;
+  const SettingRemote({super.key, this.embedded = false});
 
   @override
   State<SettingRemote> createState() => _SettingRemoteState();
@@ -123,7 +125,11 @@ class _SettingRemoteState extends State<SettingRemote> {
     final querySize = MediaQuery.of(context).size;
     final isHorizontal = querySize.width > querySize.height;
     return Scaffold(
-      appBar: isHorizontal ? null : AppBar(title: Text(S.current.setRemoteConfig), centerTitle: false),
+      appBar: widget.embedded
+          ? AppBar(automaticallyImplyLeading: false, title: Text(S.current.setRemoteConfig), centerTitle: false)
+          : isHorizontal
+          ? null
+          : AppBar(title: Text(S.current.setRemoteConfig), centerTitle: false),
       backgroundColor: isHorizontal ? const Color(0xFF1E2022) : null,
       body: SingleChildScrollView(
         child: Consumer<ThemeProvider>(
@@ -153,7 +159,10 @@ class _SettingRemoteState extends State<SettingRemote> {
                           maxLines: 1,
                           style: const TextStyle(fontSize: 16),
                           textAlign: TextAlign.justify,
-                          decoration: InputDecoration(hintText: S.current.setRemoteConfigAddressHint, labelText: S.current.setRemoteConfigAddress),
+                          decoration: InputDecoration(
+                            hintText: S.current.setRemoteConfigAddressHint,
+                            labelText: S.current.setRemoteConfigAddress,
+                          ),
                           onChanged: (val) {
                             if (val.isEmpty) {
                               themeProvider.setRemoteControlLink('');

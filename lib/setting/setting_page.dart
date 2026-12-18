@@ -3,6 +3,7 @@ import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/setting/reward_page.dart';
+import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
@@ -24,10 +25,10 @@ import '../provider/theme_provider.dart';
 /// - 手机竖屏：沉浸式可伸缩头部（logo 打底 + 主题色渐变）+ 分组卡片
 ///   单列，纯触摸；主页入口在头部右上角 GitHub 图标，赞赏与订阅管理
 ///   在首组「关于应用」；
-/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏返回栏
-///   （右侧扫一扫 / GitHub 主页图标）+ logo 头部固定，赞赏/订阅管理/字体
-///   与分组导航同在一个滚动列表、同一套条目样式；右栏显示选中组，选中
-///   赞赏/订阅管理/字体时右栏内嵌对应页
+/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏返回栏固定
+///   （右侧扫一扫 / GitHub 主页图标），无 logo 头部；赞赏/订阅管理/字体/
+///   远程配置与分组导航同在一个滚动列表、同一套条目样式；右栏显示选中组，
+///   选中上述入口时右栏内嵌对应页
 ///   （不 push 新页，返回或再选分组切回），导航聚焦即预览切换；TV 遥控左右在
 ///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
 ///   双栏整体限宽居中，大屏两侧留白，不整屏铺满；
@@ -56,13 +57,13 @@ class _SettingPageState extends State<SettingPage> {
   /// 双栏形态当前选中的分组下标（成人内容永远是最后一组）。
   int _selectedGroupIndex = 0;
 
-  /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体）；
+  /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体/远程配置）；
   /// null 表示右栏显示选中分组。选中入口不 push 新页，右栏直接切换，
   /// 返回或再选分组切回分组内容。
   _SidePage? _sidePage;
 
   /// 左栏分组导航自己的滚动控制器：只有导航列表滚动，
-  /// 返回 + 头部在滚动区之外固定，不随导航滚动。
+  /// 返回栏在滚动区之外固定，不随导航滚动。
   final ScrollController _sideNavScrollController = ScrollController();
 
   @override
@@ -94,7 +95,7 @@ class _SettingPageState extends State<SettingPage> {
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
     final focusable = twoPane || !EnvUtil.isMobile;
-    // 双栏时赞赏/订阅管理/字体在左栏滚动列表、主页抽到返回栏右侧 GitHub
+    // 双栏时赞赏/订阅管理/字体/远程配置在左栏滚动列表、主页抽到返回栏右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
     final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
 
@@ -281,13 +282,15 @@ class _SettingPageState extends State<SettingPage> {
               onChanged: (value) => context.read<ThemeProvider>().setTimeoutSwitchLine(value),
             ),
           ),
-          _SettingRow(
-            icon: Icons.settings_remote_outlined,
-            title: S.current.setRemoteConfig,
-            onTap: () {
-              Navigator.pushNamed(context, RouterKeys.settingRemote);
-            },
-          ),
+          // 双栏时远程配置在左栏滚动列表、右栏内嵌；单列保留此行 push。
+          if (!twoPane)
+            _SettingRow(
+              icon: Icons.settings_remote_outlined,
+              title: S.current.setRemoteConfig,
+              onTap: () {
+                Navigator.pushNamed(context, RouterKeys.settingRemote);
+              },
+            ),
           _SettingRow(
             icon: Icons.hub_outlined,
             title: S.current.setDataProxy,
@@ -467,7 +470,8 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  ValueKey<String> _rightPaneKey(int selectedIndex) => _sidePage == null ? ValueKey('group-$selectedIndex') : ValueKey('side-${_sidePage!.name}');
+  ValueKey<String> _rightPaneKey(int selectedIndex) =>
+      _sidePage == null ? ValueKey('group-$selectedIndex') : ValueKey('side-${_sidePage!.name}');
 
   /// 右栏内嵌的左栏入口页：不 push 新页，直接占右栏内容区；
   /// 各页 embedded 模式不显示返回键，标题栏作内容区头。
@@ -476,6 +480,7 @@ class _SettingPageState extends State<SettingPage> {
       _SidePage.donate => EnvUtil.isTV() ? const TvAppreciatePage() : const RewardPage(embedded: true),
       _SidePage.subscription => SubScribePage(isTV: EnvUtil.isTV(), embedded: true),
       _SidePage.font => const SettingFontPage(embedded: true),
+      _SidePage.remote => const SettingRemote(embedded: true),
     };
   }
 
@@ -484,7 +489,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 官方 NavigationRail 的 destination 只有点选回调、没有聚焦回调，
   /// 无法做「遥控聚焦即预览右栏」，也接不进 dpad 的区域入口/边缘
   /// 行为；NavigationDrawer 的 children 整体在一个 ListView 里，
-  /// 头部会随滚动。结构按分栏规范：返回 + 头部固定在滚动区之外，
+  /// 头部会随滚动。结构按分栏规范：返回栏固定在滚动区之外，
   /// 只有分组导航列表滚动，初始焦点落首组也不会把左栏滚离起始点。
   Widget _buildSideNavigation(
     List<_SettingGroupDef> groups, {
@@ -502,10 +507,10 @@ class _SettingPageState extends State<SettingPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 固定区：返回 + logo 头部，不在任何滚动容器内。
+          // 固定区：只有返回栏，不在任何滚动容器内（无 logo 头部）。
           Padding(
             key: const ValueKey('setting-side-fixed-header'),
-            padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, compact ? 14 : 28),
+            padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, compact ? 10 : 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -524,13 +529,11 @@ class _SettingPageState extends State<SettingPage> {
                     _buildGithubButton(compact ? (showScan ? 42 : 44) : 48),
                   ],
                 ),
-                SizedBox(height: compact ? 12 : 24),
-                _buildSideHeader(compact),
               ],
             ),
           ),
-          // 滚动区：赞赏/订阅管理/字体与分组导航同在一个列表一起滚动，
-          // 条目同一样式；只有返回栏 + 头部固定。选中入口右栏内嵌对应页，不 push 新页；
+          // 滚动区：赞赏/订阅管理/字体/远程配置与分组导航同在一个列表一起滚动，
+          // 条目同一样式；只有返回栏固定。选中入口右栏内嵌对应页，不 push 新页；
           // 聚焦入口不预览（订阅页会起服务/读剪贴板），确认才切换，
           // 再聚焦/确认任一分组即切回分组内容。
           Expanded(
@@ -562,6 +565,14 @@ class _SettingPageState extends State<SettingPage> {
                   compact: compact,
                   selected: _sidePage == _SidePage.font,
                   onSelect: () => _selectSidePage(_SidePage.font),
+                ),
+                const SizedBox(height: 6),
+                _SideNavItem(
+                  icon: Icons.settings_remote_outlined,
+                  title: S.current.setRemoteConfig,
+                  compact: compact,
+                  selected: _sidePage == _SidePage.remote,
+                  onSelect: () => _selectSidePage(_SidePage.remote),
                 ),
                 const SizedBox(height: 6),
                 for (var i = 0; i < groups.length; i++) ...[
@@ -670,37 +681,6 @@ class _SettingPageState extends State<SettingPage> {
         onSelect: () => _openScan(context),
         builder: (context, state, child) => content(state.focused, state.pressed),
         child: content(false, false),
-      ),
-    );
-  }
-
-  /// 双栏左栏头部：logo + 应用名 / 版本（GitHub 主页图标在返回栏右侧）。
-  Widget _buildSideHeader(bool compact) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          Image.asset('assets/images/logo.png', width: compact ? 40 : 52),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  S.current.appName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: compact ? 17 : 20, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  AppVersion.display,
-                  style: TextStyle(fontSize: 12, color: AppTheme.accent, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1078,7 +1058,7 @@ class _SettingPageState extends State<SettingPage> {
 }
 
 /// 双栏右栏可内嵌的左栏入口页。
-enum _SidePage { donate, subscription, font }
+enum _SidePage { donate, subscription, font, remote }
 
 /// 一个分组的定义（纯数据）：竖屏渲染成卡片，双栏左栏导航 + 右栏内容共用。
 class _SettingGroupDef {
