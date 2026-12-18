@@ -24,9 +24,10 @@ import '../provider/theme_provider.dart';
 /// - 手机竖屏：沉浸式可伸缩头部（logo 打底 + 主题色渐变）+ 分组卡片
 ///   单列，纯触摸；主页入口在头部右上角 GitHub 图标，赞赏与订阅管理
 ///   在首组「关于应用」；
-/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏返回 + logo
-///   （右侧 GitHub 主页图标）固定，赞赏/订阅管理/字体与分组导航同在一个
-///   滚动列表；右栏显示选中组，选中赞赏/订阅管理/字体时右栏内嵌对应页
+/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏返回栏
+///   （右侧扫一扫 / GitHub 主页图标）+ logo 头部固定，赞赏/订阅管理/字体
+///   与分组导航同在一个滚动列表、同一套条目样式；右栏显示选中组，选中
+///   赞赏/订阅管理/字体时右栏内嵌对应页
 ///   （不 push 新页，返回或再选分组切回），导航聚焦即预览切换；TV 遥控左右在
 ///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
 ///   双栏整体限宽居中，大屏两侧留白，不整屏铺满；
@@ -93,7 +94,7 @@ class _SettingPageState extends State<SettingPage> {
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
     final focusable = twoPane || !EnvUtil.isMobile;
-    // 双栏时赞赏/订阅管理/字体在左栏滚动列表、主页抽到 logo 右侧 GitHub
+    // 双栏时赞赏/订阅管理/字体在左栏滚动列表、主页抽到返回栏右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
     final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
 
@@ -214,7 +215,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 第一个分组导航，右栏行不能抢焦点。
   List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool twoPane}) {
     return [
-      // 双栏时赞赏/订阅管理在左栏滚动列表、主页在 logo 右侧 GitHub
+      // 双栏时赞赏/订阅管理在左栏滚动列表、主页在返回栏右侧 GitHub
       // 图标，本组只在单列（竖屏/桌面窄窗口）出现，入口不丢。
       if (!twoPane)
         _SettingGroupDef(
@@ -508,10 +509,19 @@ class _SettingPageState extends State<SettingPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // 返回栏：返回在左，扫一扫 / GitHub 图标在右。
+                // 小横屏左栏窄且扫码也在场时返回只留图标，三颗按钮同尺寸
+                // 排一行不溢出；其余情况返回整行可聚焦、文字保留。
                 Row(
                   children: [
-                    Expanded(child: _buildBackButton(compact)),
-                    if (showScan) ...[const SizedBox(width: 8), _buildScanButton(compact)],
+                    if (compact && showScan) ...[
+                      _buildBackButton(compact, iconOnly: true),
+                      const Spacer(),
+                    ] else
+                      Expanded(child: _buildBackButton(compact)),
+                    if (showScan) ...[SizedBox(width: compact ? 6 : 8), _buildScanButton(compact ? 42 : 48)],
+                    SizedBox(width: compact ? 6 : 8),
+                    _buildGithubButton(compact ? (showScan ? 42 : 44) : 48),
                   ],
                 ),
                 SizedBox(height: compact ? 12 : 24),
@@ -520,7 +530,7 @@ class _SettingPageState extends State<SettingPage> {
             ),
           ),
           // 滚动区：赞赏/订阅管理/字体与分组导航同在一个列表一起滚动，
-          // 只有返回 + 头部固定。选中入口右栏内嵌对应页，不 push 新页；
+          // 条目同一样式；只有返回栏 + 头部固定。选中入口右栏内嵌对应页，不 push 新页；
           // 聚焦入口不预览（订阅页会起服务/读剪贴板），确认才切换，
           // 再聚焦/确认任一分组即切回分组内容。
           Expanded(
@@ -530,7 +540,7 @@ class _SettingPageState extends State<SettingPage> {
               primary: false,
               padding: EdgeInsets.fromLTRB(navPadding, 0, navPadding, 24),
               children: [
-                _SideActionItem(
+                _SideNavItem(
                   icon: Icons.card_giftcard_outlined,
                   title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
                   compact: compact,
@@ -538,7 +548,7 @@ class _SettingPageState extends State<SettingPage> {
                   onSelect: () => _selectSidePage(_SidePage.donate),
                 ),
                 const SizedBox(height: 6),
-                _SideActionItem(
+                _SideNavItem(
                   icon: Icons.subscriptions_outlined,
                   title: S.current.setSubscriptionManagement,
                   compact: compact,
@@ -546,17 +556,17 @@ class _SettingPageState extends State<SettingPage> {
                   onSelect: () => _selectSidePage(_SidePage.subscription),
                 ),
                 const SizedBox(height: 6),
-                _SideActionItem(
+                _SideNavItem(
                   icon: Icons.font_download_outlined,
                   title: S.current.setFont,
                   compact: compact,
                   selected: _sidePage == _SidePage.font,
                   onSelect: () => _selectSidePage(_SidePage.font),
                 ),
-                SizedBox(height: compact ? 12 : 16),
+                const SizedBox(height: 6),
                 for (var i = 0; i < groups.length; i++) ...[
                   if (i > 0) const SizedBox(height: 6),
-                  _GroupNavItem(
+                  _SideNavItem(
                     title: groups[i].title,
                     icon: groups[i].icon,
                     selected: _sidePage == null && i == selectedIndex,
@@ -576,7 +586,9 @@ class _SettingPageState extends State<SettingPage> {
   }
 
   /// 双栏左栏返回按钮：整行可遥控聚焦，确认 / 点按返回上一页。
-  Widget _buildBackButton(bool compact) {
+  /// [iconOnly] 时只留箭头图标（小横屏与扫一扫 / GitHub 同排），
+  /// 语义与提示仍是「返回」。
+  Widget _buildBackButton(bool compact, {bool iconOnly = false}) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
         scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
@@ -585,32 +597,36 @@ class _SettingPageState extends State<SettingPage> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          constraints: BoxConstraints(minHeight: compact ? 44 : 48),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: BoxConstraints(minWidth: iconOnly ? 42 : 0, minHeight: iconOnly ? 42 : (compact ? 44 : 48)),
+          padding: EdgeInsets.symmetric(horizontal: iconOnly ? 0 : 12, vertical: 8),
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
             border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
+            mainAxisSize: iconOnly ? MainAxisSize.min : MainAxisSize.max,
+            mainAxisAlignment: iconOnly ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
               Icon(Icons.arrow_back, size: 22, color: focused ? AppTheme.accent : Colors.white70),
-              const SizedBox(width: 10),
-              Text(
-                S.current.setBack,
-                style: TextStyle(
-                  fontSize: 16,
-                  color: focused ? Colors.white : Colors.white70,
-                  fontWeight: focused ? FontWeight.w600 : FontWeight.normal,
+              if (!iconOnly) ...[
+                const SizedBox(width: 10),
+                Text(
+                  S.current.setBack,
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: focused ? Colors.white : Colors.white70,
+                    fontWeight: focused ? FontWeight.w600 : FontWeight.normal,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
       );
     }
 
-    return DpadFocusable(
+    final button = DpadFocusable(
       semanticLabel: S.current.setBack,
       onSelect: () {
         if (_sidePage != null) {
@@ -622,10 +638,11 @@ class _SettingPageState extends State<SettingPage> {
       builder: (context, state, child) => content(state.focused, state.pressed),
       child: content(false, false),
     );
+    return iconOnly ? Tooltip(message: S.current.setBack, child: button) : button;
   }
 
-  /// 左栏扫一扫：紧挨返回按钮右侧（仅手机），可遥控聚焦。
-  Widget _buildScanButton(bool compact) {
+  /// 返回栏右侧扫一扫（仅手机）：与 GitHub 同尺寸方形图标按钮，可遥控聚焦。
+  Widget _buildScanButton(double size) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
         scale: pressed ? 0.94 : (focused ? 1.05 : 1.0),
@@ -634,14 +651,14 @@ class _SettingPageState extends State<SettingPage> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          width: compact ? 44 : 48,
-          height: compact ? 44 : 48,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(13),
             border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
           ),
-          child: Center(child: _ScanIcon(size: 23, color: focused ? AppTheme.accent : Colors.white)),
+          child: Center(child: _ScanIcon(size: 22, color: focused ? AppTheme.accent : Colors.white)),
         ),
       );
     }
@@ -657,16 +674,14 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 双栏左栏头部：logo + 右侧 GitHub 主页图标 + 应用名 / 版本。
+  /// 双栏左栏头部：logo + 应用名 / 版本（GitHub 主页图标在返回栏右侧）。
   Widget _buildSideHeader(bool compact) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
           Image.asset('assets/images/logo.png', width: compact ? 40 : 52),
-          const SizedBox(width: 6),
-          _buildGithubButton(compact),
-          const SizedBox(width: 8),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,8 +705,9 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 左栏 logo 右侧的 GitHub 主页图标：可遥控聚焦，确认打开项目主页。
-  Widget _buildGithubButton(bool compact) {
+  /// 返回栏右侧的 GitHub 主页图标：与扫一扫同尺寸方形图标按钮，
+  /// 可遥控聚焦，确认打开项目主页。
+  Widget _buildGithubButton(double size) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
         scale: pressed ? 0.94 : (focused ? 1.05 : 1.0),
@@ -700,14 +716,14 @@ class _SettingPageState extends State<SettingPage> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          width: compact ? 40 : 44,
-          height: compact ? 40 : 44,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(13),
             border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
           ),
-          child: Center(child: _GithubIcon(size: 22, color: focused ? AppTheme.accent : Colors.white)),
+          child: Center(child: _GithubIcon(size: 21, color: focused ? AppTheme.accent : Colors.white)),
         ),
       );
     }
@@ -1061,72 +1077,6 @@ class _SettingPageState extends State<SettingPage> {
   }
 }
 
-/// 双栏左栏入口（赞赏 / 订阅管理 / 字体）：与分组导航同在一个滚动列表，
-/// 卡片底区分；确认后右栏内嵌对应页，选中态主题色高亮，
-/// 右栏左移回左栏时落到当前选中入口。
-class _SideActionItem extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final bool compact;
-  final bool selected;
-  final VoidCallback onSelect;
-
-  const _SideActionItem({required this.icon, required this.title, required this.compact, required this.selected, required this.onSelect});
-
-  @override
-  Widget build(BuildContext context) {
-    Widget content(bool focused, bool pressed) {
-      return AnimatedScale(
-        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          constraints: BoxConstraints(minHeight: compact ? 44 : 50),
-          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: focused
-                ? AppTheme.accent.withValues(alpha: 0.22)
-                : selected
-                ? AppTheme.accent.withValues(alpha: 0.14)
-                : Colors.white.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: compact ? 20 : 22, color: focused || selected ? AppTheme.accent : Colors.white70),
-              SizedBox(width: compact ? 8 : 12),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: focused ? Colors.white : (selected ? AppTheme.accent : Colors.white70),
-                    fontWeight: focused || selected ? FontWeight.w600 : FontWeight.normal,
-                  ),
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 18, color: focused || selected ? AppTheme.accent : Colors.white38),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return DpadFocusable(
-      entry: selected,
-      semanticLabel: title,
-      onSelect: onSelect,
-      builder: (context, state, child) => Semantics(selected: selected, child: content(state.focused, state.pressed)),
-      child: content(false, false),
-    );
-  }
-}
-
 /// 双栏右栏可内嵌的左栏入口页。
 enum _SidePage { donate, subscription, font }
 
@@ -1144,24 +1094,26 @@ class _SettingGroupDef {
   const _SettingGroupDef({required this.title, required this.icon, required this.rows, this.footer});
 }
 
-/// 双栏左栏分组导航项：选中主题色高亮（淡底 + 左指示条 + 主题色字），
-/// 聚焦再加主题色框 + 微放大；聚焦 / 确认 / 点按都切换右栏预览。
-class _GroupNavItem extends StatelessWidget {
+/// 双栏左栏导航条目（赞赏 / 订阅管理 / 字体与各分组同一套样式）：
+/// 选中主题色高亮（淡底 + 左指示条 + 主题色字），聚焦再加主题色框 +
+/// 微放大。分组聚焦 / 确认 / 点按都切换右栏预览；入口项聚焦不预览
+/// （订阅页会起服务 / 读剪贴板），确认后右栏内嵌对应页。
+class _SideNavItem extends StatelessWidget {
   final String title;
   final IconData icon;
   final bool selected;
   final bool autofocus;
   final bool compact;
-  final VoidCallback onFocus;
+  final VoidCallback? onFocus;
   final VoidCallback onSelect;
 
-  const _GroupNavItem({
+  const _SideNavItem({
     required this.title,
     required this.icon,
     required this.selected,
-    required this.autofocus,
+    this.autofocus = false,
     required this.compact,
-    required this.onFocus,
+    this.onFocus,
     required this.onSelect,
   });
 
@@ -1226,7 +1178,7 @@ class _GroupNavItem extends StatelessWidget {
       entry: selected,
       semanticLabel: title,
       onFocusChange: (focused) {
-        if (focused) onFocus();
+        if (focused) onFocus?.call();
       },
       onSelect: onSelect,
       builder: (context, state, child) => Semantics(selected: selected, child: content(state.focused, state.pressed)),
