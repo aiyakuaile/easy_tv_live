@@ -1054,7 +1054,9 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
         children: [
           Row(
             children: [
-              const _IconBadge(icon: Icons.palette_outlined),
+              // 不能 const：_IconBadge 读 AppTheme.accent，const 会让框架跳过重建，
+              // 切换主题色后图标颜色停在旧值。
+              _IconBadge(icon: Icons.palette_outlined),
               const SizedBox(width: 14),
               const Expanded(
                 child: Text('主题色', style: TextStyle(fontSize: 16, color: Colors.white)),
