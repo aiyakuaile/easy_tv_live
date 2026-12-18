@@ -25,7 +25,8 @@ import '../provider/theme_provider.dart';
 /// - 桌面窄窗口：单列卡片，行可键盘聚焦、鼠标悬停高亮。
 ///
 /// 原 TV 旧设置页（扫码赞赏/订阅资源/字体/实验设置/远程配置）已并入：
-/// 订阅资源、扫码赞赏成为正式行，实验设置各项本就与各组重复，不再单设。
+/// 订阅只有一个入口「订阅管理」（首组、赞赏之下），扫一扫在页面右上角
+/// （仅手机），实验设置各项本就与各组重复，不再单设。
 ///
 /// 统一规范：图标全部 Material `*_outlined` 一套，放在同尺寸圆角底衬里；
 /// 行尾统一 chevron / 开关 / 当前值 + chevron。
@@ -57,19 +58,27 @@ class _SettingPageState extends State<SettingPage> {
     final size = MediaQuery.sizeOf(context);
     // 双栏条件：安卓 TV、任意横屏、或桌面/平板宽窗口；只有竖屏窄窗口单列。
     final twoPane = EnvUtil.isTV() || size.width > size.height || size.width >= 840;
-    // 扫一扫是手机端操作；订阅资源/添加订阅各端都有。
+    // 扫一扫是手机端操作，放页面右上角；订阅管理各端都有。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
     final focusable = twoPane || !EnvUtil.isMobile;
-    final groups = _buildGroups(context, theme, showMobileEntries: showMobileEntries, remoteFocus: focusable);
+    final groups = _buildGroups(context, theme, remoteFocus: focusable);
 
     if (!twoPane) {
       return Scaffold(
-        appBar: AppBar(title: Text(S.current.settings)),
+        appBar: AppBar(
+          title: Text(S.current.settings),
+          actions: [
+            if (showMobileEntries)
+              IconButton(icon: const Icon(Icons.qr_code_scanner_outlined), tooltip: '扫一扫', onPressed: () => _openScan(context)),
+          ],
+        ),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
             child: ListView(
+              // 每次进入都从顶部起始，不恢复上次滚动位置。
+              primary: false,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
               children: [
                 _buildHeader(),
@@ -92,7 +101,7 @@ class _SettingPageState extends State<SettingPage> {
               child: SizedBox(
                 width: contentWidth,
                 height: constraints.maxHeight,
-                child: _buildTwoPane(groups, Size(contentWidth, constraints.maxHeight)),
+                child: _buildTwoPane(groups, Size(contentWidth, constraints.maxHeight), showScan: showMobileEntries),
               ),
             );
           },
@@ -101,15 +110,24 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 全部分组定义（顺序即展示顺序）：扫一扫/添加订阅仅手机显示，
+  /// 扫一扫（仅手机，设置页右上角入口）：扫码结果为局域网推送地址时
+  /// 外部打开，其余作为订阅地址进入订阅管理页。
+  Future<void> _openScan(BuildContext context) async {
+    final navigator = Navigator.of(context);
+    final res = await navigator.pushNamed(RouterKeys.settingQrScan);
+    if (!context.mounted || res == null || res == '') return;
+    final uri = Uri.parse(res.toString());
+    if (uri.host.contains('9928')) {
+      launchUrl(uri, mode: LaunchMode.externalApplication);
+      return;
+    }
+    await navigator.push(MaterialPageRoute(builder: (ctx) => SubScribePage(remoteIp: uri.host, isTV: false)));
+  }
+
+  /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
   /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
-  List<_SettingGroupDef> _buildGroups(
-    BuildContext context,
-    ThemeProvider theme, {
-    required bool showMobileEntries,
-    required bool remoteFocus,
-  }) {
+  List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus}) {
     return [
       _SettingGroupDef(
         title: '关于应用',
@@ -134,6 +152,14 @@ class _SettingPageState extends State<SettingPage> {
             },
           ),
           _SettingRow(
+            icon: Icons.subscriptions_outlined,
+            title: '订阅管理',
+            subtitle: '管理直播与影视订阅、开启或关闭源',
+            onTap: () {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => SubScribePage(isTV: EnvUtil.isTV())));
+            },
+          ),
+          _SettingRow(
             icon: Icons.home_outlined,
             title: S.current.homePage,
             onTap: () {
@@ -147,50 +173,6 @@ class _SettingPageState extends State<SettingPage> {
               CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.releaseLink);
             },
           ),
-        ],
-      ),
-      _SettingGroupDef(
-        title: '订阅与影视',
-        icon: Icons.subscriptions_outlined,
-        rows: [
-          _SettingRow(
-            icon: Icons.subscriptions_outlined,
-            title: '订阅资源',
-            subtitle: '管理直播与影视订阅、开启或关闭源',
-            onTap: () {
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => SubScribePage(isTV: EnvUtil.isTV())));
-            },
-          ),
-          if (showMobileEntries)
-            _SettingRow(
-              icon: Icons.qr_code_scanner_outlined,
-              title: '扫一扫',
-              onTap: () async {
-                final navigator = Navigator.of(context);
-                final res = await navigator.pushNamed(RouterKeys.settingQrScan);
-                if (!context.mounted || res == null || res == '') return;
-                final uri = Uri.parse(res.toString());
-                if (uri.host.contains('9928')) {
-                  launchUrl(uri, mode: LaunchMode.externalApplication);
-                  return;
-                }
-                await navigator.push(
-                  MaterialPageRoute(
-                    builder: (ctx) {
-                      return SubScribePage(remoteIp: uri.host, isTV: false);
-                    },
-                  ),
-                );
-              },
-            ),
-          if (showMobileEntries)
-            _SettingRow(
-              icon: Icons.add_circle_outline,
-              title: '添加订阅',
-              onTap: () {
-                Navigator.pushNamed(context, RouterKeys.subScribe);
-              },
-            ),
         ],
       ),
       _SettingGroupDef(
@@ -349,7 +331,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 两栏各是一个遥控区域：左栏右移进右栏首行，右栏左移回左栏当前
   /// 选中导航（entry），不会因行位置对齐别的导航而误切分组；左栏内
   /// 上下移动聚焦即切换右栏预览。
-  Widget _buildTwoPane(List<_SettingGroupDef> groups, Size size) {
+  Widget _buildTwoPane(List<_SettingGroupDef> groups, Size size, {required bool showScan}) {
     // size 是限宽后的内容尺寸（不是整屏尺寸）：左栏定宽分档，右栏吃
     // 剩余宽度；小横屏高度/宽度都紧凑，左栏头部与导航行收紧且可滚动。
     final compact = size.height < 500 || size.width < 700;
@@ -368,88 +350,117 @@ class _SettingPageState extends State<SettingPage> {
     final selectedIndex = _selectedGroupIndex.clamp(0, groups.length - 1);
     final selectedGroup = groups[selectedIndex];
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    // 分组划分与竖屏完全一致（同一份 groups）；横屏只是左栏选组、
+    // 右栏平铺该组行，不再大标题 + 卡片多层嵌套。
+    return Stack(
       children: [
-        SizedBox(
-          width: leftWidth,
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Color(0xFF11151B),
-              border: Border(right: BorderSide(color: Color(0x14FFFFFF))),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: leftWidth,
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: Color(0xFF11151B),
+                  border: Border(right: BorderSide(color: Color(0x14FFFFFF))),
+                ),
+                child: DpadRegion(
+                  debugLabel: 'setting-nav',
+                  enter: DpadEnterBehavior.entry,
+                  leftEdge: DpadEdgeBehavior.stop,
+                  rightEdge: DpadEdgeBehavior.leave,
+                  verticalEdge: DpadEdgeBehavior.stop,
+                  // 返回 + 头部固定在顶部，只有分组导航滚动；进入页面时
+                  // 初始焦点落在首组也不会把左栏滚离起始点。
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildBackButton(compact),
+                            SizedBox(height: compact ? 14 : 24),
+                            _buildSideHeader(compact),
+                            SizedBox(height: compact ? 14 : 28),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: ListView(
+                          primary: false,
+                          padding: EdgeInsets.fromLTRB(navPadding, 0, navPadding, 24),
+                          children: [
+                            for (var i = 0; i < groups.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 6),
+                              _GroupNavItem(
+                                title: groups[i].title,
+                                icon: groups[i].icon,
+                                selected: i == selectedIndex,
+                                // 初始焦点落第一个分组导航，不落返回按钮。
+                                autofocus: i == 0,
+                                compact: compact,
+                                onFocus: () => _selectGroup(i),
+                                onSelect: () => _selectGroup(i),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-            child: DpadRegion(
-              debugLabel: 'setting-nav',
-              enter: DpadEnterBehavior.entry,
-              leftEdge: DpadEdgeBehavior.stop,
-              rightEdge: DpadEdgeBehavior.leave,
-              verticalEdge: DpadEdgeBehavior.stop,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, 24),
-                children: [
-                  _buildBackButton(compact),
-                  SizedBox(height: compact ? 14 : 24),
-                  _buildSideHeader(compact),
-                  SizedBox(height: compact ? 14 : 28),
-                  for (var i = 0; i < groups.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 6),
-                    _GroupNavItem(
-                      title: groups[i].title,
-                      icon: groups[i].icon,
-                      selected: i == selectedIndex,
-                      // 初始焦点落第一个分组导航，不落返回按钮。
-                      autofocus: i == 0,
-                      compact: compact,
-                      onFocus: () => _selectGroup(i),
-                      onSelect: () => _selectGroup(i),
-                    ),
-                  ],
-                ],
+            Expanded(
+              child: DpadRegion(
+                debugLabel: 'setting-content',
+                enter: DpadEnterBehavior.entry,
+                leftEdge: DpadEdgeBehavior.leave,
+                rightEdge: DpadEdgeBehavior.stop,
+                verticalEdge: DpadEdgeBehavior.stop,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (currentChild, previousChildren) =>
+                      Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
+                  transitionBuilder: (child, animation) {
+                    final content = FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(begin: const Offset(0.02, 0), end: Offset.zero).animate(animation),
+                        child: child,
+                      ),
+                    );
+                    // 退场中的旧组不占焦点、不响应点按，避免遥控落到已切换走的行上。
+                    return child.key == ValueKey(selectedIndex) ? content : ExcludeFocus(child: IgnorePointer(child: content));
+                  },
+                  child: ListView(
+                    key: ValueKey(selectedIndex),
+                    primary: false,
+                    padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
+                    children: [_SettingGroup(group: selectedGroup, remoteFocus: true, flat: true)],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (showScan)
+          Positioned(
+            top: compact ? 12 : 24,
+            right: contentPadding - 8,
+            child: Material(
+              color: Colors.transparent,
+              child: IconButton(
+                icon: const Icon(Icons.qr_code_scanner_outlined, color: Colors.white),
+                tooltip: '扫一扫',
+                onPressed: () => _openScan(context),
               ),
             ),
           ),
-        ),
-        Expanded(
-          child: DpadRegion(
-            debugLabel: 'setting-content',
-            enter: DpadEnterBehavior.entry,
-            leftEdge: DpadEdgeBehavior.leave,
-            rightEdge: DpadEdgeBehavior.stop,
-            verticalEdge: DpadEdgeBehavior.stop,
-            // 右栏宽度由双栏总宽上限决定，不再单独封顶左对齐，
-            // 避免大屏上内容贴左、右侧大片空白的不对称布局。
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              layoutBuilder: (currentChild, previousChildren) =>
-                  Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
-              transitionBuilder: (child, animation) {
-                final content = FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween<Offset>(begin: const Offset(0.02, 0), end: Offset.zero).animate(animation),
-                    child: child,
-                  ),
-                );
-                // 退场中的旧组不占焦点、不响应点按，避免遥控落到已切换走的行上。
-                return child.key == ValueKey(selectedIndex) ? content : ExcludeFocus(child: IgnorePointer(child: content));
-              },
-              child: ListView(
-                key: ValueKey(selectedIndex),
-                padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
-                children: [
-                  Text(
-                    selectedGroup.title,
-                    style: TextStyle(fontSize: compact ? 24 : 30, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                  SizedBox(height: compact ? 14 : 22),
-                  _SettingGroupCard(group: selectedGroup, remoteFocus: true),
-                ],
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -795,12 +806,14 @@ class _GroupNavItem extends StatelessWidget {
   }
 }
 
-/// 竖屏分组：小字灰色组标题 + 一张圆角卡片。
+/// 分组：小字灰色组标题 + 行列表，竖屏与横屏右栏同一划分、同一标题。
+/// 竖屏行列表装在圆角卡片里；横屏右栏 [flat] 平铺，不再套卡片层。
 class _SettingGroup extends StatelessWidget {
   final _SettingGroupDef group;
   final bool remoteFocus;
+  final bool flat;
 
-  const _SettingGroup({required this.group, required this.remoteFocus});
+  const _SettingGroup({required this.group, required this.remoteFocus, this.flat = false});
 
   @override
   Widget build(BuildContext context) {
@@ -808,45 +821,48 @@ class _SettingGroup extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 24, 8, 10),
+          padding: EdgeInsets.fromLTRB(8, flat ? 0 : 24, 8, 10),
           child: Text(
             group.title,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54, letterSpacing: 1.2),
           ),
         ),
-        _SettingGroupCard(group: group, remoteFocus: remoteFocus),
+        _SettingGroupCard(group: group, remoteFocus: remoteFocus, flat: flat),
       ],
     );
   }
 }
 
-/// 分组卡片本体：行间细分隔线，自定义块（如主题色）接在行之后。
-/// 竖屏与双栏右栏共用，右栏组标题由页面单独渲染大字。
+/// 分组行列表：行间细分隔线，自定义块（如主题色）接在行之后。
+/// 竖屏外层是圆角卡片；横屏右栏 [flat] 时直接平铺在页面背景上。
 class _SettingGroupCard extends StatelessWidget {
   final _SettingGroupDef group;
   final bool remoteFocus;
+  final bool flat;
 
-  const _SettingGroupCard({required this.group, required this.remoteFocus});
+  const _SettingGroupCard({required this.group, required this.remoteFocus, this.flat = false});
 
   @override
   Widget build(BuildContext context) {
     final rows = group.rows;
+    final content = Column(
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
+          // 首行是右栏区域入口：左栏右移落到这里。
+          _SettingRowView(row: rows[i], remoteFocus: remoteFocus, entry: i == 0),
+        ],
+        if (group.footer != null) ...[
+          if (rows.isNotEmpty) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
+          group.footer!,
+        ],
+      ],
+    );
+    if (flat) return content;
     return Container(
       decoration: BoxDecoration(color: const Color(0xFF161A20), borderRadius: BorderRadius.circular(18)),
       padding: const EdgeInsets.all(6),
-      child: Column(
-        children: [
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
-            // 首行是右栏区域入口：左栏右移落到这里。
-            _SettingRowView(row: rows[i], remoteFocus: remoteFocus, entry: i == 0),
-          ],
-          if (group.footer != null) ...[
-            if (rows.isNotEmpty) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
-            group.footer!,
-          ],
-        ],
-      ),
+      child: content,
     );
   }
 }
@@ -1104,9 +1120,6 @@ class _ThemeColorPicker extends StatefulWidget {
 
 class _ThemeColorPickerState extends State<_ThemeColorPicker> {
   final _scrollController = ScrollController();
-  final _dotKeys = <String, GlobalKey>{};
-
-  GlobalKey _keyFor(String id) => _dotKeys.putIfAbsent(id, GlobalKey.new);
 
   @override
   void initState() {
@@ -1128,15 +1141,24 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
     super.dispose();
   }
 
+  /// 只滚动色点横行本身，把选中/聚焦色点带到可见区居中。
+  /// 不能用 Scrollable.ensureVisible：它会连带滚动所有祖先滚动区，
+  /// 竖屏进入设置页时就会把整页滚到主题色所在的中间位置。
   void _ensureVisible(String id, {required bool animate}) {
-    final ctx = _dotKeys[id]?.currentContext;
-    if (ctx == null || !mounted) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.5,
-      duration: animate ? const Duration(milliseconds: 260) : Duration.zero,
-      curve: Curves.easeOutCubic,
-    );
+    if (!mounted || !_scrollController.hasClients) return;
+    final index = AppTheme.colors.indexWhere((c) => c.id == id);
+    if (index < 0) return;
+    final position = _scrollController.position;
+    // 与下方 ListView 的 padding / 色点尺寸 / 间距保持一致。
+    final dotSize = widget.remoteFocus ? 42.0 : 38.0;
+    final center = 4 + index * (dotSize + 12) + dotSize / 2;
+    final target = (center - position.viewportDimension / 2).clamp(0.0, position.maxScrollExtent);
+    if ((target - position.pixels).abs() < 1) return;
+    if (animate) {
+      _scrollController.animateTo(target, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+    } else {
+      _scrollController.jumpTo(target);
+    }
   }
 
   @override
@@ -1176,7 +1198,6 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
                 itemBuilder: (context, index) {
                   final color = AppTheme.colors[index];
                   return _ThemeColorDot(
-                    key: _keyFor(color.id),
                     color: color,
                     selected: color.id == widget.selectedId,
                     remoteFocus: widget.remoteFocus,
@@ -1202,7 +1223,7 @@ class _ThemeColorDot extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback? onFocus;
 
-  const _ThemeColorDot({super.key, required this.color, required this.selected, required this.remoteFocus, required this.onSelect, this.onFocus});
+  const _ThemeColorDot({required this.color, required this.selected, required this.remoteFocus, required this.onSelect, this.onFocus});
 
   @override
   Widget build(BuildContext context) {
