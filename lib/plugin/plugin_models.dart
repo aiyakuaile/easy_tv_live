@@ -3,6 +3,13 @@ library;
 
 import '../generated/l10n.dart';
 
+/// 容错 int 解析：null/缺失/字符串数字/异常类型都安全返回 0。
+int _intValue(dynamic value) {
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? 0;
+  return 0;
+}
+
 /// 一条影视订阅（一个订阅地址，内含一个或多个源）。
 class PluginSubscription {
   final String url;
@@ -11,17 +18,20 @@ class PluginSubscription {
   final int addedAt;
 
   /// 最近一次刷新时间，未刷新过为 0。
-  final int updatedAt;
+  /// 可空 backing + getter 兜底：旧数据缺失/为 null、以及热重载前创建的
+  /// 旧对象（新字段未初始化）都安全返回 0，不抛 Null subtype 错误。
+  final int? _updatedAt;
+  int get updatedAt => _updatedAt ?? 0;
 
-  const PluginSubscription({required this.url, required this.name, required this.sources, required this.addedAt, this.updatedAt = 0});
+  const PluginSubscription({required this.url, required this.name, required this.sources, required this.addedAt, this._updatedAt});
 
   Map<String, dynamic> toJson() => {'url': url, 'name': name, 'addedAt': addedAt, 'updatedAt': updatedAt, 'sources': sources.map((e) => e.toJson()).toList()};
 
   factory PluginSubscription.fromJson(Map<String, dynamic> json) => PluginSubscription(
     url: json['url']?.toString() ?? '',
     name: json['name']?.toString() ?? '',
-    addedAt: (json['addedAt'] as num?)?.toInt() ?? 0,
-    updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+    addedAt: _intValue(json['addedAt']),
+    updatedAt: _intValue(json['updatedAt']),
     sources: ((json['sources'] as List?) ?? const [])
         .whereType<Map>()
         .map((e) => PluginSourceInfo.fromJson(e.cast<String, dynamic>()))
