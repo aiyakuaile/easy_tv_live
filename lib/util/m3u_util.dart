@@ -14,7 +14,7 @@ import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
-import '../tv/tv_setting_page.dart';
+import '../setting/setting_page.dart';
 import 'log_util.dart';
 
 class M3uUtil {
@@ -264,12 +264,13 @@ class M3uUtil {
     return playListModel;
   }
 
+  /// 打开通用设置页（TV/桌面/平板直播入口与移动端、影视端同一页）。
   static Future<bool?> openAddSource(BuildContext context) async {
     return Navigator.push<bool>(
       context,
       PageRouteBuilder(
         pageBuilder: (context, animation, secondaryAnimation) {
-          return const TvSettingPage();
+          return const SettingPage();
         },
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           var begin = const Offset(0.0, -1.0);

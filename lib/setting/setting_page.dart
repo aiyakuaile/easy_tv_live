@@ -5,6 +5,7 @@ import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:easy_tv_live/plugin/plugin_store.dart';
+import 'package:easy_tv_live/tv/tv_appreciate_page.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -12,13 +13,17 @@ import 'package:provider/provider.dart';
 import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
 
-/// 设置页：按功能分组。
+/// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
 ///
-/// 两种形态共用同一份分组定义，不丢任何行：
-/// - 竖屏纯触摸：AppBar + 头部 + 分组卡片单列；
-/// - 横屏 / 安卓 TV 双栏：左栏 logo、返回与分组导航，右栏只显示选中组，
-///   导航聚焦即预览切换，遥控左右在两栏间移动，整行可遥控聚焦，
-///   焦点主题色框 + 淡主题色底 + 微放大。
+/// 布局按形态自适应，不丢任何行：
+/// - 手机竖屏：AppBar + 头部 + 分组卡片单列，纯触摸；
+/// - 横屏 / 安卓 TV / 桌面宽窗口：双栏，左栏 logo、返回与分组导航，
+///   右栏只显示选中组，导航聚焦即预览切换；TV 遥控左右在两栏间移动，
+///   桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点；
+/// - 桌面窄窗口：单列卡片，行可键盘聚焦、鼠标悬停高亮。
+///
+/// 原 TV 旧设置页（扫码赞赏/订阅资源/字体/实验设置/远程配置）已并入：
+/// 订阅资源、扫码赞赏成为正式行，实验设置各项本就与各组重复，不再单设。
 ///
 /// 统一规范：图标全部 Material `*_outlined` 一套，放在同尺寸圆角底衬里；
 /// 行尾统一 chevron / 开关 / 当前值 + chevron。
@@ -44,11 +49,13 @@ class _SettingPageState extends State<SettingPage> {
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
     final size = MediaQuery.sizeOf(context);
-    // 横屏 / 安卓 TV 走双栏遥控形态；竖屏保持触摸单列。
-    final twoPane = EnvUtil.isTV() || size.width > size.height;
-    // 扫一扫/添加订阅是手机端操作，安卓 TV / 桌面不显示该组。
+    // 双栏条件：安卓 TV、横屏、或桌面/平板宽窗口；手机竖屏单列触摸。
+    final twoPane = EnvUtil.isTV() || size.width >= 840 || (size.width > size.height && size.width >= 600);
+    // 扫一扫是手机端操作；订阅资源/添加订阅各端都有。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
-    final groups = _buildGroups(context, theme, showMobileEntries: showMobileEntries, remoteFocus: twoPane);
+    // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
+    final focusable = twoPane || !EnvUtil.isMobile;
+    final groups = _buildGroups(context, theme, showMobileEntries: showMobileEntries, remoteFocus: focusable);
 
     if (!twoPane) {
       return Scaffold(
@@ -60,7 +67,7 @@ class _SettingPageState extends State<SettingPage> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
               children: [
                 _buildHeader(),
-                for (final group in groups) _SettingGroup(group: group, remoteFocus: false),
+                for (final group in groups) _SettingGroup(group: group, remoteFocus: focusable),
               ],
             ),
           ),
@@ -71,7 +78,7 @@ class _SettingPageState extends State<SettingPage> {
     return Scaffold(body: SafeArea(child: _buildTwoPane(groups, size)));
   }
 
-  /// 全部分组定义（顺序即展示顺序）：手机入口组无入口时整组不出现，
+  /// 全部分组定义（顺序即展示顺序）：扫一扫/添加订阅仅手机显示，
   /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
   List<_SettingGroupDef> _buildGroups(
@@ -81,11 +88,19 @@ class _SettingPageState extends State<SettingPage> {
     required bool remoteFocus,
   }) {
     return [
-      if (showMobileEntries)
-        _SettingGroupDef(
-          title: '订阅与影视',
-          icon: Icons.subscriptions_outlined,
-          rows: [
+      _SettingGroupDef(
+        title: '订阅与影视',
+        icon: Icons.subscriptions_outlined,
+        rows: [
+          _SettingRow(
+            icon: Icons.subscriptions_outlined,
+            title: '订阅资源',
+            subtitle: '管理直播与影视订阅、开启或关闭源',
+            onTap: () {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => SubScribePage(isTV: EnvUtil.isTV())));
+            },
+          ),
+          if (showMobileEntries)
             _SettingRow(
               icon: Icons.qr_code_scanner_outlined,
               title: '扫一扫',
@@ -107,6 +122,7 @@ class _SettingPageState extends State<SettingPage> {
                 );
               },
             ),
+          if (showMobileEntries)
             _SettingRow(
               icon: Icons.add_circle_outline,
               title: '添加订阅',
@@ -114,8 +130,8 @@ class _SettingPageState extends State<SettingPage> {
                 Navigator.pushNamed(context, RouterKeys.subScribe);
               },
             ),
-          ],
-        ),
+        ],
+      ),
       _SettingGroupDef(
         title: '播放',
         icon: Icons.play_circle_outlined,
@@ -266,9 +282,20 @@ class _SettingPageState extends State<SettingPage> {
           ),
           _SettingRow(
             icon: Icons.card_giftcard_outlined,
-            title: '赞赏榜',
+            title: EnvUtil.isTV() ? '扫码赞赏' : '赞赏榜',
             onTap: () {
-              Navigator.pushNamed(context, RouterKeys.settingReward);
+              if (EnvUtil.isTV()) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('扫码赞赏')),
+                      body: const TvAppreciatePage(),
+                    ),
+                  ),
+                );
+              } else {
+                Navigator.pushNamed(context, RouterKeys.settingReward);
+              }
             },
           ),
         ],
@@ -710,7 +737,7 @@ class _SettingRow {
   const _SettingRow({required this.icon, required this.title, this.subtitle, this.trailing, required this.onTap});
 }
 
-class _SettingRowView extends StatelessWidget {
+class _SettingRowView extends StatefulWidget {
   final _SettingRow row;
   final bool remoteFocus;
 
@@ -720,7 +747,16 @@ class _SettingRowView extends StatelessWidget {
   const _SettingRowView({required this.row, required this.remoteFocus, this.entry = false});
 
   @override
+  State<_SettingRowView> createState() => _SettingRowViewState();
+}
+
+class _SettingRowViewState extends State<_SettingRowView> {
+  /// 桌面鼠标悬停高亮（与遥控焦点同一套视觉语言）。
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final row = widget.row;
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
         scale: pressed ? 0.99 : (focused ? 1.015 : 1.0),
@@ -761,22 +797,26 @@ class _SettingRowView extends StatelessWidget {
       );
     }
 
-    if (!remoteFocus) {
+    if (!widget.remoteFocus) {
       // 竖屏纯触摸：水波纹反馈，不引入遥控焦点框。
       return InkWell(onTap: row.onTap, canRequestFocus: false, borderRadius: BorderRadius.circular(13), child: content(false, false));
     }
-    return DpadFocusable(
-      entry: entry,
-      // 触摸走内层 InkWell，避免一次点击触发两次；开关/值等子件不单独占焦点。
-      tapToSelect: false,
-      onSelect: row.onTap,
-      builder: (context, state, child) => InkWell(
-        onTap: row.onTap,
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(13),
-        child: content(state.focused, state.pressed),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: DpadFocusable(
+        entry: widget.entry,
+        // 触摸走内层 InkWell，避免一次点击触发两次；开关/值等子件不单独占焦点。
+        tapToSelect: false,
+        onSelect: row.onTap,
+        builder: (context, state, child) => InkWell(
+          onTap: row.onTap,
+          canRequestFocus: false,
+          borderRadius: BorderRadius.circular(13),
+          child: content(state.focused || _hovered, state.pressed),
+        ),
+        child: content(false, false),
       ),
-      child: content(false, false),
     );
   }
 }

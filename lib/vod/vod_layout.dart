@@ -518,7 +518,9 @@ class VodPlaceholderImage extends StatelessWidget {
   }
 }
 
-/// 骨架屏：海报形状的占位块呼吸式明暗，不用模糊扫光，低端机也流畅。
+/// 骨架屏：海报形状的占位块 + 一道微光斜扫过（shimmer）。
+/// 闪光只做一层 ShaderMask 渐变位移，占位块本身静态，
+/// 不逐块动画，低端盒子也流畅；系统减少动画时完全静态。
 class VodSkeleton extends StatefulWidget {
   /// 竖屏首页栏目行骨架（标题条 + 一行海报），false 为海报网格骨架。
   final bool sectionRows;
@@ -529,8 +531,7 @@ class VodSkeleton extends StatefulWidget {
 }
 
 class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
-    ..repeat(reverse: true);
+  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
 
   @override
   void dispose() {
@@ -539,28 +540,50 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
   }
 
   Widget _block({double? width, double? height, double radius = 8, Widget? child}) {
+    return Container(
+      width: width,
+      height: height,
+      // 带一点主题色暖意的深色块，和海报占位渐变同调。
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.16), VodColors.surface),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      alignment: Alignment.center,
+      child: child,
+    );
+  }
+
+  /// 微光扫过：渐变带从左上斜扫到右下，只提亮占位块本身
+  /// （srcATop 不染背景空隙），亮度低不刺眼，扫完停顿再下一轮。
+  Widget _shimmer(Widget child) {
     return AnimatedBuilder(
       animation: _controller,
-      builder: (context, child) => Opacity(opacity: 0.45 + _controller.value * 0.4, child: child),
-      child: Container(
-        width: width,
-        height: height,
-        // 带一点主题色暖意的深色块，和海报占位渐变同调。
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.16), VodColors.surface),
-          borderRadius: BorderRadius.circular(radius),
-        ),
-        alignment: Alignment.center,
-        child: child,
-      ),
+      builder: (context, child) {
+        // 前 70% 时间扫过，后 30% 停顿，避免一直闪。
+        final t = (_controller.value / 0.7).clamp(0.0, 1.0);
+        final x = -1.2 + t * 2.4;
+        return ShaderMask(
+          blendMode: BlendMode.srcATop,
+          shaderCallback: (rect) => LinearGradient(
+            begin: Alignment(x - 0.55, -0.35),
+            end: Alignment(x + 0.55, 0.35),
+            colors: [Colors.white.withValues(alpha: 0), Colors.white.withValues(alpha: 0.13), Colors.white.withValues(alpha: 0)],
+          ).createShader(rect),
+          child: child,
+        );
+      },
+      child: child,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    if (VodMotion.reduced(context)) {
-      return Center(child: CircularProgressIndicator(color: VodColors.brandRedBright));
+    final reduced = VodMotion.reduced(context);
+    if (reduced) {
+      if (_controller.isAnimating) _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
     }
     // 海报占位要和真实卡片同形：用 Stack 把色块铺满 2:3 区域。
     Widget card() => Column(
@@ -586,7 +609,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
           final avail = constraints.maxWidth - pad * 2;
           final cardWidth = form.isPortrait ? (avail - 16) / 3 : metrics.sectionCardWidthFor(avail);
           final count = form.isPortrait ? 3 : (avail / (cardWidth + metrics.gridSpacing)).ceil().clamp(3, 9);
-          return ListView(
+          final list = ListView(
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(pad, metrics.compactHeight ? 10 : 14, pad, 20),
             children: [
@@ -616,6 +639,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
               ],
             ],
           );
+          return reduced ? list : RepaintBoundary(child: _shimmer(list));
         },
       );
     }
@@ -625,7 +649,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
         final avail = constraints.maxWidth - pad * 2;
         final columns = form.isPortrait ? form.posterColumns(constraints.maxWidth) : metrics.posterColumnsFor(avail);
         final cardWidth = (avail - metrics.gridSpacing * (columns - 1)) / columns;
-        return GridView.builder(
+        final grid = GridView.builder(
           physics: const NeverScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(pad, 12, pad, 20),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -637,6 +661,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
           itemCount: columns * 2,
           itemBuilder: (context, index) => card(),
         );
+        return reduced ? grid : RepaintBoundary(child: _shimmer(grid));
       },
     );
   }

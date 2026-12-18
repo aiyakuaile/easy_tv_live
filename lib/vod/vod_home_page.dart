@@ -107,8 +107,20 @@ class _VodHomePageState extends State<VodHomePage> {
   /// 默认 false，进入影视首页仍停在第一个源，不默认停收藏页。
   bool _showFavorites = false;
 
-  /// 大屏收藏页顶栏点入口后，回到源页时要落到的入口。
-  _VodEntry? _pendingEntry;
+  /// 大屏已打开过的源会话缓存（key=源 id+url）：切回看过的源
+  /// 直接复用，不重开插件、不再闪骨架。引用计数保活，dispose 只释放
+  /// 首页这份，详情/播放借用中的会话不会被腰斩。
+  final Map<String, VodSourceSession> _sessionCache = {};
+
+  /// 大屏当前入口与分类顶栏状态由父级持有：顶栏固定在内容区外，
+  /// 切 Tab 只换内容区，顶栏不重建、不闪动。
+  _VodEntry? _entry;
+  List<_VodEntry> _lastEntries = const [];
+  List<VodCategory> _catalogCategories = const [];
+  String? _catalogSelectedId;
+  ValueChanged<VodCategory>? _catalogSelect;
+
+  static String _cacheKey(PluginSourceInfo source) => '${source.id}\n${source.url}';
 
   @override
   void initState() {
@@ -116,16 +128,27 @@ class _VodHomePageState extends State<VodHomePage> {
     _initSources();
   }
 
-  Future<void> _initSources() async {
+  Future<void> _initSources({bool refresh = false}) async {
     final generation = ++_sourceGeneration;
     // 先补齐成人标记再过滤，避免成人源未确认时漏出
     await PluginStore.ensureSourceMeta();
     if (!mounted || generation != _sourceGeneration) return;
     _sources = PluginStore.allSources(subscriptionUrl: widget.subscriptionUrl);
+    // 源被关/删后缓存里对应的会话一并释放，不留已失效源。
+    final validKeys = {for (final source in _sources) _cacheKey(source)};
+    for (final key in _sessionCache.keys.where((k) => !validKeys.contains(k)).toList()) {
+      _sessionCache.remove(key)?.dispose();
+    }
+    if (refresh && _sources.isNotEmpty) {
+      // 设置返回：当前源内容可能已变， evict 后重开（只内容区骨架）。
+      final index = _sourceIndex.clamp(0, _sources.length - 1);
+      _sessionCache.remove(_cacheKey(_sources[index]))?.dispose();
+      if (_session != null && !_sessionCache.values.contains(_session)) _session = null;
+    }
     if (_sources.isEmpty) {
       final old = _session;
       _session = null;
-      old?.dispose();
+      if (old != null && !_sessionCache.values.contains(old)) old.dispose();
       setState(() => _loading = false);
     } else if (vodFormOf(context).isPortrait) {
       // 竖屏由分页容器管理各源会话（缓存+预加载），这里只给源列表。
@@ -142,33 +165,55 @@ class _VodHomePageState extends State<VodHomePage> {
   @override
   void dispose() {
     _sourceGeneration++;
-    _session?.dispose();
+    for (final session in _sessionCache.values) {
+      session.dispose();
+    }
+    _sessionCache.clear();
+    final session = _session;
+    if (session != null && !_sessionCache.values.contains(session)) session.dispose();
     super.dispose();
   }
 
   Future<void> _openSource(int index, {bool keepFavorites = false}) async {
     final generation = ++_sourceGeneration;
+    final source = _sources[index];
+    final cached = _sessionCache[_cacheKey(source)];
+    if (cached != null) {
+      // 看过的源直接复用会话：内容区淡入切换，不闪骨架、不重拉。
+      setState(() {
+        _sourceIndex = index;
+        _session = cached;
+        _loading = false;
+        _error = null;
+        if (!keepFavorites) _showFavorites = false;
+        _applyEntryForSession(cached);
+      });
+      return;
+    }
     setState(() {
       _sourceIndex = index;
       _loading = true;
       _error = null;
-      // 点源 Tab 即离开收藏页；待落入口也一并清掉。
-      // 旋转补开会话时保留收藏标记，回来仍停收藏页。
+      // 点源 Tab 即离开收藏页；旋转补开会话时保留收藏标记。
       if (!keepFavorites) _showFavorites = false;
-      _pendingEntry = null;
+      _catalogCategories = const [];
+      _catalogSelectedId = null;
+      _catalogSelect = null;
     });
-    final old = _session;
+    // 旧会话留在缓存里不释放，切回来即复用；只断开当前引用。
     _session = null;
-    old?.dispose();
     try {
-      final session = await VodSourceSession.open(_sources[index]);
+      final session = await VodSourceSession.open(source);
       if (!mounted || generation != _sourceGeneration) {
-        session.dispose();
+        // 已切走：仍入缓存，下次切回来复用，不白打开。
+        _sessionCache[_cacheKey(source)] = session;
         return;
       }
+      _sessionCache[_cacheKey(source)] = session;
       setState(() {
         _session = session;
         _loading = false;
+        _applyEntryForSession(session);
       });
     } catch (e) {
       if (!mounted || generation != _sourceGeneration) return;
@@ -177,6 +222,30 @@ class _VodHomePageState extends State<VodHomePage> {
         _error = '源加载失败：$e';
       });
     }
+  }
+
+  /// 会话就绪后校准入口：当前入口该源不支持时落第一个入口。
+  void _applyEntryForSession(VodSourceSession session) {
+    _lastEntries = _entriesForSession(session);
+    if (_entry == null || !_lastEntries.contains(_entry)) {
+      _entry = _lastEntries.firstOrNull;
+    }
+    if (_entry != _VodEntry.catalog) {
+      _catalogCategories = const [];
+      _catalogSelectedId = null;
+      _catalogSelect = null;
+    }
+  }
+
+  /// 横屏退出分类：回首页（或其它入口），顶栏恢复源 Tab；
+  /// 只有分类入口的源回收藏页。
+  void _exitCatalog() {
+    final others = _lastEntries.where((e) => e != _VodEntry.catalog).toList();
+    if (others.isEmpty) {
+      setState(() => _showFavorites = true);
+      return;
+    }
+    setState(() => _entry = others.contains(_VodEntry.home) ? _VodEntry.home : others.first);
   }
 
   Future<void> _openSettings() async {
@@ -190,7 +259,7 @@ class _VodHomePageState extends State<VodHomePage> {
     if (!mounted) return;
     // 设置里可能改了源开关、成人开关或激活订阅，回来后刷新源列表。
     final wasFavorites = _showFavorites;
-    await _initSources();
+    await _initSources(refresh: true);
     // 大屏停在收藏页进设置，回来仍停收藏页，不被刷新拽回源首页。
     if (mounted && wasFavorites && _sources.isNotEmpty && !vodFormOf(context).isPortrait) {
       setState(() => _showFavorites = true);
@@ -245,76 +314,96 @@ class _VodHomePageState extends State<VodHomePage> {
         bottom: form.isPortrait,
         left: form.isPortrait,
         right: form.isPortrait,
-        // 切源/加载完成时内容淡入上浮，不硬切。
-        child: form.isPortrait && _sources.isNotEmpty
-            ? _PortraitPager(
-                // 源列表变化（设置里开关源）时重建分页，初始页保持当前源。
-                key: ValueKey('pager-${widget.subscriptionUrl}-${_sources.map((e) => e.id).join(',')}'),
-                sources: _sources,
-                initialIndex: _sourceIndex.clamp(0, _sources.length - 1),
-                // 旋转/设置返回重建分页时，停在收藏页就仍落收藏页；
-                // 正常进入（标记为 false）仍落第一个源。
-                initialFavorites: _showFavorites,
-                onSourceChanged: (index) => _sourceIndex = index,
-                onFavoritesChanged: (value) => _showFavorites = value,
-                onOpenSettings: _openSettings,
-                onOpenSearch: (initial, existing) => _openSearch(initialIndex: initial, existingSessions: existing),
-              )
-            : VodFadeSlideIn(
-                key: ValueKey(
-                  session != null && !_loading && _error == null
-                      ? 'src-${session.info.id}-${session.info.url}-$_showFavorites'
-                      : 'placeholder-$_loading-$_error',
-                ),
-                child: session != null && !_loading && _error == null
-                    ? _showFavorites && !form.isPortrait
-                          ? _buildLargeFavorites(session)
-                          : _VodSourceView(
-                              key: ValueKey(session.info.id + session.info.url),
-                              session: session,
-                              sources: _sources,
-                              sourceIndex: _sourceIndex,
-                              onSelectSource: _openSource,
-                              topBarBuilder: (entries, current, onSelect, {categoryTabs, onExitCategory, sourceTitle = ''}) => _buildTopBar(
-                                form,
-                                entries: entries,
-                                current: current,
-                                onSelectEntry: onSelect,
-                                categoryTabs: categoryTabs,
-                                onExitCategory: onExitCategory,
-                                sourceTitle: sourceTitle,
-                              ),
-                              onExitToFavorites: () => setState(() => _showFavorites = true),
-                              onOpenSettings: _openSettings,
-                              onOpenSearch: () => _openSearch(initialIndex: _sourceIndex, existingSessions: {_sourceIndex: session}),
-                              initialEntry: _pendingEntry,
-                              onInitialEntryConsumed: () {
-                                if (_pendingEntry != null) setState(() => _pendingEntry = null);
-                              },
-                            )
-                    : _buildPlaceholder(form),
-              ),
+        child: form.isPortrait
+            ? (_sources.isNotEmpty
+                  ? _PortraitPager(
+                      // 源列表变化（设置里开关源）时重建分页，初始页保持当前源。
+                      key: ValueKey('pager-${widget.subscriptionUrl}-${_sources.map((e) => e.id).join(',')}'),
+                      sources: _sources,
+                      initialIndex: _sourceIndex.clamp(0, _sources.length - 1),
+                      // 旋转/设置返回重建分页时，停在收藏页就仍落收藏页；
+                      // 正常进入（标记为 false）仍落第一个源。
+                      initialFavorites: _showFavorites,
+                      onSourceChanged: (index) => _sourceIndex = index,
+                      onFavoritesChanged: (value) => _showFavorites = value,
+                      onOpenSettings: _openSettings,
+                      onOpenSearch: (initial, existing) => _openSearch(initialIndex: initial, existingSessions: existing),
+                    )
+                  : _buildPlaceholder(form))
+            : _buildLarge(form, session),
       ),
     );
   }
 
-  /// 大屏「我的收藏」页：顶栏保留（入口点选即回到当前源对应入口），
-  /// 源 Tab 第一个是收藏、已选中，内容全宽收藏+观看历史分区。
-  /// 当前源会话保留不释放，回来不重拉。
-  Widget _buildLargeFavorites(VodSourceSession session) {
+  /// 横屏/TV：顶栏固定在内容区外（切 Tab 只换内容区，顶栏不重建
+  /// 不闪动），内容区淡入切换；看过的源走会话缓存不闪骨架，
+  /// 首次打开的源也只在内容区显示骨架。
+  Widget _buildLarge(VodForm form, VodSourceSession? session) {
+    final ready = session != null && !_loading && _error == null;
+    final inCatalog = ready && !_showFavorites && _entry == _VodEntry.catalog;
+    final Widget content;
+    final String contentKey;
+    if (_showFavorites) {
+      contentKey = 'favorites';
+      content = _FavoritesView(session: session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false));
+    } else if (ready) {
+      contentKey = 'src-${session.info.id}-${session.info.url}';
+      content = _VodSourceView(
+        key: ValueKey(session.info.id + session.info.url),
+        session: session,
+        sources: _sources,
+        sourceIndex: _sourceIndex,
+        onSelectSource: _openSource,
+        topBarBuilder: (entries, current, onSelect, {categoryTabs, onExitCategory, sourceTitle = ''}) => const SizedBox.shrink(),
+        hideTopBar: true,
+        controlledEntry: _entry,
+        onEntryChanged: (entry) => setState(() => _entry = entry),
+        onCatalogChanged: (categories, selectedId, onSelect) {
+          if (identical(categories, _catalogCategories) && selectedId == _catalogSelectedId) return;
+          setState(() {
+            _catalogCategories = categories;
+            _catalogSelectedId = selectedId;
+            _catalogSelect = onSelect;
+          });
+        },
+        onExitToFavorites: () => setState(() => _showFavorites = true),
+        onOpenSettings: _openSettings,
+        onOpenSearch: () => _openSearch(initialIndex: _sourceIndex, existingSessions: {_sourceIndex: session}),
+      );
+    } else {
+      contentKey = _error != null ? 'error' : (_sources.isEmpty && !_loading ? 'empty' : 'skeleton');
+      content = _placeholderContent(form);
+    }
     return Column(
       children: [
         _buildTopBar(
-          vodFormOf(context),
-          entries: _entriesForSession(session),
-          current: null,
+          form,
+          // 加载中保留上一源的入口，顶栏不因切源增减按钮而跳动。
+          entries: ready ? _entriesForSession(session) : _lastEntries,
+          current: _showFavorites ? null : _entry,
           onSelectEntry: (entry) => setState(() {
             _showFavorites = false;
-            _pendingEntry = entry;
+            _entry = entry;
           }),
+          categoryTabs: inCatalog
+              ? _CategoryFilterBar(
+                  categories: _catalogCategories,
+                  selectedId: _catalogSelectedId,
+                  onSelect: _catalogSelect ?? (_) {},
+                  inTopBar: true,
+                )
+              : null,
+          onExitCategory: inCatalog ? _exitCatalog : null,
+          sourceTitle: session?.name ?? (_sources.isEmpty ? '' : _sources[_sourceIndex.clamp(0, _sources.length - 1)].name),
         ),
         Expanded(
-          child: _FavoritesView(session: session, onBrowseHome: () => setState(() => _showFavorites = false)),
+          child: AnimatedSwitcher(
+            duration: VodMotion.duration(context, const Duration(milliseconds: 220)),
+            switchInCurve: VodMotion.curve,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
+            child: KeyedSubtree(key: ValueKey(contentKey), child: content),
+          ),
         ),
       ],
     );
@@ -364,21 +453,25 @@ class _VodHomePageState extends State<VodHomePage> {
 
   /// 无源 / 加载中 / 加载失败：设置入口在任何状态下都必须可达，
   /// 否则切到影视会被困在首页。竖屏靠 Tab 行右侧图标，大屏靠顶栏。
-  Widget _buildPlaceholder(VodForm form) {
-    final Widget content;
+  /// 占位内容本体（无源/加载/失败）：大屏只占内容区，顶栏在外面固定。
+  Widget _placeholderContent(VodForm form) {
     if (_sources.isEmpty && !_loading) {
-      content = VodEmptyState(
+      return VodEmptyState(
         icon: Icons.movie_filter_outlined,
         message: '这个订阅里没有开启的源\n到订阅页的源设置里开启，或打开成人内容开关',
         actionLabel: '打开设置',
         onAction: _openSettings,
       );
-    } else if (_error != null) {
-      content = VodErrorState(title: '源加载失败', error: _error, onRetry: () => _openSource(_sourceIndex));
-    } else {
-      // 加载中用海报骨架屏占位，比孤零零的转圈有质感。
-      content = VodSkeleton(sectionRows: form.isPortrait);
     }
+    if (_error != null) {
+      return VodErrorState(title: '源加载失败', error: _error, onRetry: () => _openSource(_sourceIndex));
+    }
+    // 加载中用海报骨架屏占位（带微光扫过），比孤零零的转圈有质感。
+    return VodSkeleton(sectionRows: form.isPortrait);
+  }
+
+  Widget _buildPlaceholder(VodForm form) {
+    final content = _placeholderContent(form);
     if (form.isPortrait) {
       // 加载/失败/无源时也保留 Tab 行（第一个仍是收藏），设置始终可达；
       // 此时没有可用源会话，搜索/直播图标隐藏，只留设置。
@@ -407,27 +500,7 @@ class _VodHomePageState extends State<VodHomePage> {
         ],
       );
     }
-    // 大屏占位同样保留顶栏（源 Tab 含收藏 + 设置）；
-    // 加载中/失败时也能进收藏页看本地记录，不被源状态困住。
-    final session = _session;
-    return Column(
-      children: [
-        _buildTopBar(
-          form,
-          entries: _showFavorites && session != null ? _entriesForSession(session) : const [],
-          current: null,
-          onSelectEntry: (entry) => setState(() {
-            _showFavorites = false;
-            _pendingEntry = entry;
-          }),
-        ),
-        Expanded(
-          child: _showFavorites
-              ? _FavoritesView(session: session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
-              : content,
-        ),
-      ],
-    );
+    return content;
   }
 }
 
@@ -1253,10 +1326,12 @@ class _PortraitPagerState extends State<_PortraitPager> {
 
   bool get _swipeEnabled => _currentEntry != _VodEntry.live;
 
+  /// 点 Tab 跨页直接切过去，不播滚动动画（跨多页时滚过中间页很晃）；
+  /// 手指滑动切源的跟手/吸附动画、Tab 栏居中滚动动画都保留。
   void _goToPage(int page) {
     if (page == _currentPage || page < 0 || page > widget.sources.length) return;
     if (!_pageController.hasClients) return;
-    _pageController.animateToPage(page, duration: VodMotion.duration(context, const Duration(milliseconds: 340)), curve: VodMotion.curve);
+    _pageController.jumpToPage(page);
   }
 
   void _onPageChanged(int page) {
@@ -1454,11 +1529,11 @@ class _VodSourceView extends StatefulWidget {
   /// 入口（首页/分类/直播）变化通知分页容器，用于禁用/启用滑切源。
   final ValueChanged<_VodEntry?>? onEntryChanged;
 
-  /// 大屏从收藏页顶栏回来时要落到的入口（为空走默认第一个）。
-  final _VodEntry? initialEntry;
-
-  /// [initialEntry] 已落位通知父级清掉，避免旋转重建时残留旧入口。
-  final VoidCallback? onInitialEntryConsumed;
+  /// 横屏顶栏由父级固定绘制时为 true：页内只渲染内容区，
+  /// 入口由父级通过 [controlledEntry] 控制，分类数据回同步父级。
+  final bool hideTopBar;
+  final _VodEntry? controlledEntry;
+  final void Function(List<VodCategory> categories, String? selectedId, ValueChanged<VodCategory> onSelect)? onCatalogChanged;
   const _VodSourceView({
     super.key,
     required this.session,
@@ -1471,8 +1546,9 @@ class _VodSourceView extends StatefulWidget {
     required this.onOpenSearch,
     this.showPortraitTopBar = true,
     this.onEntryChanged,
-    this.initialEntry,
-    this.onInitialEntryConsumed,
+    this.hideTopBar = false,
+    this.controlledEntry,
+    this.onCatalogChanged,
   });
 
   @override
@@ -1504,17 +1580,19 @@ class _VodSourceViewState extends State<_VodSourceView> {
   void initState() {
     super.initState();
     _entries = _entriesForSession(widget.session);
-    final initial = widget.initialEntry;
-    _entry = initial != null && _entries.contains(initial) ? initial : _entries.firstOrNull;
-    if (initial != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onInitialEntryConsumed?.call();
-      });
-    }
+    _entry = _entries.firstOrNull;
+  }
+
+  /// 当前入口：横屏受控于父级顶栏，竖屏用内部状态。
+  _VodEntry? get _effectiveEntry => widget.hideTopBar ? widget.controlledEntry : _entry;
+
+  void _setEntry(_VodEntry? entry) {
+    setState(() => _entry = entry);
+    widget.onEntryChanged?.call(entry);
   }
 
   Widget _content([_VodEntry? entry]) {
-    final effective = entry ?? _entry;
+    final effective = entry ?? _effectiveEntry;
     // 入口切换（首页/分类/搜索/直播）内容淡入上浮，不硬切。
     return VodFadeSlideIn(
       key: ValueKey('entry-$effective-${widget.session.info.id}'),
@@ -1524,6 +1602,7 @@ class _VodSourceViewState extends State<_VodSourceView> {
           session: widget.session,
           onCategoriesChanged: (categories, selectedId, onSelect) {
             if (!mounted) return;
+            widget.onCatalogChanged?.call(categories, selectedId, onSelect);
             if (identical(categories, _catalogCategories) && selectedId == _catalogSelectedId) return;
             setState(() {
               _catalogCategories = categories;
@@ -1547,12 +1626,11 @@ class _VodSourceViewState extends State<_VodSourceView> {
     return null;
   }
 
-  _VodEntry? get currentEntry => _entry;
+  _VodEntry? get currentEntry => _effectiveEntry;
   _VodEntry? get portraitDefaultEntry => _portraitDefaultEntry;
 
   void togglePortraitEntry(_VodEntry entry) {
-    setState(() => _entry = _entry == entry ? _portraitDefaultEntry : entry);
-    widget.onEntryChanged?.call(_entry);
+    _setEntry(_entry == entry ? _portraitDefaultEntry : entry);
   }
 
   void _togglePortraitEntry(_VodEntry entry) => togglePortraitEntry(entry);
@@ -1565,7 +1643,7 @@ class _VodSourceViewState extends State<_VodSourceView> {
       widget.onExitToFavorites?.call();
       return;
     }
-    setState(() => _entry = others.contains(_VodEntry.home) ? _VodEntry.home : others.first);
+    _setEntry(others.contains(_VodEntry.home) ? _VodEntry.home : others.first);
   }
 
   @override
@@ -1616,15 +1694,17 @@ class _VodSourceViewState extends State<_VodSourceView> {
         ],
       );
     }
-    // 横屏/TV：顶栏 + 全宽内容。分类模式分类 Tab 顶替源 Tab
+    // 横屏/TV：顶栏由父级固定在内容区外时只渲染内容；
+    // 否则顶栏 + 全宽内容。分类模式分类 Tab 顶替源 Tab
     // 占顶栏主位（方案二），退出分类恢复源 Tab。
-    final inCatalog = _entry == _VodEntry.catalog;
+    if (widget.hideTopBar) return _content();
+    final inCatalog = _effectiveEntry == _VodEntry.catalog;
     return Column(
       children: [
         widget.topBarBuilder(
           _entries,
-          _entry,
-          (entry) => setState(() => _entry = entry),
+          _effectiveEntry,
+          _setEntry,
           categoryTabs: inCatalog
               ? _CategoryFilterBar(
                   categories: _catalogCategories,
