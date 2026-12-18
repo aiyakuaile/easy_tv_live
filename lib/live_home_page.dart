@@ -255,7 +255,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       if (context.read<ThemeProvider>().useAutoUpdate && Platform.isAndroid) {
         final url = await CheckVersionUtil.checkVersionAndAutoUpdate();
         if (mounted && url != null) {
-          AppToast.show('新版本开始下载，稍后为您自动安装', top: true);
+          AppToast.show(S.current.newVersionDownloading, top: true);
           context.read<DownloadProvider>().downloadApk(url);
         }
       } else {
@@ -508,7 +508,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playGroupIndex = channel.groupIndex;
       _onTapChannel.call(channel);
     } else {
-      AppToast.show('已是最后一个节目');
+      AppToast.show(S.current.lastProgram);
     }
   }
 
@@ -521,7 +521,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playGroupIndex = channel.groupIndex;
       _onTapChannel.call(channel);
     } else {
-      AppToast.show('已是第一个节目');
+      AppToast.show(S.current.firstProgram);
     }
   }
 
@@ -529,7 +529,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
     if (toastString == 'UNKNOWN') return;
     _sourceIndex = (_sourceIndex + 1) % _currentChannel!.urls!.length;
     if (_currentChannel!.urls!.length == 1) {
-      AppToast.show('🤣没有更多线路！');
+      AppToast.show(S.current.noMoreLines);
     }
     unawaited(_playVideo('switchSource点击屏幕切换线路方法进入'));
   }

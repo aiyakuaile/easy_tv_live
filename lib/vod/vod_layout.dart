@@ -1,6 +1,7 @@
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../generated/l10n.dart';
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../widget/app_toast.dart';
@@ -1319,26 +1320,26 @@ abstract final class VodCoverPrecache {
 String vodFriendlyError(Object error) {
   final text = error.toString();
   // 内部错误不直出：会话被释放/运行时内部异常统一成人话。
-  if (text.contains('插件已卸载') || text.contains('INTERNAL')) return '源连接已断开，请重试';
+  if (text.contains('插件已卸载') || text.contains('INTERNAL')) return S.current.vodSourceDisconnected;
   if (text.contains('NETWORK') || text.contains('SocketException') || text.contains('Connection') || text.contains('下载失败')) {
-    return '网络异常，请检查网络后重试';
+    return S.current.vodNetworkError;
   }
-  if (text.contains('TIMEOUT') || text.contains('超时')) return '源响应超时，请稍后重试';
-  if (text.contains('UNSUPPORTED') || text.contains('不支持')) return '该源暂不支持此功能';
-  if (text.contains('LOAD_FAILED') || text.contains('插件')) return '该源加载失败，可能已失效';
+  if (text.contains('TIMEOUT') || text.contains('超时')) return S.current.vodSourceTimeout;
+  if (text.contains('UNSUPPORTED') || text.contains('不支持')) return S.current.vodSourceUnsupported;
+  if (text.contains('LOAD_FAILED') || text.contains('插件')) return S.current.vodSourceLoadFailedMaybeInvalid;
   // 去掉 "CODE: " 前缀，只留人话部分；太长截断，避免把堆栈贴到界面上。
   final message = text.replaceFirst(RegExp(r'^(Exception|[A-Z_]+):\s*'), '').trim();
-  if (message.isEmpty) return '加载失败，请重试';
+  if (message.isEmpty) return S.current.vodLoadFailedRetry;
   return message.length > 80 ? '${message.substring(0, 80)}…' : message;
 }
 
 /// 统一错误状态（首页/详情/搜索/分类共用）：月夜电视占位图 + 断网徽标 + 标题 + 原因 + 重试。
 /// 重试按钮大屏可遥控聚焦（autofocus），竖屏触摸。
 class VodErrorState extends StatelessWidget {
-  final String title;
+  final String? title;
   final Object? error;
   final VoidCallback? onRetry;
-  const VodErrorState({super.key, this.title = '加载失败', this.error, this.onRetry});
+  const VodErrorState({super.key, this.title, this.error, this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -1372,7 +1373,7 @@ class VodErrorState extends StatelessWidget {
             ),
             const SizedBox(height: 20),
             Text(
-              title,
+              title ?? S.current.vodLoadFailed,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
             ),
@@ -1386,7 +1387,7 @@ class VodErrorState extends StatelessWidget {
             ],
             if (onRetry != null) ...[
               const SizedBox(height: 22),
-              VodChip(title: '重试', icon: Icons.refresh, selected: true, autofocus: true, onTap: onRetry),
+              VodChip(title: S.current.vodRetry, icon: Icons.refresh, selected: true, autofocus: true, onTap: onRetry),
             ],
           ],
         ),
@@ -1422,7 +1423,7 @@ class VodInlineError extends StatelessWidget {
               style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textPrimary, height: 1.35),
             ),
           ),
-          if (onRetry != null) ...[const SizedBox(width: 10), VodChip(title: '重试', icon: Icons.refresh, onTap: onRetry)],
+          if (onRetry != null) ...[const SizedBox(width: 10), VodChip(title: S.current.vodRetry, icon: Icons.refresh, onTap: onRetry)],
         ],
       ),
     );
@@ -1462,7 +1463,7 @@ class VodBackToTopButton extends StatelessWidget {
               elevation: 6,
               clipBehavior: Clip.antiAlias,
               child: IconButton(
-                tooltip: '回到顶部',
+                tooltip: S.current.vodBackToTop,
                 onPressed: onTap,
                 icon: const Icon(Icons.arrow_upward, color: Colors.white),
               ),

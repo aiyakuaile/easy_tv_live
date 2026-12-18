@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'dart:io';
 
-import 'package:easy_tv_live/generated/l10n.dart';
 import 'package:easy_tv_live/tv/html_string.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
@@ -12,6 +11,7 @@ import 'package:gap/gap.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:provider/provider.dart';
 
+import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
 import '../util/log_util.dart';
 import '../widget/app_toast.dart';
@@ -36,7 +36,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     if (!EnvUtil.isTV()) return;
     _ip = await RemoteUtil.getCurrentIP();
     if (_ip == null || _ip == '') {
-      AppToast.error('无法获取本机IP');
+      AppToast.error(S.current.setGetLocalIpFailed);
       return;
     }
     _server = await HttpServer.bind(_ip, _port);
@@ -46,7 +46,7 @@ class _SettingRemoteState extends State<SettingRemote> {
       if (request.method == 'GET') {
         request.response
           ..headers.contentType = ContentType.html
-          ..write(getHtmlString(_address!, '远程配置项'))
+          ..write(getHtmlString(_address!, S.current.setRemoteConfigItem))
           ..close();
       } else if (request.method == 'POST') {
         String content = await utf8.decoder.bind(request).join();
@@ -97,10 +97,10 @@ class _SettingRemoteState extends State<SettingRemote> {
   }
 
   Future<void> _applyRemoteSetting() async {
-    EasyLoading.show(status: '处理远程配置');
+    EasyLoading.show(status: S.current.setProcessingRemoteConfig);
     final isApply = await RemoteUtil.getRemoteData(context, false);
     if (isApply) {
-      AppToast.success('应用配置成功');
+      AppToast.success(S.current.setApplyConfigSuccess);
     }
   }
 
@@ -123,7 +123,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     final querySize = MediaQuery.of(context).size;
     final isHorizontal = querySize.width > querySize.height;
     return Scaffold(
-      appBar: isHorizontal ? null : AppBar(title: const Text('远程配置'), centerTitle: false),
+      appBar: isHorizontal ? null : AppBar(title: Text(S.current.setRemoteConfig), centerTitle: false),
       backgroundColor: isHorizontal ? const Color(0xFF1E2022) : null,
       body: SingleChildScrollView(
         child: Consumer<ThemeProvider>(
@@ -137,7 +137,7 @@ class _SettingRemoteState extends State<SettingRemote> {
                   Container(
                     margin: const EdgeInsets.only(bottom: 30),
                     child: Text(
-                      themeProvider.isOpenRemoteControl ? '远程配置已生效，远程配置修改后将会覆盖应用内设置，请知悉' : '',
+                      themeProvider.isOpenRemoteControl ? S.current.setRemoteConfigActiveTip : '',
                       style: TextStyle(fontSize: 18, color: Colors.red),
                     ),
                   ),
@@ -153,7 +153,7 @@ class _SettingRemoteState extends State<SettingRemote> {
                           maxLines: 1,
                           style: const TextStyle(fontSize: 16),
                           textAlign: TextAlign.justify,
-                          decoration: const InputDecoration(hintText: '请输入远程配置地址', labelText: '远程配置地址'),
+                          decoration: InputDecoration(hintText: S.current.setRemoteConfigAddressHint, labelText: S.current.setRemoteConfigAddress),
                           onChanged: (val) {
                             if (val.isEmpty) {
                               themeProvider.setRemoteControlLink('');
@@ -173,13 +173,13 @@ class _SettingRemoteState extends State<SettingRemote> {
                                   themeProvider.setRemoteControlLink(url);
                                   _applyRemoteSetting();
                                 } else {
-                                  AppToast.show('请输入可访问的http链接');
+                                  AppToast.show(S.current.setEnterAccessibleHttpLink);
                                 }
                               } else {
-                                AppToast.show('请输入远程配置地址');
+                                AppToast.show(S.current.setRemoteConfigAddressHint);
                               }
                             },
-                            child: Text('应用远程配置'),
+                            child: Text(S.current.setApplyRemoteConfig),
                           ),
                           Gap(20),
                           if (themeProvider.isOpenRemoteControl)
@@ -188,7 +188,7 @@ class _SettingRemoteState extends State<SettingRemote> {
                                 themeProvider.setRemoteControlLink('');
                                 _controller.text = '';
                               },
-                              child: Text('删除远程配置'),
+                              child: Text(S.current.setDeleteRemoteConfig),
                             ),
                         ],
                       ),
@@ -199,7 +199,7 @@ class _SettingRemoteState extends State<SettingRemote> {
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('手机扫描下方二维码进行推送远程配置地址', style: TextStyle(fontSize: 16)),
+                        Text(S.current.setRemoteConfigScanTip, style: const TextStyle(fontSize: 16)),
                         Gap(10),
                         Container(
                           decoration: const BoxDecoration(color: Colors.white),

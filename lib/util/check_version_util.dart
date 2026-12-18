@@ -47,7 +47,7 @@ class CheckVersionUtil {
   static Future<void> checkLightVersion() async {
     final latestVersionEntity = await checkRelease(false, false);
     if (latestVersionEntity != null) {
-      AppToast.show('发现新版本，请及时更新哦！', top: true);
+      AppToast.show(S.current.newVersionUpdateHint, top: true);
     }
   }
 

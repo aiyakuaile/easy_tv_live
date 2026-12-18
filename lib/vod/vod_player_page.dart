@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
 
+import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart' show VodSourceSession;
 import '../util/env_util.dart';
@@ -277,7 +278,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (!_isCurrent(_generation, controller)) return;
     // 初始化后才报的播放错误也要处理，不能静默黑屏
     if (controller.value.hasError && _error == null) {
-      final desc = controller.value.errorDescription ?? '未知播放错误';
+      final desc = controller.value.errorDescription ?? S.current.vodUnknownPlaybackError;
       LogUtil.v('影视播放错误: $desc url=${_currentStream?.url} fvp=$_usingFvp');
       if (!_usingFvp && !_errorRetried && _currentStream != null) {
         _errorRetried = true;
@@ -287,7 +288,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       }
       setState(() {
         _loading = false;
-        _error = '播放失败（${_usingFvp ? 'fvp' : '原生'}内核）：$desc\n${_streamInfo()}';
+        _error = S.current.vodPlaybackFailedKernel(_usingFvp ? 'fvp' : S.current.vodNativeKernel, desc, _streamInfo());
       });
       return;
     }
@@ -340,9 +341,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final stream = _currentStream;
     if (stream == null) return '';
     final host = Uri.tryParse(stream.url)?.host ?? '';
-    final upstream = _proxy.lastUpstreamStatus == null ? '' : ' · 上游HTTP ${_proxy.lastUpstreamStatus}';
-    final scene = (widget.isLive || stream.live) ? '直播' : '点播';
-    return '格式 ${stream.format.isEmpty ? '未知' : stream.format} · $scene · $host$upstream';
+    final upstream = _proxy.lastUpstreamStatus == null ? '' : S.current.vodUpstreamHttp(_proxy.lastUpstreamStatus!);
+    final scene = (widget.isLive || stream.live) ? S.current.vodLive : S.current.vodOnDemand;
+    return S.current.vodStreamFormat(stream.format.isEmpty ? S.current.vodUnknown : stream.format, scene, host, upstream);
   }
 
   /// 呼出控制条并安排自动隐藏。暂停、加载、出错、面板打开、
@@ -416,7 +417,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       _serverId = serverId;
       final stream = playback.firstStream;
       if (stream == null) {
-        throw Exception('没有可播放的地址（解析返回 ${playback.streams.length} 条流）');
+        throw Exception(S.current.vodNoPlayableAddress(playback.streams.length));
       }
       await _startStream(stream, generation);
     } catch (e) {
@@ -515,7 +516,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       }
       setState(() {
         _loading = false;
-        _error = '播放失败（${_usingFvp ? 'fvp' : '原生'}内核）：$e\n${_streamInfo()}';
+        _error = S.current.vodPlaybackFailedKernel(_usingFvp ? 'fvp' : S.current.vodNativeKernel, e, _streamInfo());
       });
     }
   }
@@ -589,7 +590,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   void _goToEpisode(int index, {bool saveCurrent = true}) {
     if (index < 0 || index >= widget.episodes.length || index == _index) return;
     if (widget.episodes[index].locked) {
-      _showToast('该集未解锁');
+      _showToast(S.current.vodEpisodeLocked);
       return;
     }
     if (saveCurrent) _saveHistory();
@@ -635,7 +636,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     _pokeControls();
   }
 
-  String get _speedLabel => _speed == 1.0 ? '倍速' : '${_speed}x';
+  String get _speedLabel => _speed == 1.0 ? S.current.vodSpeed : '${_speed}x';
 
   // ---- 续播记录 ----
 
@@ -817,13 +818,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       _brightness = next;
       _brightnessChanged = true;
       unawaited(ScreenBrightness().setApplicationScreenBrightness(next).catchError((_) {}));
-      _showHud(Icons.light_mode, '亮度 ${(next * 100).round()}%', value: next);
+      _showHud(Icons.light_mode, S.current.vodBrightness((next * 100).round()), value: next);
     } else {
       final next = ((_volume ?? 0.5) + delta).clamp(0.0, 1.0);
       if ((next - (_volume ?? 0.5)).abs() < 0.005 && _volume != null) return;
       _volume = next;
       unawaited(FlutterVolumeController.setVolume(next).catchError((_) {}));
-      _showHud(next == 0 ? Icons.volume_off : Icons.volume_up, '音量 ${(next * 100).round()}%', value: next);
+      _showHud(next == 0 ? Icons.volume_off : Icons.volume_up, S.current.vodVolume((next * 100).round()), value: next);
     }
   }
 
@@ -842,7 +843,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     _longPressSpeed = true;
     final temp = _speed >= 2.0 ? 3.0 : 2.0;
     controller.setPlaybackSpeed(temp);
-    _showHud(Icons.fast_forward, '${temp}x 快进中');
+    _showHud(Icons.fast_forward, S.current.vodFastForwarding(temp));
   }
 
   void _onLongPressEnd(LongPressEndDetails details) => _endLongPressSpeed();
@@ -892,7 +893,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       if (target > value.duration) target = value.duration;
       _showHud(
         direction > 0 ? Icons.fast_forward : Icons.fast_rewind,
-        '${direction > 0 ? '+' : '-'}$step 秒 · ${_formatDuration(target)}',
+        S.current.vodSeekSeconds(direction > 0 ? '+' : '-', step, _formatDuration(target)),
         autoHide: const Duration(milliseconds: 900),
       );
     }
@@ -958,21 +959,21 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     var index = widget.episodes.indexWhere((e) => e.episodeNumber != null && e.episodeNumber!.round() == number);
     if (index < 0 && number >= 1 && number <= widget.episodes.length) index = number - 1;
     if (index < 0) {
-      _showToast('无第 $number 集');
+      _showToast(S.current.vodEpisodeNotFound(number));
       return;
     }
     if (widget.episodes[index].locked) {
-      _showToast('第 $number 集未解锁');
+      _showToast(S.current.vodEpisodeNumberLocked(number));
       return;
     }
-    _showToast('第 ${widget.episodes[index].label} 集');
+    _showToast(S.current.vodEpisodeNumber(widget.episodes[index].label));
     _goToEpisode(index);
   }
 
   /// 取消本次自动连播（片尾倒计时卡上的按钮）。
   void _cancelAutoNext() {
     setState(() => _autoNextCancelledGeneration = _generation);
-    _showToast('已取消自动连播');
+    _showToast(S.current.vodAutoNextCancelled);
     _refocusVideo();
   }
 
@@ -1204,7 +1205,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               ),
               const SizedBox(height: 18),
               Text(
-                '正在加载…',
+                S.current.loading,
                 style: TextStyle(fontSize: form.isTv ? 19 : 15, fontWeight: FontWeight.w600, color: VodColors.cream),
               ),
               if (widget.episodes.length > 1) ...[
@@ -1232,7 +1233,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             _stateBadge(size: form.isTv ? 200 : 160, icon: Icons.cloud_off_outlined),
             const SizedBox(height: 20),
             Text(
-              '播放失败',
+              S.current.vodPlaybackFailed,
               style: TextStyle(fontSize: form.isTv ? 25 : 19, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
@@ -1249,7 +1250,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 VodChip(
-                  title: '重试',
+                  title: S.current.vodRetry,
                   icon: Icons.refresh,
                   selected: true,
                   autofocus: form.usesRemoteFocus,
@@ -1259,7 +1260,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   },
                 ),
                 const SizedBox(width: 12),
-                VodChip(title: '返回', icon: Icons.arrow_back, onTap: () => Navigator.of(context).maybePop()),
+                VodChip(title: S.current.vodBack, icon: Icons.arrow_back, onTap: () => Navigator.of(context).maybePop()),
               ],
             ),
           ],
@@ -1277,7 +1278,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           _stateBadge(size: form.isTv ? 200 : 160, icon: Icons.check),
           const SizedBox(height: 20),
           Text(
-            '已播完',
+            S.current.vodFinishedPlaying,
             style: TextStyle(fontSize: form.isTv ? 25 : 19, fontWeight: FontWeight.w700),
           ),
           if (widget.episodes.length > 1) ...[
@@ -1291,10 +1292,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              VodChip(title: '重新播放', icon: Icons.replay, selected: true, autofocus: form.usesRemoteFocus, onTap: _replay),
+              VodChip(title: S.current.vodReplay, icon: Icons.replay, selected: true, autofocus: form.usesRemoteFocus, onTap: _replay),
               if (_nextEpisodeIndex != null) ...[
                 const SizedBox(width: 12),
-                VodChip(title: '播放下一集', icon: Icons.skip_next, onTap: () => _goToEpisode(_nextEpisodeIndex!, saveCurrent: false)),
+                VodChip(title: S.current.vodPlayNextEpisode, icon: Icons.skip_next, onTap: () => _goToEpisode(_nextEpisodeIndex!, saveCurrent: false)),
               ],
             ],
           ),
@@ -1361,7 +1362,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   /// 数字选集输入与短提示，顶部居中大字。
   Widget _buildDigitToast(VodForm form) {
-    final text = _digitText.isNotEmpty ? '第 $_digitText 集' : _toastText;
+    final text = _digitText.isNotEmpty ? S.current.vodEpisodeNumber(_digitText) : _toastText;
     return IgnorePointer(
       child: Align(
         alignment: Alignment.topCenter,
@@ -1425,12 +1426,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '$remainingSec 秒后播放下一集',
+                    S.current.vodNextEpisodeIn(remainingSec),
                     style: TextStyle(fontSize: form.isTv ? 19 : 15, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    '第 ${widget.episodes[next].label} 集',
+                    S.current.vodEpisodeNumber(widget.episodes[next].label),
                     style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
                   ),
                 ],
@@ -1438,7 +1439,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               const SizedBox(width: 16),
               // 安卓 TV 上自动聚焦取消按钮，确认键即可取消；
               // 取消或切集后焦点还给视频面。
-              VodChip(title: '取消', autofocus: form.isTv, onTap: _cancelAutoNext),
+              VodChip(title: S.current.dialogCancel, autofocus: form.isTv, onTap: _cancelAutoNext),
             ],
           ),
         ),
@@ -1621,7 +1622,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       padding: EdgeInsets.symmetric(horizontal: form.isTv ? 10 : 8, vertical: 2),
       decoration: BoxDecoration(color: VodColors.brandRedBright, borderRadius: BorderRadius.circular(6)),
       child: Text(
-        '直播',
+        S.current.vodLive,
         style: TextStyle(fontSize: form.isTv ? 14 : 11, fontWeight: FontWeight.w800, color: Colors.white),
       ),
     );
@@ -1631,7 +1632,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 选集与倍速是底栏两个独立按钮，各自打开对应面板。
   Widget _topBar(VodForm form, double t) {
     final pad = form.isPortrait ? 12.0 : form.pagePadding;
-    final subtitle = widget.isLive ? '直播中' : (widget.episodes.length > 1 ? _episode.label : null);
+    final subtitle = widget.isLive ? S.current.vodLiveNow : (widget.episodes.length > 1 ? _episode.label : null);
     return Positioned(
       left: 0,
       right: 0,
@@ -1668,7 +1669,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 row: _topFocusOrder,
                 isTop: true,
                 icon: Icons.arrow_back,
-                tooltip: '返回',
+                tooltip: S.current.vodBack,
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
               SizedBox(width: form.isTv ? 18 : 12),
@@ -1720,9 +1721,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   isTop: true,
                   icon: Icons.swap_horiz,
                   // 竖屏顶栏宽度有限，线路只留图标给标题让位。
-                  label: form.isPortrait ? null : '线路',
+                  label: form.isPortrait ? null : S.current.vodLine,
                   pill: !form.isPortrait,
-                  tooltip: '线路',
+                  tooltip: S.current.vodLine,
                   onPressed: () => _openPanel(_PanelKind.server),
                 ),
               ],
@@ -1778,7 +1779,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       row: _bottomFocusOrder,
       isTop: false,
       icon: playing ? Icons.pause : Icons.play_arrow,
-      tooltip: playing ? '暂停' : '播放',
+      tooltip: playing ? S.current.vodPause : S.current.vodPlay,
       primary: true,
       onPressed: _togglePlay,
     );
@@ -1791,7 +1792,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       row: _bottomFocusOrder,
       isTop: false,
       icon: _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-      tooltip: _fullscreen ? '退出全屏' : '全屏',
+      tooltip: _fullscreen ? S.current.vodExitFullScreen : S.current.vodFullScreen,
       onPressed: _fullscreen ? _exitFullscreen : _enterFullscreen,
     );
   }
@@ -1804,9 +1805,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       row: _bottomFocusOrder,
       isTop: false,
       icon: Icons.playlist_play,
-      label: form.isPortrait ? null : '选集',
+      label: form.isPortrait ? null : S.current.vodEpisodes,
       pill: !form.isPortrait,
-      tooltip: '选集',
+      tooltip: S.current.vodEpisodes,
       onPressed: () => _openPanel(_PanelKind.episodes),
     );
   }
@@ -1822,7 +1823,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       icon: Icons.speed,
       label: _speedLabel,
       pill: true,
-      tooltip: '倍速',
+      tooltip: S.current.vodSpeed,
       onPressed: () => _openPanel(_PanelKind.speed),
     );
   }
@@ -1903,7 +1904,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                         row: _bottomFocusOrder,
                         isTop: false,
                         icon: Icons.skip_next,
-                        tooltip: '下一集',
+                        tooltip: S.current.vodNextEpisode,
                         onPressed: _nextEpisodeIndex != null ? () => _goToEpisode(_nextEpisodeIndex!) : null,
                       ),
                     if (_showFullscreenButton) _fullscreenControlButton(form),
@@ -1941,9 +1942,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               children: [
                 Expanded(
                   child: Text(switch (_panelKind) {
-                    _PanelKind.speed => '倍速',
-                    _PanelKind.server => '播放线路',
-                    _ => '选集 · 共 ${widget.episodes.length} 集',
+                    _PanelKind.speed => S.current.vodSpeed,
+                    _PanelKind.server => S.current.vodPlaybackLine,
+                    _ => S.current.vodEpisodesCount(widget.episodes.length),
                   }, style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w800)),
                 ),
                 VodIconButton(onPressed: _closePanel, icon: Icons.close),
@@ -1972,7 +1973,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 children: [
                   for (var i = 0; i < _servers.length; i++)
                     VodChip(
-                      title: _servers[i].label.isEmpty ? '线路 ${i + 1}' : _servers[i].label,
+                      title: _servers[i].label.isEmpty ? S.current.lineIndex(i + 1) : _servers[i].label,
                       selected: _serverId == null ? i == 0 : _servers[i].id == _serverId,
                       autofocus: form.usesRemoteFocus && (_serverId == null ? i == 0 : _servers[i].id == _serverId),
                       onTap: () => _switchServerTo(_servers[i].id),
@@ -1980,9 +1981,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 ],
               ),
             ] else if (_panelKind == _PanelKind.server)
-              const Padding(
-                padding: EdgeInsets.only(top: 16),
-                child: Text('暂无可切换的线路', style: TextStyle(color: VodColors.textSecondary)),
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Text(S.current.vodNoLineToSwitch, style: const TextStyle(color: VodColors.textSecondary)),
               ),
             if (_panelKind == _PanelKind.episodes && widget.episodes.length > 1) ...[
               Flexible(
@@ -2189,7 +2190,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                         row: _bottomFocusOrder,
                         isTop: false,
                         icon: Icons.skip_next,
-                        tooltip: '下一集',
+                        tooltip: S.current.vodNextEpisode,
                         onPressed: _nextEpisodeIndex != null ? () => _goToEpisode(_nextEpisodeIndex!) : null,
                       ),
                     ],
@@ -2204,7 +2205,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     Padding(
                       padding: const EdgeInsets.only(right: 18),
                       child: Text(
-                        widget.isLive ? '左右切换线路 · 菜单选线路' : '左右快退快进 · 菜单选集 · 数字键选集',
+                        widget.isLive ? S.current.vodLiveKeyHints : S.current.vodVodKeyHints,
                         style: const TextStyle(fontSize: 15, color: Colors.white54),
                       ),
                     ),

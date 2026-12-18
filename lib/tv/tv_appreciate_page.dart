@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dart:async';
 
+import '../generated/l10n.dart';
+
 class TvAppreciatePage extends StatefulWidget {
   const TvAppreciatePage({super.key});
 
@@ -95,7 +97,7 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF1E2022),
-      appBar: AppBar(leading: const SizedBox.shrink(), title: const Text('使用微信扫一扫，为我打赏！'), backgroundColor: const Color(0xFF1E2022)),
+      appBar: AppBar(leading: const SizedBox.shrink(), title: Text(S.current.wechatRewardTitle), backgroundColor: const Color(0xFF1E2022)),
       body: Row(
         children: [
           Image.asset('assets/images/appreciate.png'),
@@ -105,7 +107,7 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
               child: Column(
                 children: [
                   const SizedBox(height: 10.0),
-                  const Text('💝 赞赏榜 💝', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                  Text(S.current.rewardList, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                   const Divider(),
                   Expanded(
                     child: SingleChildScrollView(

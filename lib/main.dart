@@ -27,6 +27,7 @@ import 'generated/l10n.dart';
 import 'home_page.dart';
 import 'provider/download_provider.dart';
 import 'router_keys.dart';
+import 'widget/adaptive_sub_page.dart';
 import 'widget/app_toast.dart';
 import 'setting/setting_page.dart';
 
@@ -98,7 +99,7 @@ class MyApp extends StatelessWidget {
           ..userInteractions = false;
         return MaterialApp(
           navigatorKey: AppToast.navigatorKey,
-          title: '极简TV',
+          onGenerateTitle: (context) => S.current.appName,
           theme: ThemeData(
             brightness: Brightness.dark,
             fontFamily: fontFamily,
@@ -113,12 +114,12 @@ class MyApp extends StatelessWidget {
             ),
           ),
           routes: {
-            RouterKeys.subScribe: (BuildContext context) => const SubScribePage(),
+            RouterKeys.subScribe: (BuildContext context) => const AdaptiveSubPage(child: SubScribePage()),
             RouterKeys.setting: (BuildContext context) => const SettingPage(),
-            RouterKeys.settingFont: (BuildContext context) => const SettingFontPage(),
-            RouterKeys.settingReward: (BuildContext context) => const RewardPage(),
-            RouterKeys.settingQrScan: (BuildContext context) => const QrScanPage(),
-            RouterKeys.settingRemote: (BuildContext context) => const SettingRemote(),
+            RouterKeys.settingFont: (BuildContext context) => const AdaptiveSubPage(child: SettingFontPage()),
+            RouterKeys.settingReward: (BuildContext context) => const AdaptiveSubPage(child: RewardPage()),
+            RouterKeys.settingQrScan: (BuildContext context) => const AdaptiveSubPage(maxWidth: 720, child: QrScanPage()),
+            RouterKeys.settingRemote: (BuildContext context) => const AdaptiveSubPage(child: SettingRemote()),
           },
           localizationsDelegates: [S.delegate, ...GlobalMaterialLocalizations.delegates],
           supportedLocales: S.delegate.supportedLocales,

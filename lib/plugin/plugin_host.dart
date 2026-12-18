@@ -10,8 +10,10 @@ import 'package:encrypt/encrypt.dart' as encrypt_pkg;
 import 'package:flutter_qjs_next/flutter_qjs.dart';
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
+import 'package:intl/intl.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../generated/l10n.dart';
 import '../util/app_version.dart';
 import '../util/log_util.dart';
 import 'plugin_models.dart';
@@ -20,7 +22,10 @@ import 'plugin_models.dart';
 class PluginCallException implements Exception {
   final String code;
   final String message;
-  const PluginCallException(this.code, this.message);
+
+  /// 运行时已被释放（会话层据此自动重建重试，不靠匹配本地化消息文本）。
+  final bool unloaded;
+  const PluginCallException(this.code, this.message, {this.unloaded = false});
   @override
   String toString() => message.isEmpty ? code : '$code: $message';
 }
@@ -58,18 +63,18 @@ class PluginRuntime {
       final code = '${_transformModule(source)}\n;JSON.stringify(__meta || null);';
       final result = js.evaluate(code);
       if (result.isError) {
-        throw PluginCallException('LOAD_FAILED', '插件加载失败：${result.stringResult}');
+        throw PluginCallException('LOAD_FAILED', S.current.pluginLoadFailed(result.stringResult));
       }
       final decoded = jsonDecode(result.stringResult);
       if (decoded is! Map) {
-        throw const PluginCallException('LOAD_FAILED', '插件缺少 meta');
+        throw PluginCallException('LOAD_FAILED', S.current.pluginMissingMeta);
       }
       final meta = PluginMeta.fromJson(decoded.cast<String, dynamic>());
       if (meta.id.isEmpty || meta.name.isEmpty) {
-        throw const PluginCallException('LOAD_FAILED', '插件 meta 不完整');
+        throw PluginCallException('LOAD_FAILED', S.current.pluginMetaIncomplete);
       }
       if (meta.protocol > 1) {
-        throw const PluginCallException('UNSUPPORTED', '插件协议版本过高，请更新应用');
+        throw PluginCallException('UNSUPPORTED', S.current.pluginProtocolTooNew);
       }
       return meta;
     } finally {
@@ -98,7 +103,7 @@ ${_transformModule(source)}
 ''';
       final result = js.evaluate(code);
       if (result.isError) {
-        throw PluginCallException('LOAD_FAILED', '插件初始化失败：${result.stringResult}');
+        throw PluginCallException('LOAD_FAILED', S.current.pluginInitFailed(result.stringResult));
       }
       final keys = jsonDecode(result.stringResult);
       if (keys is List) {
@@ -118,7 +123,7 @@ ${_transformModule(source)}
     } catch (e) {
       runtime.dispose();
       if (e is PluginCallException) rethrow;
-      throw PluginCallException('LOAD_FAILED', '插件初始化失败：$e');
+      throw PluginCallException('LOAD_FAILED', S.current.pluginInitFailed(e));
     }
   }
 
@@ -130,7 +135,7 @@ ${_transformModule(source)}
     Map<String, dynamic> params, {
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    if (_disposed) throw const PluginCallException('INTERNAL', '插件已卸载');
+    if (_disposed) throw PluginCallException('INTERNAL', S.current.pluginUnloaded, unloaded: true);
     _activeCalls++;
     try {
       return await _callLocked(namespace, method, params, timeout);
@@ -148,7 +153,7 @@ ${_transformModule(source)}
   const ns = globalThis.__plugin && globalThis.__plugin[${jsonEncode(namespace)}];
   const fn = ns && ns[${jsonEncode(method)}];
   if (typeof fn !== 'function') {
-    return JSON.stringify({__error: {code: 'UNSUPPORTED', message: '该源不支持此功能'}});
+    return JSON.stringify({__error: {code: 'UNSUPPORTED', message: ${jsonEncode(S.current.sourceFeatureUnsupported)}}});
   }
   try {
     const ctx = {requestId: String(Date.now()), deadline: Date.now() + ${timeout.inMilliseconds}, signal: undefined};
@@ -168,15 +173,15 @@ ${_transformModule(source)}
     try {
       done = await _js.handlePromise(pending, timeout: timeout);
     } on TimeoutException {
-      throw const PluginCallException('TIMEOUT', '插件响应超时');
+      throw PluginCallException('TIMEOUT', S.current.pluginResponseTimeout);
     }
     if (done.isError) {
-      throw PluginCallException('INTERNAL', '插件执行失败：${done.stringResult}');
+      throw PluginCallException('INTERNAL', S.current.pluginExecutionFailed(done.stringResult));
     }
     final decoded = jsonDecode(done.stringResult);
     if (decoded is Map && decoded['__error'] is Map) {
       final error = (decoded['__error'] as Map).cast<String, dynamic>();
-      throw PluginCallException(error['code']?.toString() ?? 'INTERNAL', error['message']?.toString() ?? '插件调用失败');
+      throw PluginCallException(error['code']?.toString() ?? 'INTERNAL', error['message']?.toString() ?? S.current.pluginCallFailed);
     }
     return decoded is Map ? decoded['__value'] : null;
   }
@@ -218,10 +223,10 @@ ${_transformModule(source)}
   static String _hostShim(PluginMeta meta, Map<String, dynamic> settings) {
     final env = {
       'protocol': '1.0.0',
-      'app': {'name': '极简TV', 'version': AppVersion.version.isEmpty ? '0.0.0' : AppVersion.version},
+      'app': {'name': S.current.appName, 'version': AppVersion.version.isEmpty ? '0.0.0' : AppVersion.version},
       'plugin': {'id': meta.id, 'version': meta.version},
       'platform': Platform.operatingSystem,
-      'locale': 'zh-CN',
+      'locale': (Intl.defaultLocale ?? 'zh_CN').replaceAll('_', '-'),
       'features': <String>[],
       'media': {
         'codecs': ['h264', 'hevc'],
@@ -314,7 +319,7 @@ ${_transformModule(source)}
     PluginError,
     endpoint: {
       current: null,
-      url(path) { throw new PluginError('UNSUPPORTED', '未设置站点线路'); },
+      url(path) { throw new PluginError('UNSUPPORTED', ${jsonEncode(S.current.siteLineNotSet)}); },
     },
     http: {
       fetch(request) { return asyncCall('http.fetch', [request || {}]); },
@@ -536,7 +541,7 @@ class _HostBridge {
       case 'html.children':
         return _nodes[args[0]]?.children.map(_nodeRef).toList() ?? const [];
       default:
-        throw PluginCallException('UNSUPPORTED', '宿主不支持 $method');
+        throw PluginCallException('UNSUPPORTED', S.current.hostMethodUnsupported(method));
     }
   }
 
@@ -566,7 +571,7 @@ class _HostBridge {
         await _cookiesClear(args.isNotEmpty && args[0] is Map ? (args[0] as Map)['url']?.toString() : null);
         return null;
       default:
-        throw PluginCallException('UNSUPPORTED', '宿主不支持 $method');
+        throw PluginCallException('UNSUPPORTED', S.current.hostMethodUnsupported(method));
     }
   }
 
@@ -576,12 +581,12 @@ class _HostBridge {
     final rawUrl = request['url']?.toString() ?? '';
     var uri = Uri.tryParse(rawUrl);
     if (uri == null || !uri.hasScheme) {
-      throw const PluginCallException('INVALID_ARGUMENT', '请求地址不合法');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.invalidRequestUrl);
     }
     if (uri.scheme != 'https' && !(uri.scheme == 'http' && meta.allowInsecureHttp)) {
       // 多数影视源上游是 http，放宽为允许 http，避免源全灭
       if (uri.scheme != 'http') {
-        throw const PluginCallException('NETWORK', '只允许 http/https 请求');
+        throw PluginCallException('NETWORK', S.current.onlyHttpRequestsAllowed);
       }
     }
     final query = request['query'];
@@ -641,7 +646,7 @@ class _HostBridge {
         );
         final bytes = Uint8List.fromList(response.data ?? const []);
         if (bytes.length > maxBytes) {
-          throw const PluginCallException('UPSTREAM_ERROR', '响应体过大');
+          throw PluginCallException('UPSTREAM_ERROR', S.current.responseTooLarge);
         }
         final responseHeaders = <String, String>{};
         response.headers.forEach((name, values) {
@@ -658,7 +663,7 @@ class _HostBridge {
           try {
             data = jsonDecode(utf8.decode(bytes, allowMalformed: true));
           } catch (_) {
-            throw const PluginCallException('UPSTREAM_CHANGED', '响应不是合法 JSON');
+            throw PluginCallException('UPSTREAM_CHANGED', S.current.responseNotValidJson);
           }
         } else {
           data = utf8.decode(bytes, allowMalformed: true);
@@ -684,9 +689,9 @@ class _HostBridge {
     }
     final type = lastError?.type;
     if (type == DioExceptionType.connectionTimeout || type == DioExceptionType.receiveTimeout || type == DioExceptionType.sendTimeout) {
-      throw const PluginCallException('TIMEOUT', '请求超时');
+      throw PluginCallException('TIMEOUT', S.current.netSendTimeout);
     }
-    throw PluginCallException('NETWORK', '网络请求失败：${lastError?.message ?? ''}');
+    throw PluginCallException('NETWORK', S.current.networkRequestFailed(lastError?.message ?? ''));
   }
 
   // ---- storage（按插件 id 隔离，sp_util 持久化） ----
@@ -825,7 +830,7 @@ class _HostBridge {
       case 'sha512':
         return crypto_pkg.sha512;
       default:
-        throw PluginCallException('INVALID_ARGUMENT', '不支持的摘要算法 $algorithm');
+        throw PluginCallException('INVALID_ARGUMENT', S.current.unsupportedDigestAlgorithm(algorithm));
     }
   }
 
@@ -849,7 +854,7 @@ class _HostBridge {
       }
       return Uint8List.fromList(encrypter.decryptBytes(encrypt_pkg.Encrypted(data), iv: iv));
     } catch (e) {
-      throw PluginCallException('INVALID_ARGUMENT', 'AES ${encrypt ? '加密' : '解密'}失败：$e');
+      throw PluginCallException('INVALID_ARGUMENT', encrypt ? S.current.aesEncryptFailed(e) : S.current.aesDecryptFailed(e));
     }
   }
 

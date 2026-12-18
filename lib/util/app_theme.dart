@@ -1,5 +1,7 @@
 import 'dart:ui' show Color;
 
+import '../generated/l10n.dart';
+
 /// 一套可选主题色：三档同色相，深色 UI 上各司其职。
 ///
 /// - [accent]：深底上的强调色（文字/图标/下划线/焦点框/进度），
@@ -8,12 +10,30 @@ import 'dart:ui' show Color;
 /// - [deep]：深档（徽标圆底/骨架强调块/占位渐变的染色来源）。
 class AppThemeColor {
   final String id;
-  final String name;
+  final String _name;
   final Color accent;
   final Color deep;
   final Color bright;
 
-  const AppThemeColor({required this.id, required this.name, required this.accent, required this.deep, required this.bright});
+  const AppThemeColor({required this.id, required this._name, required this.accent, required this.deep, required this.bright});
+
+  /// 展示名按当前语言；S 未加载（启动早期/单测）时回落中文名。
+  String get name {
+    try {
+      return switch (id) {
+        'red' => S.current.themeColorClassicRed,
+        'blue' => S.current.themeColorSkyBlue,
+        'green' => S.current.themeColorEmeraldGreen,
+        'orange' => S.current.themeColorVibrantOrange,
+        'purple' => S.current.themeColorDreamPurple,
+        'teal' => S.current.themeColorFreshTeal,
+        'pink' => S.current.themeColorCherryPink,
+        _ => _name,
+      };
+    } catch (_) {
+      return _name;
+    }
+  }
 }
 
 /// 全应用主题色：色板集中在这里，当前选择静态访问。

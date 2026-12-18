@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../entity/font_model.dart';
+import '../generated/l10n.dart';
 import '../util/env_util.dart';
 
 class SettingFontPage extends StatefulWidget {
@@ -51,7 +52,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
       backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
       appBar: AppBar(
         leading: widget.isTV ? const SizedBox.shrink() : null,
-        title: const Text('字体设置'),
+        title: Text(S.current.setFontSettings),
         backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
       ),
       body: Consumer<ThemeProvider>(
@@ -64,7 +65,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('字体大小', style: TextStyle(fontSize: 17)),
+                    Text(S.current.setFontSize, style: const TextStyle(fontSize: 17)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 10,
@@ -140,10 +141,10 @@ class _SettingFontPageState extends State<SettingFontPage> {
                                                 }
                                               },
                                         title: model.progress != 0.0
-                                            ? '下载中'
+                                            ? S.current.setDownloading
                                             : themeProvider.fontFamily == model.fontKey
-                                            ? '使用中'
-                                            : '使用',
+                                            ? S.current.inUse
+                                            : S.current.setUse,
                                         onFocusChange: (bool isFocus) {
                                           if (isFocus) {
                                             Scrollable.ensureVisible(

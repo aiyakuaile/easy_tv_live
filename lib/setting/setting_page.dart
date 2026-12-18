@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
+import '../widget/adaptive_sub_page.dart';
 import '../provider/theme_provider.dart';
 
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
@@ -143,7 +144,11 @@ class _SettingPageState extends State<SettingPage> {
       launchUrl(uri, mode: LaunchMode.externalApplication);
       return;
     }
-    await navigator.push(MaterialPageRoute(builder: (ctx) => SubScribePage(remoteIp: uri.host, isTV: false)));
+    await navigator.push(
+      MaterialPageRoute(
+        builder: (ctx) => AdaptiveSubPage(child: SubScribePage(remoteIp: uri.host, isTV: false)),
+      ),
+    );
   }
 
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
@@ -152,19 +157,21 @@ class _SettingPageState extends State<SettingPage> {
   List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool showHomeRow}) {
     return [
       _SettingGroupDef(
-        title: '关于应用',
+        title: S.current.setAboutApp,
         icon: Icons.info_outlined,
         rows: [
           _SettingRow(
             icon: Icons.card_giftcard_outlined,
-            title: EnvUtil.isTV() ? '扫码赞赏' : '赞赏榜',
+            title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
             onTap: () {
               if (EnvUtil.isTV()) {
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('扫码赞赏')),
-                      body: const TvAppreciatePage(),
+                    builder: (_) => AdaptiveSubPage(
+                      child: Scaffold(
+                        appBar: AppBar(title: Text(S.current.setScanToDonate)),
+                        body: const TvAppreciatePage(),
+                      ),
                     ),
                   ),
                 );
@@ -175,10 +182,14 @@ class _SettingPageState extends State<SettingPage> {
           ),
           _SettingRow(
             icon: Icons.subscriptions_outlined,
-            title: '订阅管理',
-            subtitle: '管理直播与影视订阅、开启或关闭源',
+            title: S.current.setSubscriptionManagement,
+            subtitle: S.current.setSubscriptionManagementSubtitle,
             onTap: () {
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => SubScribePage(isTV: EnvUtil.isTV())));
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => AdaptiveSubPage(child: SubScribePage(isTV: EnvUtil.isTV())),
+                ),
+              );
             },
           ),
           if (showHomeRow)
@@ -192,17 +203,17 @@ class _SettingPageState extends State<SettingPage> {
         ],
       ),
       _SettingGroupDef(
-        title: '播放',
+        title: S.current.setPlayback,
         icon: Icons.play_circle_outlined,
         rows: [
           _SettingRow(
             icon: Icons.timer_outlined,
-            title: '超时自动切换线路',
-            subtitle: '超过多少秒未播放则自动切换下一个线路',
+            title: S.current.setTimeoutSwitchLine,
+            subtitle: S.current.setTimeoutSwitchLineSubtitle,
             trailing: _ValueTrailing(label: '${theme.timeoutSwitchLine}s'),
             onTap: () => _showOptionDialog(
               context,
-              title: '超时自动切换线路',
+              title: S.current.setTimeoutSwitchLine,
               currentValue: theme.timeoutSwitchLine,
               options: const [
                 (value: 5, label: '5s'),
@@ -218,7 +229,7 @@ class _SettingPageState extends State<SettingPage> {
         ],
       ),
       _SettingGroupDef(
-        title: '外观',
+        title: S.current.setAppearance,
         icon: Icons.palette_outlined,
         footer: _ThemeColorPicker(
           remoteFocus: remoteFocus,
@@ -228,15 +239,15 @@ class _SettingPageState extends State<SettingPage> {
         rows: [
           _SettingRow(
             icon: Icons.font_download_outlined,
-            title: '字体',
+            title: S.current.setFont,
             onTap: () {
               Navigator.pushNamed(context, RouterKeys.settingFont);
             },
           ),
           _SettingRow(
             icon: Icons.wallpaper_outlined,
-            title: '背景美化',
-            subtitle: '未播放时的屏幕背景,每日更换图片',
+            title: S.current.setBackground,
+            subtitle: S.current.setBackgroundSubtitle,
             trailing: _SettingSwitch(value: theme.isBingBg),
             onTap: () {
               context.read<ThemeProvider>().setBingBg(!theme.isBingBg);
@@ -245,24 +256,24 @@ class _SettingPageState extends State<SettingPage> {
         ],
       ),
       _SettingGroupDef(
-        title: '网络与高级',
+        title: S.current.setNetworkAdvanced,
         icon: Icons.lan_outlined,
         rows: [
           _SettingRow(
             icon: Icons.settings_remote_outlined,
-            title: '远程配置',
+            title: S.current.setRemoteConfig,
             onTap: () {
               Navigator.pushNamed(context, RouterKeys.settingRemote);
             },
           ),
           _SettingRow(
             icon: Icons.hub_outlined,
-            title: '数据代理',
-            subtitle: 'GitHub 资源访问加速，自动模式多线路竞速',
+            title: S.current.setDataProxy,
+            subtitle: S.current.setDataProxySubtitle,
             trailing: _ValueTrailing(
               label: switch (theme.dataProxyMode) {
-                DataProxyMode.auto => '自动',
-                DataProxyMode.direct => '直连',
+                DataProxyMode.auto => S.current.setAuto,
+                DataProxyMode.direct => S.current.setDirect,
                 DataProxyMode.manual => theme.dataProxyManualRoute.label,
               },
             ),
@@ -271,7 +282,7 @@ class _SettingPageState extends State<SettingPage> {
         ],
       ),
       _SettingGroupDef(
-        title: '更新',
+        title: S.current.setUpdate,
         icon: Icons.update_outlined,
         rows: [
           _SettingRow(
@@ -307,8 +318,8 @@ class _SettingPageState extends State<SettingPage> {
           ),
           _SettingRow(
             icon: Icons.download_for_offline_outlined,
-            title: '自动更新',
-            subtitle: '发现新版本将会自动下载并安装',
+            title: S.current.setAutoUpdate,
+            subtitle: S.current.setAutoUpdateSubtitle,
             trailing: _SettingSwitch(value: theme.useAutoUpdate),
             onTap: () {
               context.read<ThemeProvider>().setAutoUpdate(!theme.useAutoUpdate);
@@ -316,8 +327,8 @@ class _SettingPageState extends State<SettingPage> {
           ),
           _SettingRow(
             icon: Icons.notifications_off_outlined,
-            title: '更新提示免打扰',
-            subtitle: '开启后,播放页面的更新弹窗将会变成普通的消息提醒',
+            title: S.current.setUpdateDoNotDisturb,
+            subtitle: S.current.setUpdateDoNotDisturbSubtitle,
             trailing: _SettingSwitch(value: theme.useLightVersionCheck),
             onTap: () {
               context.read<ThemeProvider>().setLightVersionCheck(!theme.useLightVersionCheck);
@@ -327,13 +338,13 @@ class _SettingPageState extends State<SettingPage> {
       ),
       // 成人内容单独成组，放最后。
       _SettingGroupDef(
-        title: '成人内容',
+        title: S.current.setAdultContent,
         icon: Icons.no_adult_content_outlined,
         rows: [
           _SettingRow(
             icon: Icons.no_adult_content_outlined,
-            title: '显示成人内容源',
-            subtitle: '默认隐藏标记为成人内容的影视源',
+            title: S.current.setShowAdultSources,
+            subtitle: S.current.setShowAdultSourcesSubtitle,
             trailing: _SettingSwitch(value: PluginStore.showMature),
             onTap: () async {
               await PluginStore.setShowMature(!PluginStore.showMature);
@@ -384,7 +395,13 @@ class _SettingPageState extends State<SettingPage> {
                   color: Color(0xFF11151B),
                   border: Border(right: BorderSide(color: Color(0x14FFFFFF))),
                 ),
-                child: _buildSideNavigation(groups, selectedIndex: selectedIndex, compact: compact, navPadding: navPadding),
+                child: _buildSideNavigation(
+                  groups,
+                  selectedIndex: selectedIndex,
+                  compact: compact,
+                  navPadding: navPadding,
+                  showScan: showScan,
+                ),
               ),
             ),
             Expanded(
@@ -422,19 +439,6 @@ class _SettingPageState extends State<SettingPage> {
             ),
           ],
         ),
-        if (showScan)
-          Positioned(
-            top: compact ? 12 : 24,
-            right: contentPadding - 8,
-            child: Material(
-              color: Colors.transparent,
-              child: IconButton(
-                icon: const Icon(Icons.qr_code_scanner_outlined, color: Colors.white),
-                tooltip: '扫一扫',
-                onPressed: () => _openScan(context),
-              ),
-            ),
-          ),
       ],
     );
   }
@@ -451,6 +455,7 @@ class _SettingPageState extends State<SettingPage> {
     required int selectedIndex,
     required bool compact,
     required double navPadding,
+    required bool showScan,
   }) {
     return DpadRegion(
       debugLabel: 'setting-nav',
@@ -468,7 +473,12 @@ class _SettingPageState extends State<SettingPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildBackButton(compact),
+                Row(
+                  children: [
+                    Expanded(child: _buildBackButton(compact)),
+                    if (showScan) ...[const SizedBox(width: 8), _buildScanButton(compact)],
+                  ],
+                ),
                 SizedBox(height: compact ? 14 : 24),
                 _buildSideHeader(compact),
               ],
@@ -525,7 +535,7 @@ class _SettingPageState extends State<SettingPage> {
               Icon(Icons.arrow_back, size: 22, color: focused ? AppTheme.accent : Colors.white70),
               const SizedBox(width: 10),
               Text(
-                '返回',
+                S.current.setBack,
                 style: TextStyle(
                   fontSize: 16,
                   color: focused ? Colors.white : Colors.white70,
@@ -539,10 +549,43 @@ class _SettingPageState extends State<SettingPage> {
     }
 
     return DpadFocusable(
-      semanticLabel: '返回',
+      semanticLabel: S.current.setBack,
       onSelect: () => Navigator.of(context).maybePop(),
       builder: (context, state, child) => content(state.focused, state.pressed),
       child: content(false, false),
+    );
+  }
+
+  /// 左栏扫一扫：紧挨返回按钮右侧（仅手机），可遥控聚焦。
+  Widget _buildScanButton(bool compact) {
+    Widget content(bool focused, bool pressed) {
+      return AnimatedScale(
+        scale: pressed ? 0.94 : (focused ? 1.05 : 1.0),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          width: compact ? 44 : 48,
+          height: compact ? 44 : 48,
+          decoration: BoxDecoration(
+            color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+          ),
+          child: Center(child: _ScanIcon(size: 23, color: focused ? AppTheme.accent : Colors.white)),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: S.current.setScan,
+      child: DpadFocusable(
+        semanticLabel: S.current.setScan,
+        onSelect: () => _openScan(context),
+        builder: (context, state, child) => content(state.focused, state.pressed),
+        child: content(false, false),
+      ),
     );
   }
 
@@ -593,16 +636,16 @@ class _SettingPageState extends State<SettingPage> {
       scrolledUnderElevation: 0,
       automaticallyImplyLeading: false,
       leading: _headerIconButton(
-        tooltip: '返回',
+        tooltip: S.current.setBack,
         onPressed: () => Navigator.of(context).maybePop(),
         child: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
       ),
       actions: [
         if (showScan)
           _headerIconButton(
-            tooltip: '扫一扫',
+            tooltip: S.current.setScan,
             onPressed: () => _openScan(context),
-            child: const Icon(Icons.qr_code_scanner_outlined, color: Colors.white, size: 22),
+            child: const _ScanIcon(size: 22, color: Colors.white),
           ),
         _headerIconButton(
           tooltip: S.current.homePage,
@@ -694,11 +737,12 @@ class _SettingPageState extends State<SettingPage> {
                           Text.rich(
                             TextSpan(
                               children: [
-                                const TextSpan(text: '极简TV '),
-                                TextSpan(
-                                  text: 'EasyTV',
-                                  style: TextStyle(color: AppTheme.accent),
-                                ),
+                                TextSpan(text: '${S.current.appName} '),
+                                if (Localizations.localeOf(context).languageCode == 'zh')
+                                  TextSpan(
+                                    text: 'EasyTV',
+                                    style: TextStyle(color: AppTheme.accent),
+                                  ),
                               ],
                             ),
                             maxLines: 1,
@@ -791,7 +835,7 @@ class _SettingPageState extends State<SettingPage> {
             }
             String? statusOf(String routeId) {
               final result = probeResults?[routeId];
-              if (result == null) return '测速中…';
+              if (result == null) return S.current.setProxyTesting;
               return result.statusLabel;
             }
 
@@ -801,7 +845,7 @@ class _SettingPageState extends State<SettingPage> {
             return AlertDialog(
               backgroundColor: const Color(0xFF1F242D),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-              title: const Text('数据代理', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              title: Text(S.current.setDataProxy, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
               contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
               content: SizedBox(
                 width: 360,
@@ -811,7 +855,7 @@ class _SettingPageState extends State<SettingPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _OptionRow(
-                        label: '自动（推荐）',
+                        label: S.current.setAutoRecommended,
                         selected: mode == DataProxyMode.auto,
                         remoteFocus: remoteFocus,
                         onTap: () {
@@ -820,7 +864,7 @@ class _SettingPageState extends State<SettingPage> {
                         },
                       ),
                       _OptionRow(
-                        label: '直连',
+                        label: S.current.setDirect,
                         selected: mode == DataProxyMode.direct,
                         remoteFocus: remoteFocus,
                         trailingLabel: statusOf(GithubProxy.directRoute.id),
@@ -829,9 +873,9 @@ class _SettingPageState extends State<SettingPage> {
                           close();
                         },
                       ),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(14, 14, 14, 4),
-                        child: Text('手动选择线路', style: TextStyle(fontSize: 13, color: Colors.white54)),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+                        child: Text(S.current.setManualSelectRoute, style: const TextStyle(fontSize: 13, color: Colors.white54)),
                       ),
                       for (final route in GithubProxy.proxyRoutes)
                         _OptionRow(
@@ -847,7 +891,7 @@ class _SettingPageState extends State<SettingPage> {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
                         child: Text(
-                          'jsDelivr ${statusOf(GithubProxy.jsDelivrRoute.id)}，自动模式下用于版本、字体等小文件',
+                          S.current.setJsDelivrNote(statusOf(GithubProxy.jsDelivrRoute.id) ?? ''),
                           style: const TextStyle(fontSize: 12, color: Colors.white38),
                         ),
                       ),
@@ -881,20 +925,22 @@ class _SettingPageState extends State<SettingPage> {
           contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
           content: SizedBox(
             width: 320,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final option in options)
-                  _OptionRow(
-                    label: option.label,
-                    selected: option.value == currentValue,
-                    remoteFocus: remoteFocus,
-                    onTap: () {
-                      onChanged(option.value);
-                      Navigator.of(dialogContext).pop();
-                    },
-                  ),
-              ],
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final option in options)
+                    _OptionRow(
+                      label: option.label,
+                      selected: option.value == currentValue,
+                      remoteFocus: remoteFocus,
+                      onTap: () {
+                        onChanged(option.value);
+                        Navigator.of(dialogContext).pop();
+                      },
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -1384,8 +1430,8 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
               // 切换主题色后图标颜色停在旧值。
               _IconBadge(icon: Icons.palette_outlined),
               const SizedBox(width: 14),
-              const Expanded(
-                child: Text('主题色', style: TextStyle(fontSize: 16, color: Colors.white)),
+              Expanded(
+                child: Text(S.current.setThemeColor, style: const TextStyle(fontSize: 16, color: Colors.white)),
               ),
               Text(selected.name, style: const TextStyle(fontSize: 15, color: Colors.white70)),
               const SizedBox(width: 4),
@@ -1487,14 +1533,14 @@ class _ThemeColorDot extends StatelessWidget {
     final semantics = Semantics(
       button: true,
       selected: selected,
-      label: '主题色 ${color.name}',
+      label: S.current.setThemeColorName(color.name),
       child: Tooltip(message: color.name, child: dot(false, false)),
     );
     if (!remoteFocus) {
       return InkWell(onTap: onSelect, canRequestFocus: false, customBorder: const CircleBorder(), child: semantics);
     }
     return DpadFocusable(
-      semanticLabel: '主题色 ${color.name}',
+      semanticLabel: S.current.setThemeColorName(color.name),
       tapToSelect: false,
       // 色点行自己负责横向跟随滚动；dpad 再自动滚动会双动画抢同一
       // ScrollPosition，聚焦边界抖动闪烁。
@@ -1565,4 +1611,71 @@ class _GithubIconPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GithubIconPainter oldDelegate) => oldDelegate.color != color;
+}
+
+/// 扫一扫图标：四角取景框 + 中央扫描线 + 二维码小方块，
+/// 比 Material 自带 qr_code_scanner 更干净，竖屏/横屏共用。
+class _ScanIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const _ScanIcon({required this.size, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(size: Size.square(size), painter: _ScanIconPainter(color));
+  }
+}
+
+class _ScanIconPainter extends CustomPainter {
+  final Color color;
+
+  const _ScanIconPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.09
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final inset = s * 0.06;
+    final arm = s * 0.26;
+    final r = s * 0.10;
+    // 四个圆角取景框角
+    for (final (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]) {
+      final x = dx == 0 ? inset : s - inset;
+      final y = dy == 0 ? inset : s - inset;
+      final sx = dx == 0 ? 1.0 : -1.0;
+      final sy = dy == 0 ? 1.0 : -1.0;
+      final path = Path()
+        ..moveTo(x + sx * arm, y)
+        ..lineTo(x + sx * r, y)
+        ..quadraticBezierTo(x, y, x, y + sy * r)
+        ..lineTo(x, y + sy * arm);
+      canvas.drawPath(path, stroke);
+    }
+    // 中央扫描线（主题强调色在调用方传入 color 时已体现，这里用同色实线）
+    final linePaint = Paint()
+      ..color = color
+      ..strokeWidth = s * 0.09
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(s * 0.24, s * 0.5), Offset(s * 0.76, s * 0.5), linePaint);
+    // 上下两个小方块，暗示二维码码点
+    final dotPaint = Paint()..color = color;
+    final dot = s * 0.11;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(s * 0.5, s * 0.30), width: dot, height: dot), Radius.circular(dot * 0.3)),
+      dotPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(s * 0.5, s * 0.70), width: dot, height: dot), Radius.circular(dot * 0.3)),
+      dotPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScanIconPainter oldDelegate) => oldDelegate.color != color;
 }

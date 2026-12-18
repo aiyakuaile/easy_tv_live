@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../generated/l10n.dart';
 import 'log_util.dart';
 
 /// 数据代理模式：直连 / 自动（多线路竞速、失败切换）/ 手动（指定一条代理）。
@@ -9,12 +10,22 @@ enum DataProxyMode { direct, auto, manual }
 /// 一条 GitHub 访问线路（直连、jsDelivr 或前缀拼接代理）。
 class ProxyRoute {
   final String id;
-  final String label;
+  final String _label;
 
   /// 前缀拼接代理的地址前缀；直连与 jsDelivr 为空（jsDelivr 是改写格式）。
   final String prefix;
 
-  const ProxyRoute({required this.id, required this.label, this.prefix = ''});
+  const ProxyRoute({required this.id, required this._label, this.prefix = ''});
+
+  /// 展示名：直连按当前语言（S 未加载时回落中文），其余为域名原样。
+  String get label {
+    if (id != 'direct') return _label;
+    try {
+      return S.current.directConnection;
+    } catch (_) {
+      return _label;
+    }
+  }
 }
 
 /// 某条线路对某个原始 URL 的具体请求地址。
@@ -35,7 +46,7 @@ class ProxyProbeResult {
 
   const ProxyProbeResult({required this.route, required this.ok, this.millis});
 
-  String get statusLabel => ok ? '${millis}ms' : '不可用';
+  String get statusLabel => ok ? '${millis}ms' : S.current.unavailable;
 }
 
 /// GitHub 资源访问线路管理。

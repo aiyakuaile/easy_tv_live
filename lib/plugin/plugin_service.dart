@@ -1,3 +1,4 @@
+import '../generated/l10n.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart' show PluginCallException, PluginRuntime;
 import 'plugin_models.dart';
@@ -47,7 +48,8 @@ Future<T> callWithRevive<T>({
   try {
     return await call();
   } on PluginCallException catch (e) {
-    if (e.code != 'INTERNAL' || !e.message.contains('插件已卸载')) rethrow;
+    // unloaded 标志为当前路径；中文消息匹配保留兼容旧异常/单测构造。
+    if (!e.unloaded && !(e.code == 'INTERNAL' && e.message.contains('插件已卸载'))) rethrow;
     await reopen();
     return call();
   }
@@ -244,7 +246,7 @@ class VodSourceSession {
       playlists.add(
         VodPlaylist(
           id: playlist['id']?.toString() ?? 'main',
-          label: (playlist['label'] ?? playlist['title'] ?? '播放列表').toString(),
+          label: (playlist['label'] ?? playlist['title'] ?? S.current.playlist).toString(),
           kind: playlist['kind']?.toString() ?? 'main',
           episodes: episodes,
         ),
@@ -265,8 +267,8 @@ class VodSourceSession {
         }
       }
 
-      addNames(map['director'] ?? map['directors'], '导演');
-      addNames(map['actor'] ?? map['actors'] ?? map['cast'], '演员');
+      addNames(map['director'] ?? map['directors'], S.current.director);
+      addNames(map['actor'] ?? map['actors'] ?? map['cast'], S.current.actor);
     }
     final seasonLabels = <int, String>{};
     for (final raw in ((map['seasons'] as List?) ?? const []).whereType<Map>()) {

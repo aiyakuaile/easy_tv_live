@@ -110,7 +110,7 @@ class HttpUtil {
           requestOptions: response.requestOptions,
           type: DioExceptionType.badResponse,
           response: response,
-          error: '返回内容无效',
+          error: S.current.invalidResponseContent,
         );
       }
       return data;
@@ -135,7 +135,7 @@ class HttpUtil {
           requestOptions: response.requestOptions,
           type: DioExceptionType.badResponse,
           response: response,
-          error: '线路 ${candidate.route.label} 返回内容无效',
+          error: S.current.routeInvalidResponseContent(candidate.route.label),
         );
       }
       return data;
@@ -169,7 +169,7 @@ class HttpUtil {
           if (failures >= candidates.length) {
             completer.completeError(
               lastError ??
-                  DioException(requestOptions: RequestOptions(path: path), error: '所有线路均不可用'),
+                  DioException(requestOptions: RequestOptions(path: path), error: S.current.allRoutesUnavailable),
             );
           }
         }),
@@ -264,7 +264,7 @@ class HttpUtil {
         requestOptions: response.requestOptions,
         type: DioExceptionType.badResponse,
         response: response,
-        error: '线路返回 HTML 错误页',
+        error: S.current.routeHtmlErrorPage,
       );
     }
 
@@ -289,7 +289,7 @@ class HttpUtil {
       throw DioException(
         requestOptions: response.requestOptions,
         type: DioExceptionType.receiveTimeout,
-        error: '下载中断 $received/$total',
+        error: S.current.downloadInterrupted(received, total),
       );
     }
     progressCallback?.call(1.0);

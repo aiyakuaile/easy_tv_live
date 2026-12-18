@@ -1,6 +1,8 @@
 /// 影视插件订阅的数据模型：订阅列表、插件元信息、内容条目、播放信息。
 library;
 
+import '../generated/l10n.dart';
+
 /// 一条影视订阅（一个订阅地址，内含一个或多个源）。
 class PluginSubscription {
   final String url;
@@ -196,20 +198,20 @@ class VodItem {
 
   /// 类型中文名，未知/未提供返回空。
   String get typeLabel => switch (type) {
-    'movie' => '电影',
-    'series' => '剧集',
-    'anime' => '动漫',
-    'variety' => '综艺',
-    'documentary' => '纪录片',
-    'short' => '短剧',
-    'live' => '直播',
+    'movie' => S.current.vodTypeMovie,
+    'series' => S.current.vodTypeSeries,
+    'anime' => S.current.vodTypeAnime,
+    'variety' => S.current.vodTypeVariety,
+    'documentary' => S.current.vodTypeDocumentary,
+    'short' => S.current.vodTypeShort,
+    'live' => S.current.vodTypeLive,
     _ => '',
   };
 
   String get statusLabel => switch (status) {
-    'ongoing' => episodeCount > 0 ? '更新至 $episodeCount 集' : '连载中',
-    'finished' => totalEpisodes > 0 ? '全 $totalEpisodes 集' : '已完结',
-    'upcoming' => '即将上线',
+    'ongoing' => episodeCount > 0 ? S.current.vodUpdatedToEpisode(episodeCount) : S.current.vodOngoing,
+    'finished' => totalEpisodes > 0 ? S.current.vodTotalEpisodes(totalEpisodes) : S.current.vodSeriesFinished,
+    'upcoming' => S.current.vodUpcoming,
     _ => '',
   };
 

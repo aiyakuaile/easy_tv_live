@@ -42,7 +42,7 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
                           color: AppTheme.accent,
                         ),
                       ),
-                      Text('下载中...${(provider.progress * 100).toStringAsFixed(1)}%', style: const TextStyle(color: Colors.white)),
+                      Text(S.current.vodDownloading((provider.progress * 100).toStringAsFixed(1)), style: const TextStyle(color: Colors.white)),
                     ],
                   ),
                 ),

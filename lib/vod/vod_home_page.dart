@@ -4,6 +4,7 @@ import 'package:dpad/dpad.dart';
 import 'package:flutter/gestures.dart' show Drag;
 import 'package:material_ui/material_ui.dart';
 
+import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../router_keys.dart';
 import '../plugin/plugin_service.dart';
@@ -69,7 +70,7 @@ double _centeredTabOffset({
 }
 
 /// 固定在源 Tab 列最前面的收藏 Tab 标题（竖屏第 0 页 / 大屏第 0 个胶囊）。
-const String _favoritesTabTitle = '我的收藏';
+String get _favoritesTabTitle => S.current.vodMyFavorites;
 
 /// 源能力对应的顶栏入口（大屏收藏页与源页共用同一份判定）。
 List<_VodEntry> _entriesForSession(VodSourceSession session) => [
@@ -219,7 +220,7 @@ class _VodHomePageState extends State<VodHomePage> {
       if (!mounted || generation != _sourceGeneration) return;
       setState(() {
         _loading = false;
-        _error = '源加载失败：$e';
+        _error = S.current.vodSourceLoadFailedWithError(e);
       });
     }
   }
@@ -458,13 +459,13 @@ class _VodHomePageState extends State<VodHomePage> {
     if (_sources.isEmpty && !_loading) {
       return VodEmptyState(
         icon: Icons.movie_filter_outlined,
-        message: '这个订阅里没有开启的源\n到订阅页的源设置里开启，或打开成人内容开关',
-        actionLabel: '打开设置',
+        message: S.current.vodNoEnabledSources,
+        actionLabel: S.current.vodOpenSettings,
         onAction: _openSettings,
       );
     }
     if (_error != null) {
-      return VodErrorState(title: '源加载失败', error: _error, onRetry: () => _openSource(_sourceIndex));
+      return VodErrorState(title: S.current.vodSourceLoadFailed, error: _error, onRetry: () => _openSource(_sourceIndex));
     }
     // 加载中用海报骨架屏占位（带微光扫过），比孤零零的转圈有质感。
     return VodSkeleton(sectionRows: form.isPortrait);
@@ -508,9 +509,9 @@ enum _VodEntry { home, catalog, live }
 
 extension on _VodEntry {
   String get label => switch (this) {
-    _VodEntry.home => '首页',
-    _VodEntry.catalog => '分类',
-    _VodEntry.live => '直播',
+    _VodEntry.home => S.current.vodHome,
+    _VodEntry.catalog => S.current.vodCategories,
+    _VodEntry.live => S.current.vodLive,
   };
   IconData get icon => switch (this) {
     _VodEntry.home => Icons.home_outlined,
@@ -681,7 +682,7 @@ class _LandscapeTopBar extends StatelessWidget {
         children: [
           if (categoryTabs != null) ...[
             // 分类模式：返回 + 当前源名小字，分类 Tab 占主位。
-            _TopBarAction(icon: Icons.arrow_back, label: '返回', showLabel: false, selected: false, onTap: onExitCategory ?? () {}),
+            _TopBarAction(icon: Icons.arrow_back, label: S.current.vodBack, showLabel: false, selected: false, onTap: onExitCategory ?? () {}),
             if (sourceTitle.isNotEmpty) ...[
               const SizedBox(width: 6),
               ConstrainedBox(
@@ -701,7 +702,7 @@ class _LandscapeTopBar extends StatelessWidget {
             if (showBrandText) ...[
               const SizedBox(width: 10),
               Text(
-                '影视',
+                S.current.vodMovies,
                 style: TextStyle(fontSize: metrics.brandTitleSize, fontWeight: FontWeight.w700, color: Colors.white),
               ),
             ],
@@ -720,10 +721,10 @@ class _LandscapeTopBar extends StatelessWidget {
               selected: entry == currentEntry,
               onTap: () => onSelectEntry(entry),
             ),
-          if (onOpenSearch != null) _TopBarAction(icon: Icons.search, label: '搜索', showLabel: false, selected: false, onTap: onOpenSearch!),
+          if (onOpenSearch != null) _TopBarAction(icon: Icons.search, label: S.current.vodSearch, showLabel: false, selected: false, onTap: onOpenSearch!),
           _TopBarAction(
             icon: Icons.settings_outlined,
-            label: '设置',
+            label: S.current.settings,
             showLabel: false,
             selected: false,
             autofocus: entries.isEmpty,
@@ -1117,19 +1118,19 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
               ),
               if (widget.showLive)
                 VodIconButton(
-                  tooltip: '直播',
+                  tooltip: S.current.vodLive,
                   onPressed: widget.onLive,
                   icon: Icons.live_tv_outlined,
                   color: widget.liveSelected ? _PortraitColors.accent : Colors.white,
                 ),
               if (widget.showSearch)
                 VodIconButton(
-                  tooltip: '搜索',
+                  tooltip: S.current.vodSearch,
                   onPressed: widget.onSearch,
                   icon: Icons.search,
                   color: widget.onSearch == null ? _PortraitColors.textSecondary.withValues(alpha: 0.68) : Colors.white,
                 ),
-              VodIconButton(tooltip: '设置', onPressed: widget.onOpenSettings, icon: Icons.settings_outlined, color: Colors.white),
+              VodIconButton(tooltip: S.current.settings, onPressed: widget.onOpenSettings, icon: Icons.settings_outlined, color: Colors.white),
             ],
           ),
         ),
@@ -1452,7 +1453,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
         }
         if (snapshot.hasError) {
           return VodErrorState(
-            title: '源加载失败',
+            title: S.current.vodSourceLoadFailed,
             error: snapshot.error,
             onRetry: () => setState(() {
               _sessionFutures.remove(index);
@@ -1618,7 +1619,7 @@ class _VodSourceViewState extends State<_VodSourceView> {
           },
         ),
         _VodEntry.live => _LiveView(session: widget.session),
-        null => const VodEmptyState(icon: Icons.inbox_outlined, message: '该源没有可浏览的内容入口'),
+        null => VodEmptyState(icon: Icons.inbox_outlined, message: S.current.vodNoBrowsableContent),
       },
     );
   }
@@ -1827,7 +1828,7 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
     try {
       detail = await session.detail(item.id);
     } catch (e) {
-      if (context.mounted) showVodToast(context, '播放失败：${vodFriendlyError(e)}', kind: AppToastKind.error);
+      if (context.mounted) showVodToast(context, S.current.vodPlaybackFailedWithError(vodFriendlyError(e)), kind: AppToastKind.error);
       return;
     }
     if (!context.mounted) return;
@@ -1851,14 +1852,14 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
       }
     }
     if (playlistIndex < 0) {
-      showVodToast(context, '暂无可播放的集数');
+      showVodToast(context, S.current.vodNoPlayableEpisodes);
       return;
     }
     final playlist = detail.playlists[playlistIndex];
     if (playlist.episodes[episodeIndex].locked) {
       final firstUnlocked = playlist.episodes.indexWhere((e) => !e.locked);
       if (firstUnlocked < 0) {
-        showVodToast(context, '暂无可播放的集数');
+        showVodToast(context, S.current.vodNoPlayableEpisodes);
         return;
       }
       episodeIndex = firstUnlocked;
@@ -1913,22 +1914,22 @@ Future<void> _withSavedSession(
   }
   final found = PluginStore.lookupSource(sourceId, preferredSubscriptionUrl: subscriptionUrl);
   if (found == null) {
-    if (context.mounted) showVodToast(context, '该源已被删除，无法打开', kind: AppToastKind.error);
+    if (context.mounted) showVodToast(context, S.current.vodSourceDeleted, kind: AppToastKind.error);
     return;
   }
   if (!found.enabled) {
-    if (context.mounted) showVodToast(context, '该源已关闭，请到订阅设置里开启后再打开', kind: AppToastKind.error);
+    if (context.mounted) showVodToast(context, S.current.vodSourceDisabled, kind: AppToastKind.error);
     return;
   }
   if (!found.visible) {
-    if (context.mounted) showVodToast(context, '该源当前不可见，请检查成人内容开关', kind: AppToastKind.error);
+    if (context.mounted) showVodToast(context, S.current.vodSourceNotVisible, kind: AppToastKind.error);
     return;
   }
   VodSourceSession? session;
   try {
     session = await VodSourceSession.open(found.info);
   } catch (e) {
-    if (context.mounted) showVodToast(context, '源加载失败：${vodFriendlyError(e)}', kind: AppToastKind.error);
+    if (context.mounted) showVodToast(context, S.current.vodSourceLoadFailedWithError(vodFriendlyError(e)), kind: AppToastKind.error);
     return;
   }
   if (!context.mounted) {
@@ -2002,16 +2003,16 @@ Future<void> showVodPosterMenu(
   final actions =
       actionsOverride ??
       <({IconData icon, String label, VoidCallback action})>[
-        (icon: Icons.play_arrow, label: '立即播放', action: () => playVodItemQuickly(context, session!, item)),
-        (icon: Icons.info_outline, label: '查看详情', action: () => openVodDetail(context, session!, item)),
+        (icon: Icons.play_arrow, label: S.current.vodPlayNow, action: () => playVodItemQuickly(context, session!, item)),
+        (icon: Icons.info_outline, label: S.current.vodViewDetails, action: () => openVodDetail(context, session!, item)),
         (
           icon: favorite ? Icons.favorite : Icons.favorite_border,
-          label: favorite ? '取消收藏' : '收藏',
+          label: favorite ? S.current.vodUnfavorite : S.current.vodFavorite,
           action: () async {
             final now = await VodFavorites.toggle(
               FavoriteEntry(sourceId: session!.info.id, sourceName: session.name, mediaId: item.id, title: item.title, cover: item.cover),
             );
-            if (context.mounted) showVodToast(context, now ? '已收藏' : '已取消收藏', kind: now ? AppToastKind.success : AppToastKind.info);
+            if (context.mounted) showVodToast(context, now ? S.current.vodFavorited : S.current.vodFavoriteRemoved, kind: now ? AppToastKind.success : AppToastKind.info);
           },
         ),
         ...extraActions,
@@ -2518,9 +2519,9 @@ class _PosterGridState extends State<_PosterGrid> {
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('加载更多失败', style: TextStyle(fontSize: 13, color: VodColors.textSecondary)),
+                    Text(S.current.vodLoadMoreFailed, style: TextStyle(fontSize: 13, color: VodColors.textSecondary)),
                     const SizedBox(width: 10),
-                    VodChip(title: '重试', icon: Icons.refresh, onTap: widget.onLoadMore),
+                    VodChip(title: S.current.vodRetry, icon: Icons.refresh, onTap: widget.onLoadMore),
                   ],
                 ),
         ),
@@ -2573,13 +2574,13 @@ List<VodSection> _savedSections() {
     if (favorites.isNotEmpty)
       VodSection(
         id: '__favorites__',
-        title: '我的收藏',
+        title: S.current.vodMyFavorites,
         items: [for (final e in favorites) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: e.sourceName)],
       ),
     if (history.isNotEmpty)
       VodSection(
         id: '__history__',
-        title: '观看历史',
+        title: S.current.vodWatchHistory,
         items: [for (final e in history) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: _historySubtitle(e))],
       ),
   ];
@@ -2588,10 +2589,10 @@ List<VodSection> _savedSections() {
 String _historySubtitle(PlaybackHistoryEntry entry) {
   // 历史副标题用原始集名，不拼「第 X 集」（集名可能是日期/期号）。
   final episode = entry.episodeLabel.trim();
-  if (entry.finished) return [episode, '已看完'].where((e) => e.isNotEmpty).join(' · ');
+  if (entry.finished) return [episode, S.current.vodFinished].where((e) => e.isNotEmpty).join(' · ');
   if (entry.positionSec > 0) {
     final at = '${entry.positionSec ~/ 60}:${(entry.positionSec % 60).toString().padLeft(2, '0')}';
-    return [episode, '看到 $at'].where((e) => e.isNotEmpty).join(' · ');
+    return [episode, S.current.vodWatchedUpTo(at)].where((e) => e.isNotEmpty).join(' · ');
   }
   return episode.isEmpty ? entry.sourceName : episode;
 }
@@ -2652,7 +2653,7 @@ class _FavoritesView extends StatelessWidget {
       actionsOverride: [
         (
           icon: Icons.play_arrow,
-          label: '立即播放',
+          label: S.current.vodPlayNow,
           action: () => playSavedVodItem(
             context,
             currentSession: session,
@@ -2663,17 +2664,17 @@ class _FavoritesView extends StatelessWidget {
             subscriptionUrl: meta.subscriptionUrl,
           ),
         ),
-        (icon: Icons.info_outline, label: '查看详情', action: () => _openItem(context, section, index)),
+        (icon: Icons.info_outline, label: S.current.vodViewDetails, action: () => _openItem(context, section, index)),
         (
           icon: isFavorite ? Icons.favorite_border : Icons.delete_outline,
-          label: isFavorite ? '移除收藏' : '删除记录',
+          label: isFavorite ? S.current.vodRemoveFavorite : S.current.vodDeleteRecord,
           action: () async {
             if (isFavorite) {
               await VodFavorites.remove(meta.sourceId, item.id);
             } else {
               await PlaybackHistory.remove(meta.sourceId, item.id);
             }
-            if (context.mounted) showVodToast(context, isFavorite ? '已移除收藏' : '已删除记录');
+            if (context.mounted) showVodToast(context, isFavorite ? S.current.vodFavoriteRemovedToast : S.current.vodRecordDeleted);
           },
         ),
       ],
@@ -2720,12 +2721,12 @@ class _FavoritesView extends StatelessWidget {
           children: [
             Icon(Icons.favorite_border, size: 56, color: VodColors.textSecondary.withValues(alpha: 0.8)),
             const SizedBox(height: 16),
-            const Text(
-              '还没有收藏和观看记录\n在首页长按海报即可收藏，播放过的作品会出现在这里',
+            Text(
+              S.current.vodNoFavoritesOrHistory,
               textAlign: TextAlign.center,
               style: TextStyle(color: VodColors.textSecondary, height: 1.5),
             ),
-            if (onBrowseHome != null) ...[const SizedBox(height: 20), VodChip(title: '去首页看看', selected: true, onTap: onBrowseHome)],
+            if (onBrowseHome != null) ...[const SizedBox(height: 20), VodChip(title: S.current.vodBrowseHome, selected: true, onTap: onBrowseHome)],
           ],
         ),
       ),
@@ -2932,7 +2933,7 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
     final form = vodFormOf(context);
     final visibleSections = sections.where((section) => section.items.isNotEmpty).toList();
     if (visibleSections.isEmpty) {
-      return VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh);
+      return VodEmptyState(icon: Icons.inbox_outlined, message: S.current.vodNoContent, actionLabel: S.current.refresh, onAction: _refresh);
     }
     if (form.isPortrait) {
       return _buildPortraitSections(visibleSections);
@@ -3144,10 +3145,10 @@ class _CategoryFilterBar extends StatelessWidget {
               border: Border(bottom: BorderSide(color: VodColors.divider)),
             ),
       child: categories.isEmpty
-          ? const Align(
+          ? Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '分类',
+                S.current.vodCategories,
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
               ),
             )
@@ -3355,7 +3356,7 @@ class _CatalogViewState extends State<_CatalogView> {
       future: _categoriesFuture,
       onRetry: () => setState(() => _categoriesFuture = _loadCategories()),
       builder: (categories) {
-        if (categories.isEmpty) return const VodEmptyState(icon: Icons.grid_view_outlined, message: '暂无分类');
+        if (categories.isEmpty) return VodEmptyState(icon: Icons.grid_view_outlined, message: S.current.vodNoCategories);
         final form = vodFormOf(context);
         return Column(
           children: [
@@ -3377,7 +3378,7 @@ class _CatalogViewState extends State<_CatalogView> {
                       future: _loadFuture,
                       onRetry: _refresh,
                       builder: (_) => _items.isEmpty
-                          ? VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh)
+                          ? VodEmptyState(icon: Icons.inbox_outlined, message: S.current.vodNoContent, actionLabel: S.current.refresh, onAction: _refresh)
                           : _PosterGrid(
                               items: _items,
                               session: widget.session,
@@ -3653,7 +3654,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
 
   Widget _buildGuide(VodForm form) {
     if (_history.isEmpty && _hotWords.isEmpty) {
-      return const VodEmptyState(icon: Icons.search, message: '输入片名开始搜索');
+      return VodEmptyState(icon: Icons.search, message: S.current.vodSearchHintEmpty);
     }
     final pad = form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding;
     return ListView(
@@ -3663,8 +3664,8 @@ class _VodSearchPageState extends State<_VodSearchPage> {
         if (_history.isNotEmpty) ...[
           Row(
             children: [
-              const Expanded(child: VodSectionHeader(title: '搜索历史')),
-              VodChip(title: '清空', icon: Icons.delete_outline, onTap: _clearHistory),
+              Expanded(child: VodSectionHeader(title: S.current.vodSearchHistory)),
+              VodChip(title: S.current.vodClear, icon: Icons.delete_outline, onTap: _clearHistory),
             ],
           ),
           const SizedBox(height: 12),
@@ -3676,7 +3677,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
         ],
         if (_hotWords.isNotEmpty) ...[
           if (_history.isNotEmpty) const SizedBox(height: 28),
-          const VodSectionHeader(title: '热门搜索'),
+          VodSectionHeader(title: S.current.vodHotSearches),
           const SizedBox(height: 12),
           Wrap(
             spacing: 10,
@@ -3694,7 +3695,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
     final visible = _states.where((e) => e.visible).toList();
     final searchingCount = _states.where((e) => e.searching).length;
     if (visible.isEmpty && searchingCount == 0) {
-      return VodEmptyState(icon: Icons.search_off_outlined, message: '在 ${_states.length} 个源里都没有找到「$_query」');
+      return VodEmptyState(icon: Icons.search_off_outlined, message: S.current.vodSearchNoResults(_states.length, _query));
     }
     final pad = form.isPortrait ? 12.0 : VodLandscapeMetrics.of(context).pagePadding;
     return Column(
@@ -3708,7 +3709,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                 SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)),
                 const SizedBox(width: 10),
                 Text(
-                  '正在各源搜索「$_query」… 已完成 ${_states.length - searchingCount}/${_states.length} 个源',
+                  S.current.vodSearchingSources(_query, _states.length - searchingCount, _states.length),
                   style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
                 ),
               ],
@@ -3755,14 +3756,14 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                   children: [
                     Expanded(
                       child: Text(
-                        '搜索失败：${vodFriendlyError(state.error!)}',
+                        S.current.vodSearchFailed(vodFriendlyError(state.error!)),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
                       ),
                     ),
                     const SizedBox(width: 10),
-                    VodChip(title: '重试', icon: Icons.refresh, onTap: () => _retrySource(state)),
+                    VodChip(title: S.current.vodRetry, icon: Icons.refresh, onTap: () => _retrySource(state)),
                   ],
                 ),
               )
@@ -3805,13 +3806,13 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                       autofocus: form.isPortrait,
                       style: TextStyle(fontSize: form.isTv ? 19 : 16),
                       decoration: InputDecoration(
-                        hintText: '输入片名搜索',
+                        hintText: S.current.vodSearchHint,
                         hintStyle: const TextStyle(color: VodColors.textSecondary),
                         prefixIcon: const Icon(Icons.search, color: VodColors.textSecondary),
                         suffixIcon: _controller.text.isEmpty
                             ? null
                             : IconButton(
-                                tooltip: '清空',
+                                tooltip: S.current.vodClear,
                                 icon: const Icon(Icons.clear, color: VodColors.textSecondary),
                                 onPressed: () {
                                   _controller.clear();
@@ -3837,7 +3838,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  VodChip(title: '搜索', selected: true, onTap: () => _submit()),
+                  VodChip(title: S.current.vodSearch, selected: true, onTap: () => _submit()),
                 ],
               ),
             ),
@@ -3871,11 +3872,11 @@ class _SearchBackButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     if (form.isPortrait) {
-      return VodIconButton(tooltip: '返回', onPressed: onTap, icon: Icons.arrow_back, color: Colors.white);
+      return VodIconButton(tooltip: S.current.vodBack, onPressed: onTap, icon: Icons.arrow_back, color: Colors.white);
     }
     return DpadFocusable(
       tapToSelect: false,
-      semanticLabel: '返回',
+      semanticLabel: S.current.vodBack,
       onSelect: onTap,
       builder: (context, state, child) => GestureDetector(
         onTap: onTap,
@@ -3980,7 +3981,7 @@ class _SourceResultRowState extends State<_SourceResultRow> with AutomaticKeepAl
               child: Center(
                 child: state.loadingMore
                     ? CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)
-                    : VodChip(title: '重试', icon: Icons.refresh, onTap: widget.onLoadMore),
+                    : VodChip(title: S.current.vodRetry, icon: Icons.refresh, onTap: widget.onLoadMore),
               ),
             );
           }
@@ -4107,7 +4108,7 @@ class _LiveViewState extends State<_LiveView> {
                       onRetry: () => setState(() => _channelsFuture = widget.session.liveChannels(groupId: _group?.id)),
                       builder: (page) {
                         if (page.items.isEmpty) {
-                          return const VodEmptyState(icon: Icons.live_tv_outlined, message: '暂无频道');
+                          return VodEmptyState(icon: Icons.live_tv_outlined, message: S.current.vodNoChannels);
                         }
                         // 竖屏频道列表（触摸），大屏频道卡网格（遥控聚焦）。
                         if (form.isPortrait) {

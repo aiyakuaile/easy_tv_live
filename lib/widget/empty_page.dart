@@ -43,7 +43,7 @@ class EmptyPage extends StatelessWidget {
               padding: const EdgeInsets.only(top: 20.0),
               child: TextButton(
                 onPressed: onEnterSetting,
-                child: const Text('       切换源       ', style: TextStyle(color: Colors.white)),
+                child: Text('       ${S.current.vodSwitchSource}       ', style: const TextStyle(color: Colors.white)),
               ),
             ),
         ],

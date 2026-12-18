@@ -15,6 +15,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
 
+import '../generated/l10n.dart';
+
 /// 电视播放页：全屏视频面是单个 dpad 焦点项，方向键做业务动作
 /// （上/下切台、左设置、右线路、确认开频道列表），
 /// 抽屉/设置/线路 sheet 内部则由 dpad 做真正的焦点导航。
@@ -86,7 +88,7 @@ class _TvPageState extends State<TvPage> {
       widget.channelListModel?.playGroupIndex = channel.groupIndex;
       widget.onTapChannel?.call(channel);
     } else {
-      _showOverlay(offset < 0 ? '已是第一个频道' : '已是最后一个频道');
+      _showOverlay(offset < 0 ? S.current.firstChannel : S.current.lastChannel);
     }
   }
 
@@ -200,9 +202,9 @@ class _TvPageState extends State<TvPage> {
       _digitTimer = null;
       final channel = M3uUtil.serialNumMap[_digitSelValue.value];
       if (channel == null) {
-        _showOverlay('无节目数据，请重新选台');
+        _showOverlay(S.current.noProgramDataReselect);
       } else {
-        _showOverlay('开始播放：${channel.title}');
+        _showOverlay(S.current.startPlayingChannel(channel.title ?? ''));
         widget.channelListModel?.playChannelIndex = channel.channelIndex;
         widget.channelListModel?.playGroupIndex = channel.groupIndex;
         widget.onTapChannel?.call(channel);
@@ -255,7 +257,7 @@ class _TvPageState extends State<TvPage> {
                 effects: const [],
                 highlight: DpadHighlight.none,
                 tapToSelect: false,
-                semanticLabel: '播放画面，确认打开频道列表',
+                semanticLabel: S.current.playbackSurfaceSemantic,
                 onDirection: (direction) => _onDirection(context, direction),
                 onSelect: () => _onSelect(context),
                 child: widget.toastString == 'UNKNOWN'

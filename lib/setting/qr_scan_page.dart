@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../generated/l10n.dart';
+
 class QrScanPage extends StatefulWidget {
   const QrScanPage({super.key});
 
@@ -32,14 +34,14 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('扫一扫')),
+      appBar: AppBar(title: Text(S.current.setScan)),
       body: MobileScanner(
         controller: controller,
         errorBuilder: (context, error) {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text('相机不可用：${error.errorCode.name}\n请检查相机权限后重试', textAlign: TextAlign.center),
+              child: Text(S.current.setCameraUnavailable(error.errorCode.name), textAlign: TextAlign.center),
             ),
           );
         },

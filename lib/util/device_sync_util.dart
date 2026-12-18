@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
+import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
 import 'font_util.dart';
 import 'm3u_util.dart';
@@ -14,7 +15,7 @@ class DeviceSyncUtil {
   DeviceSyncUtil._();
 
   static Future<void> applyAllSettings(BuildContext context, Map<String, dynamic> syncMap) async {
-    EasyLoading.show(status: '正在处理');
+    EasyLoading.show(status: S.current.processing);
     final textScaleFactor = syncMap['textScaleFactor'];
     final fontFamily = syncMap['fontFamily'];
     final fontUrl = syncMap['fontUrl'];
@@ -41,7 +42,7 @@ class DeviceSyncUtil {
       await M3uUtil.saveLocalData(source.map((e) => SubScribeModel.fromJson(e)).toList());
       await SpUtil.remove('m3u_cache');
     }
-    AppToast.success('同步成功');
+    AppToast.success(S.current.syncSuccess);
   }
 
   static Future<Map<String, dynamic>> syncAllSettings(BuildContext context) async {

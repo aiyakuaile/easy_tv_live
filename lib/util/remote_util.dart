@@ -11,6 +11,7 @@ import 'package:network_info_plus/network_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../generated/l10n.dart';
 import 'http_util.dart';
 import '../widget/app_toast.dart';
 
@@ -29,7 +30,7 @@ class RemoteUtil {
         } else if (res is String) {
           resJson = json.decode(res) as Map<String, dynamic>?;
         } else {
-          AppToast.show('远程配置无法解析');
+          AppToast.show(S.current.remoteConfigParseError);
           return false;
         }
         if (resJson != null) {

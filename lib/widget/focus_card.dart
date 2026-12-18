@@ -63,7 +63,7 @@ class _FocusCardState extends State<FocusCard> {
                   margin: const EdgeInsets.only(right: 10),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                   decoration: BoxDecoration(color: const Color(0xA4A27672), borderRadius: BorderRadius.circular(4)),
-                  child: const Text('本地', style: TextStyle(color: Colors.yellow, fontSize: 12)),
+                  child: Text(S.current.vodLocal, style: const TextStyle(color: Colors.yellow, fontSize: 12)),
                 ),
               Text(_calcLinkName(), style: const TextStyle(fontSize: 20)),
             ],

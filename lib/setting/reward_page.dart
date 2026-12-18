@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../generated/l10n.dart';
 import '../util/env_util.dart';
 import '../util/http_util.dart';
 
@@ -31,19 +32,19 @@ class _RewardPageState extends State<RewardPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('赞赏榜')),
+      appBar: AppBar(title: Text(S.current.setDonateList)),
       body: SingleChildScrollView(
         padding: const EdgeInsets.only(left: 20, right: 20, bottom: 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('使用微信扫一扫下方赞赏码，支持本软件！'),
+            Text(S.current.setDonateWechatTip),
             const Divider(),
             Image.asset('assets/images/appreciate.png'),
             const SizedBox(height: 20),
-            const Text('🌈特别鸣谢以下老铁！', style: TextStyle(fontSize: 17)),
-            const Text('若有遗漏请前往Github联系我补充！', style: TextStyle(fontSize: 10)),
+            Text(S.current.setDonateThanks, style: const TextStyle(fontSize: 17)),
+            Text(S.current.setDonateMissingTip, style: const TextStyle(fontSize: 10)),
             const Divider(),
             Text(rewardText, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 2.0)),
           ],

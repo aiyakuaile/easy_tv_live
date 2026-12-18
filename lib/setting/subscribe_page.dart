@@ -24,6 +24,7 @@ import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
+import '../widget/adaptive_sub_page.dart';
 import '../util/env_util.dart';
 import '../widget/app_toast.dart';
 
@@ -65,12 +66,12 @@ class _SubScribePageState extends State<SubScribePage> {
     if (EnvUtil.isTV() || _remoteIP == null || _remoteIP == '') return;
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/ip', data: {'ip': _ip});
     if (response != null) {
-      AppToast.success('设备已连接');
+      AppToast.success(S.current.setDeviceConnected);
     } else {
       setState(() {
         _remoteIP = null;
       });
-      AppToast.error('连接失败');
+      AppToast.error(S.current.setConnectionFailed);
     }
   }
 
@@ -127,7 +128,7 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _localNet() async {
     _ip = await RemoteUtil.getCurrentIP();
     if (_ip == null || _ip == '') {
-      AppToast.error('无法获取本机IP');
+      AppToast.error(S.current.setGetLocalIpFailed);
       return;
     }
     await _bindRemoteIP();
@@ -223,7 +224,7 @@ class _SubScribePageState extends State<SubScribePage> {
   void _handleIpExitPost() {
     _remoteIP = null;
     setState(() {});
-    AppToast.show('连接已断开');
+    AppToast.show(S.current.setConnectionDisconnected);
   }
 
   Future<void> _getData() async {
@@ -268,8 +269,8 @@ class _SubScribePageState extends State<SubScribePage> {
         centerTitle: false,
         leading: widget.isTV ? const SizedBox.shrink() : null,
         actions: [
-          TextButton(onPressed: _addLocalM3u, child: Text('本地添加')),
-          TextButton(onPressed: _addM3uSource, child: Text('网络添加')),
+          TextButton(onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
+          TextButton(onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
         ],
       ),
       body: Column(
@@ -280,9 +281,9 @@ class _SubScribePageState extends State<SubScribePage> {
               color: Colors.green.withValues(alpha: 0.3),
               child: Row(
                 children: [
-                  const Text('设备连接成功，可以同步啦！'),
+                  Text(S.current.setDeviceConnectedSyncTip),
                   const Spacer(),
-                  TextButton(onPressed: _showSyncBottomSheet, child: const Text('立即同步')),
+                  TextButton(onPressed: _showSyncBottomSheet, child: Text(S.current.setSyncNow)),
                 ],
               ),
             ),
@@ -362,28 +363,28 @@ class _SubScribePageState extends State<SubScribePage> {
                   Expanded(
                     child: ListView(
                       children: [
-                        const Text('设备连接成功\n您可以同步下列数据到移动端：'),
+                        Text(S.current.setDeviceConnectedSyncListTip),
                         const SizedBox(height: 12),
                         ListTile(
-                          title: const Text('同步所有设置'),
+                          title: Text(S.current.setSyncAllSettings),
                           onTap: () {
                             _syncData(0);
                           },
                         ),
                         ListTile(
-                          title: const Text('同步订阅源'),
+                          title: Text(S.current.setSyncSubscriptions),
                           onTap: () {
                             _syncData(1);
                           },
                         ),
                         ListTile(
-                          title: const Text('同步字体设置'),
+                          title: Text(S.current.setSyncFontSettings),
                           onTap: () {
                             _syncData(2);
                           },
                         ),
                         ListTile(
-                          title: const Text('同步美化设置'),
+                          title: Text(S.current.setSyncBackgroundSettings),
                           onTap: () {
                             _syncData(3);
                           },
@@ -426,7 +427,7 @@ class _SubScribePageState extends State<SubScribePage> {
                 margin: const EdgeInsets.only(right: 10),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                 decoration: BoxDecoration(color: AppTheme.bright, borderRadius: BorderRadius.circular(4)),
-                child: const Text('影视', style: TextStyle(color: Colors.white, fontSize: 12)),
+                child: Text(S.current.setVodTag, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
               Expanded(
                 child: Text(subscription.name, style: const TextStyle(fontSize: 20), overflow: TextOverflow.ellipsis),
@@ -435,7 +436,7 @@ class _SubScribePageState extends State<SubScribePage> {
           ),
           const SizedBox(height: 12),
           Text(
-            '$enabledCount/${subscription.sources.length} 个源开启 · ${subscription.url}',
+            S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length, subscription.url),
             style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 14),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -445,7 +446,7 @@ class _SubScribePageState extends State<SubScribePage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Spacer(),
-              TextButton(onPressed: () => _showSourceSettings(subscription), child: const Text('源设置')),
+              TextButton(onPressed: () => _showSourceSettings(subscription), child: Text(S.current.setSourceSettings)),
               TextButton(
                 onPressed: () async {
                   await PluginStore.removeSubscription(subscription.url);
@@ -459,7 +460,7 @@ class _SubScribePageState extends State<SubScribePage> {
                     : () async {
                         await PluginStore.activateVod(subscription.url);
                         setState(() {});
-                        AppToast.show('已切换到影视首页');
+                        AppToast.show(S.current.setSwitchedToVodHome);
                       },
                 child: Text(active ? S.current.inUse : S.current.setDefault),
               ),
@@ -478,6 +479,7 @@ class _SubScribePageState extends State<SubScribePage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: BoxConstraints(maxWidth: AdaptiveSubPage.sheetMaxWidthFor(MediaQuery.sizeOf(context)) ?? double.infinity),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(10))),
       builder: (context) {
         return StatefulBuilder(
@@ -490,7 +492,7 @@ class _SubScribePageState extends State<SubScribePage> {
                   AppBar(
                     elevation: 0,
                     backgroundColor: Colors.transparent,
-                    title: Text('${fresh.name} · 源设置'),
+                    title: Text(S.current.setSourceSettingsTitle(fresh.name)),
                     centerTitle: true,
                     automaticallyImplyLeading: false,
                   ),
@@ -507,7 +509,7 @@ class _SubScribePageState extends State<SubScribePage> {
                         final hiddenUnconfirmed = !PluginStore.showMature && !source.matureKnown;
                         return SwitchListTile(
                           title: Text(isMature ? '🔞 ${source.name}' : source.name, overflow: TextOverflow.ellipsis),
-                          subtitle: hiddenUnconfirmed ? const Text('成人内容开关关闭时不显示') : null,
+                          subtitle: hiddenUnconfirmed ? Text(S.current.setAdultHiddenTip) : null,
                           value: PluginStore.isSourceEnabled(fresh.url, source.id),
                           onChanged: (value) async {
                             await PluginStore.setSourceEnabled(fresh.url, source.id, value);
@@ -574,6 +576,7 @@ class _SubScribePageState extends State<SubScribePage> {
     final res = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
+      constraints: BoxConstraints(maxWidth: AdaptiveSubPage.sheetMaxWidthFor(MediaQuery.sizeOf(context)) ?? double.infinity),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(10))),
       builder: (context) {
         return SingleChildScrollView(
@@ -630,11 +633,11 @@ class _SubScribePageState extends State<SubScribePage> {
     // 同一个添加入口自动识别：影视订阅（插件列表/单个插件）打影视标签，
     // 其余按直播订阅处理。
     if (res.startsWith('http')) {
-      EasyLoading.show(status: '正在识别订阅');
+      EasyLoading.show(status: S.current.setIdentifyingSubscription);
       final isVod = await PluginStore.tryAddVodSubscription(res);
       EasyLoading.dismiss();
       if (isVod) {
-        AppToast.success('已添加影视订阅');
+        AppToast.success(S.current.setVodSubscriptionAdded);
         await _getData();
         return;
       }
@@ -673,35 +676,36 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _showSyncBottomSheet() async {
     final res = await showModalBottomSheet<int>(
       context: context,
+      constraints: BoxConstraints(maxWidth: AdaptiveSubPage.sheetMaxWidthFor(MediaQuery.sizeOf(context)) ?? double.infinity),
       builder: (context) {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('数据同步', style: TextStyle(fontSize: 15)),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(S.current.setDataSync, style: const TextStyle(fontSize: 15)),
             ),
             const Divider(thickness: 1, height: 1),
             ListTile(
-              title: const Text('同步所有设置'),
+              title: Text(S.current.setSyncAllSettings),
               onTap: () {
                 Navigator.pop(context, 0);
               },
             ),
             ListTile(
-              title: const Text('同步订阅源'),
+              title: Text(S.current.setSyncSubscriptions),
               onTap: () {
                 Navigator.pop(context, 1);
               },
             ),
             ListTile(
-              title: const Text('同步字体设置'),
+              title: Text(S.current.setSyncFontSettings),
               onTap: () {
                 Navigator.pop(context, 2);
               },
             ),
             ListTile(
-              title: const Text('同步美化设置'),
+              title: Text(S.current.setSyncBackgroundSettings),
               onTap: () {
                 Navigator.pop(context, 3);
               },
@@ -716,7 +720,7 @@ class _SubScribePageState extends State<SubScribePage> {
 
   Future<void> _syncData(int type) async {
     if (!mounted) return;
-    EasyLoading.show(status: '开始同步');
+    EasyLoading.show(status: S.current.setSyncing);
     final Map<String, dynamic> params;
     if (type == 0) {
       params = await DeviceSyncUtil.syncAllSettings(context);
@@ -733,9 +737,9 @@ class _SubScribePageState extends State<SubScribePage> {
     }
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/sync', data: params, isShowLoading: false);
     if (response != null) {
-      AppToast.success('同步成功');
+      AppToast.success(S.current.setSyncSuccess);
     } else {
-      AppToast.error('同步失败');
+      AppToast.error(S.current.setSyncFailed);
     }
   }
 }

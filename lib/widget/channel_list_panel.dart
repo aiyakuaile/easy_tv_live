@@ -11,6 +11,8 @@ import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../generated/l10n.dart';
+
 /// 分组 / 频道 / 节目单三列频道面板（TV 抽屉与手机/平板共用）。
 ///
 /// 焦点导航全部交给 dpad：
@@ -196,8 +198,8 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
   @override
   Widget build(BuildContext context) {
     if (_groups.isEmpty) {
-      return const Center(
-        child: Text('无频道数据', style: TextStyle(color: Colors.white)),
+      return Center(
+        child: Text(S.current.vodNoChannelData, style: const TextStyle(color: Colors.white)),
       );
     }
     final previewChannels = _channelsOf(_previewGroupIndex);
@@ -276,8 +278,8 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                   leftEdge: DpadEdgeBehavior.leave,
                   rightEdge: showEpg ? DpadEdgeBehavior.leave : DpadEdgeBehavior.stop,
                   child: previewChannels.isEmpty
-                      ? const Center(
-                          child: Text('该分组无频道', style: TextStyle(color: Colors.white54)),
+                      ? Center(
+                          child: Text(S.current.vodGroupNoChannels, style: const TextStyle(color: Colors.white54)),
                         )
                       : ListView.builder(
                           itemExtent: itemHeight,
@@ -344,7 +346,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                         Container(
                           height: 44,
                           alignment: Alignment.center,
-                          child: const Text('节目单', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                          child: Text(S.current.vodProgramGuide, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                         ),
                         Flexible(
                           child: DpadRegion(

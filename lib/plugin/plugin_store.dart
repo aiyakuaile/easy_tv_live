@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../generated/l10n.dart';
 import '../util/http_util.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart';
@@ -231,11 +232,11 @@ class PluginStore {
   static Future<PluginSubscription> addSubscription(String url) async {
     final trimmed = url.trim();
     if (!trimmed.startsWith('http')) {
-      throw const PluginCallException('INVALID_ARGUMENT', '请输入 http/https 订阅地址');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.enterSubscriptionUrl);
     }
     final existing = loadSubscriptions();
     if (existing.any((e) => e.url == trimmed)) {
-      throw const PluginCallException('INVALID_ARGUMENT', '该订阅已添加');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.subscriptionAlreadyAdded);
     }
     final content = await _downloadText(trimmed);
     final subscription = await _parseSubscription(trimmed, content);
@@ -295,7 +296,7 @@ class PluginStore {
     // 订阅列表 JSON
     final decoded = jsonDecode(content);
     if (decoded is! Map || decoded['plugins'] is! List) {
-      throw const PluginCallException('INVALID_ARGUMENT', '订阅内容不是有效的插件列表');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.invalidPluginList);
     }
     final base = Uri.parse(url);
     final sources = <PluginSourceInfo>[];
@@ -319,11 +320,11 @@ class PluginStore {
       );
     }
     if (sources.isEmpty) {
-      throw const PluginCallException('INVALID_ARGUMENT', '订阅里没有可用源');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
     }
     return PluginSubscription(
       url: url,
-      name: decoded['name']?.toString() ?? '影视订阅',
+      name: decoded['name']?.toString() ?? S.current.vodSubscription,
       addedAt: DateTime.now().millisecondsSinceEpoch,
       sources: sources,
     );
@@ -405,7 +406,7 @@ class PluginStore {
     );
     if (content == null) {
       LogUtil.v('影视订阅下载失败 $url');
-      throw const PluginCallException('NETWORK', '下载失败，请检查网络或数据代理设置');
+      throw PluginCallException('NETWORK', S.current.downloadFailedCheckNetwork);
     }
     return content.startsWith('\uFEFF') ? content.substring(1) : content;
   }

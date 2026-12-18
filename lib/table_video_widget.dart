@@ -195,7 +195,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                               child: InkWell(
                                 onTap: () => _pushSettingPage(context),
                                 child: Tooltip(
-                                  message: '进入设置',
+                                  message: S.current.openSettings,
                                   child: SizedBox(width: 80, height: MediaQuery.of(context).size.height),
                                 ),
                               ),
@@ -204,7 +204,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                               child: InkWell(
                                 onTap: () => _pushChannelDrawer(context),
                                 child: Tooltip(
-                                  message: '打开频道列表',
+                                  message: S.current.openChannelList,
                                   child: SizedBox(width: 80, height: MediaQuery.of(context).size.height),
                                 ),
                               ),
@@ -223,19 +223,19 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                           children: [
                             Expanded(
                               child: Tooltip(
-                                message: '上一个节目',
+                                message: S.current.previousProgram,
                                 child: InkWell(onTap: _previousChannel),
                               ),
                             ),
                             Expanded(
                               child: Tooltip(
-                                message: '切换线路',
+                                message: S.current.tipChangeLine,
                                 child: InkWell(onTap: _toggleLine),
                               ),
                             ),
                             Expanded(
                               child: Tooltip(
-                                message: '下一个节目',
+                                message: S.current.nextProgram,
                                 child: InkWell(onTap: _nextChannel),
                               ),
                             ),
@@ -260,7 +260,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                   children: [
                     const Spacer(),
                     IconButton(
-                      tooltip: '进入设置',
+                      tooltip: S.current.openSettings,
                       style: IconButton.styleFrom(
                         backgroundColor: Colors.black87,
                         side: const BorderSide(color: Colors.white),

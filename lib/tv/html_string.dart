@@ -1,11 +1,17 @@
-String getHtmlString(String ipAddress, [String source = '订阅源']) =>
-    '''
+import 'package:intl/intl.dart';
+
+import '../generated/l10n.dart';
+
+String getHtmlString(String ipAddress, [String? source]) {
+  final sourceName = source ?? S.current.subscriptionSource;
+  final lang = (Intl.defaultLocale ?? 'zh_CN').replaceAll('_', '-');
+  return '''
 <!DOCTYPE html>
-<html lang="zh_CN">
+<html lang="$lang">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>极简TV</title>
+<title>${S.current.appName}</title>
     <style>
         body {
             padding: 20px;
@@ -85,10 +91,11 @@ String getHtmlString(String ipAddress, [String source = '订阅源']) =>
 </script>
 </head>
 <body>
-    <h2>添加$source</h2>
-    <textarea id="userInput" placeholder="请输入可访问的http链接" oninput="autoResize(this)"></textarea>
+    <h2>${S.current.addSourceHeading(sourceName)}</h2>
+    <textarea id="userInput" placeholder="${S.current.pushLinkHint}" oninput="autoResize(this)"></textarea>
     <br><br>
-    <button onclick="sendPostRequest()">立即推送</button>
+    <button onclick="sendPostRequest()">${S.current.pushNow}</button>
 </body>
 </html>
 ''';
+}
