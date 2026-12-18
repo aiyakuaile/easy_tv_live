@@ -8,22 +8,72 @@ import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../util/http_util.dart';
 
-/// 赞赏页视觉与设置页统一：黑底、#161A20 圆角面板、主题色图标徽标与点缀。
-const _panelColor = Color(0xFF161A20);
-const _panelRadius = 18.0;
+/// 赞赏页视觉与设置页统一：黑底、深色玻璃面板、主题色细描边微光。
+const _panelRadius = 20.0;
 
-/// 主题色图标徽标（与设置页行图标同规格：40×40、圆角 12、主题色淡底）。
-class _HeartBadge extends StatelessWidget {
-  const _HeartBadge();
+/// 名单卡片：深色玻璃渐变 + 主题色细描边 + 微光阴影。
+BoxDecoration _panelDecoration() {
+  return BoxDecoration(
+    gradient: const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF1B1F27), Color(0xFF12151B)],
+    ),
+    borderRadius: BorderRadius.circular(_panelRadius),
+    border: Border.all(color: AppTheme.accent.withValues(alpha: 0.32)),
+    boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.12), blurRadius: 26, spreadRadius: -8)],
+  );
+}
+
+/// 名单行：解析「名字 金额元」为名字左、金额右；其余行作说明文字。
+class _RewardList extends StatelessWidget {
+  final String rewardText;
+  const _RewardList({required this.rewardText});
+
+  static final _donorPattern = RegExp(r'^(.+?)\s+(\d+(?:\.\d+)?)\s*元$');
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
-      child: Icon(Icons.favorite_border, size: 22, color: AppTheme.accent),
-    );
+    final children = <Widget>[];
+    for (final rawLine in rewardText.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final match = _donorPattern.firstMatch(line);
+      if (match == null) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(line, style: const TextStyle(fontSize: 12.5, height: 1.5, color: Colors.white38)),
+          ),
+        );
+      } else {
+        final amount = double.parse(match.group(2)!);
+        final amountText = amount == amount.roundToDouble() ? amount.toInt().toString() : amount.toString();
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    match.group(1)!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: Colors.white70),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Text(
+                  '¥ $amountText',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.accent),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
 }
 
@@ -98,15 +148,7 @@ class _RewardPageState extends State<RewardPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const _HeartBadge(),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(S.current.setDonateWechatTip, style: const TextStyle(fontSize: 15, height: 1.45, color: Colors.white70)),
-              ),
-            ],
-          ),
+          Text(S.current.setDonateWechatTip, style: const TextStyle(fontSize: 15, height: 1.45, color: Colors.white70)),
           const SizedBox(height: 18),
           const _AppreciateImage(),
           const SizedBox(height: 22),
@@ -119,12 +161,9 @@ class _RewardPageState extends State<RewardPage> {
           const SizedBox(height: 18),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-            decoration: BoxDecoration(color: _panelColor, borderRadius: BorderRadius.circular(_panelRadius)),
-            child: Text(
-              rewardText,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.95, color: Colors.white70),
-            ),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+            decoration: _panelDecoration(),
+            child: _RewardList(rewardText: rewardText),
           ),
         ],
       ),
@@ -252,30 +291,28 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
             const SizedBox(width: 24),
             Expanded(
               child: Container(
-                decoration: BoxDecoration(color: _panelColor, borderRadius: BorderRadius.circular(_panelRadius)),
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                decoration: _panelDecoration(),
+                padding: const EdgeInsets.fromLTRB(22, 18, 22, 14),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        const _HeartBadge(),
-                        const SizedBox(width: 12),
-                        Text(
-                          S.current.rewardList,
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
-                        ),
-                      ],
+                    Text(
+                      S.current.rewardList,
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
+                    Container(
+                      width: 24,
+                      height: 3,
+                      decoration: BoxDecoration(color: AppTheme.accent, borderRadius: BorderRadius.circular(2)),
+                    ),
+                    const SizedBox(height: 12),
                     Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
                     Expanded(
                       child: SingleChildScrollView(
                         controller: _scrollController,
-                        padding: const EdgeInsets.only(top: 14),
-                        child: Text(
-                          widget.rewardText,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.9, color: Colors.white70),
-                        ),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _RewardList(rewardText: widget.rewardText),
                       ),
                     ),
                     const SizedBox(height: 10),

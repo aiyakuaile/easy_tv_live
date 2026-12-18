@@ -467,7 +467,7 @@
   },
   "playbackSurfaceSemantic": "Video playback. Confirm to open the channel list.",
   "wechatRewardTitle": "Scan with WeChat to tip me!",
-  "rewardList": "💝 Top Supporters 💝",
+  "rewardList": "Donors",
   "subscriptionSource": "Subscription Source",
   "addSourceHeading": "Add {source}",
   "@addSourceHeading": {

@@ -467,7 +467,7 @@
   },
   "playbackSurfaceSemantic": "播放画面，确认打开频道列表",
   "wechatRewardTitle": "使用微信扫一扫，为我打赏！",
-  "rewardList": "💝 赞赏榜 💝",
+  "rewardList": "赞赏名单",
   "subscriptionSource": "订阅源",
   "addSourceHeading": "添加{source}",
   "@addSourceHeading": {

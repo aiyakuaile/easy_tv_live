@@ -163,7 +163,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "remoteConfigParseError": MessageLookupByLibrary.simpleMessage("远程配置无法解析"),
     "responseNotValidJson": MessageLookupByLibrary.simpleMessage("响应不是合法 JSON"),
     "responseTooLarge": MessageLookupByLibrary.simpleMessage("响应体过大"),
-    "rewardList": MessageLookupByLibrary.simpleMessage("💝 赞赏榜 💝"),
+    "rewardList": MessageLookupByLibrary.simpleMessage("赞赏名单"),
     "routeHtmlErrorPage": MessageLookupByLibrary.simpleMessage("线路返回 HTML 错误页"),
     "routeInvalidResponseContent": m15,
     "setAboutApp": MessageLookupByLibrary.simpleMessage("关于应用"),

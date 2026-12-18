@@ -1388,9 +1388,9 @@ String get vodErrorLoginRequired {
     return Intl.message('使用微信扫一扫，为我打赏！', name: 'wechatRewardTitle', desc: '', args: []);
   }
 
-  /// `💝 赞赏榜 💝`
+  /// `赞赏名单`
   String get rewardList {
-    return Intl.message('💝 赞赏榜 💝', name: 'rewardList', desc: '', args: []);
+    return Intl.message('赞赏名单', name: 'rewardList', desc: '', args: []);
   }
 
   /// `订阅源`

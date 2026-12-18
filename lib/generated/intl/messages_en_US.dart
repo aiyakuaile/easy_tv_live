@@ -165,7 +165,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "remoteConfigParseError": MessageLookupByLibrary.simpleMessage("Could not parse the remote config"),
     "responseNotValidJson": MessageLookupByLibrary.simpleMessage("Response is not valid JSON"),
     "responseTooLarge": MessageLookupByLibrary.simpleMessage("Response body too large"),
-    "rewardList": MessageLookupByLibrary.simpleMessage("💝 Top Supporters 💝"),
+    "rewardList": MessageLookupByLibrary.simpleMessage("Donors"),
     "routeHtmlErrorPage": MessageLookupByLibrary.simpleMessage("The route returned an HTML error page"),
     "routeInvalidResponseContent": m15,
     "setAboutApp": MessageLookupByLibrary.simpleMessage("About"),
