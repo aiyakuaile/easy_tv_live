@@ -8,6 +8,7 @@ import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
@@ -117,6 +118,17 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 离开播放页恢复自动方向。安卓 TV 本来就是全屏，不显示按钮。
   bool _fullscreen = false;
   bool get _showFullscreenButton => EnvUtil.isMobile && !EnvUtil.isTV();
+
+  /// 桌面端窗口全屏（window_manager）：与手机锁横屏是两套机制，
+  /// 图标跟随窗口真实状态，系统快捷键进出全屏也经监听同步。
+  /// [_enteredWindowFullscreen] 只记本页按钮进入的全屏，离开播放页
+  /// 时恢复窗口；进播放页前已全屏的窗口不被本页退出。
+  Window? _desktopWindow;
+  ListenerId? _desktopWindowListenerId;
+  bool _windowFullscreen = false;
+  bool _enteredWindowFullscreen = false;
+  bool get _isDesktop => !EnvUtil.isMobile;
+  bool get _showDesktopFullscreenButton => _isDesktop && _desktopWindow != null;
   bool _errorRetried = false;
   bool _scrubbing = false;
   final MediaProxy _proxy = MediaProxy();
@@ -196,6 +208,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (_activePageToken == null) {
       _activePageToken = _pageToken;
       _ownsPlayback = true;
+      _initDesktopWindow();
       if (_touchGestures) unawaited(_loadBrightnessVolume());
       _play();
     } else {
@@ -223,6 +236,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 旧播放器就成了后台孤儿继续播。
   void _shutdown() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _releaseDesktopWindow();
     _hudTimer?.cancel();
     _digitTimer?.cancel();
     _toastTimer?.cancel();
@@ -538,6 +552,60 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         _error = _playbackFriendlyError(e);
       });
     }
+  }
+
+  /// 桌面端接上当前窗口并监听全屏进出，图标状态以窗口为准。
+  /// 拿不到窗口（如窗口管理器未就绪）就不显示全屏按钮，不给假按钮。
+  void _initDesktopWindow() {
+    if (!_isDesktop) return;
+    try {
+      final window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
+      if (window == null) return;
+      _desktopWindow = window;
+      _windowFullscreen = window.isFullScreen;
+      _desktopWindowListenerId = window.addListener((event) {
+        switch (event) {
+          case WindowEnteredFullScreenEvent():
+            if (mounted) setState(() => _windowFullscreen = true);
+          case WindowExitedFullScreenEvent():
+            _enteredWindowFullscreen = false;
+            if (mounted) setState(() => _windowFullscreen = false);
+          default:
+            break;
+        }
+      });
+    } catch (e) {
+      LogUtil.v('桌面窗口全屏初始化失败: $e');
+      _desktopWindow = null;
+      _desktopWindowListenerId = null;
+    }
+  }
+
+  void _toggleDesktopFullscreen() {
+    final window = _desktopWindow;
+    if (window == null) return;
+    final target = !window.isFullScreen;
+    _enteredWindowFullscreen = target;
+    window.isFullScreen = target;
+    // 先按目标状态切图标，窗口事件到达后再校准，避免点击后图标迟滞。
+    setState(() => _windowFullscreen = target);
+    _pokeControls();
+  }
+
+  /// 离开播放页：摘窗口监听；本页进入的全屏恢复窗口，
+  /// 进页前已全屏的不动。重复调用（返回回调 + dispose）幂等。
+  void _releaseDesktopWindow() {
+    final window = _desktopWindow;
+    if (window == null) return;
+    if (_desktopWindowListenerId != null) {
+      window.removeListener(_desktopWindowListenerId!);
+      _desktopWindowListenerId = null;
+    }
+    if (_enteredWindowFullscreen && window.isFullScreen) {
+      window.isFullScreen = false;
+    }
+    _enteredWindowFullscreen = false;
+    _desktopWindow = null;
   }
 
   void _enterFullscreen() {
@@ -905,7 +973,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       }
     }
     // 桌面不占焦点，播放快捷键直接走硬件键盘：空格暂停/继续、
-    // 左右快退/快进（直播切线路）、上下切集、Esc 关面板/返回，
+    // 左右快退/快进（直播切线路）、上下切集、Esc 关面板/退全屏/返回，
     // 数字/媒体/菜单键复用页面级处理。TV 走遥控焦点，手机走触摸。
     if (EnvUtil.isTV() || EnvUtil.isMobile || _stopped) return false;
     if (event is KeyUpEvent) return false;
@@ -913,6 +981,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       if (event is! KeyDownEvent) return true;
       if (_panelOpen) {
         _closePanel();
+      } else if (_desktopWindow?.isFullScreen ?? false) {
+        // 全屏中 Esc 先退全屏（主流桌面播放器行为），再按一次才返回。
+        _toggleDesktopFullscreen();
       } else if (mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }
@@ -1858,15 +1929,17 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
+  /// 全屏按钮：手机锁横屏沉浸，桌面切窗口全屏，图标随各自状态变。
   Widget _fullscreenControlButton(VodForm form) {
+    final fullscreen = _isDesktop ? _windowFullscreen : _fullscreen;
     return _controlButton(
       id: 'fullscreen',
       form: form,
       row: _bottomFocusOrder,
       isTop: false,
-      icon: _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-      tooltip: _fullscreen ? S.current.vodExitFullScreen : S.current.vodFullScreen,
-      onPressed: _fullscreen ? _exitFullscreen : _enterFullscreen,
+      icon: fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+      tooltip: fullscreen ? S.current.vodExitFullScreen : S.current.vodFullScreen,
+      onPressed: _isDesktop ? _toggleDesktopFullscreen : (fullscreen ? _exitFullscreen : _enterFullscreen),
     );
   }
 
@@ -2331,7 +2404,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 横屏/TV 控制层：顶栏同竖屏（字号放大）；底栏整行进度条，
-  /// 下一行播放/下一集/时间，右侧选集与倍速两个独立按钮加全屏（手机）。
+  /// 下一行播放/下一集/时间，右侧选集与倍速两个独立按钮加全屏
+  /// （手机横屏锁方向、桌面窗口全屏；安卓 TV 本来全屏不显示）。
   /// 无快进快退键，快进靠左右滑、长按倍速与遥控左右键。
   Widget _buildLargeControls(VideoPlayerValue? value, VodForm form, double t) {
     _topFocusOrder = [];
@@ -2385,7 +2459,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     ),
                   if (!widget.isLive && widget.episodes.length > 1) ...[_episodesButton(form), SizedBox(width: gap)],
                   if (!widget.isLive) _speedButton(form),
-                  if (!form.isTv && _showFullscreenButton) ...[SizedBox(width: gap), _fullscreenControlButton(form)],
+                  // 桌面与 TV 共用大屏形态（form.isTv），全屏按钮按平台
+                  // 判断而非形态：手机横屏与桌面显示，真 TV 不显示。
+                  if (_showFullscreenButton || _showDesktopFullscreenButton) ...[SizedBox(width: gap), _fullscreenControlButton(form)],
                 ],
               ),
             ],
