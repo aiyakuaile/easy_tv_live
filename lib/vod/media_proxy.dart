@@ -40,7 +40,12 @@ class MediaProxy {
 
   /// 切集/切线路时让旧流的代理地址立即失效。旧播放器即使还有在途请求，
   /// 也只会拿到 404，不会继续拉旧分片在后台出声。
-  void clearTargets() => _targets.clear();
+  void clearTargets() {
+    _targets.clear();
+    // 切集/切线路后旧上游状态码作废，免得新流失败时误报旧的 404。
+    lastUpstreamStatus = null;
+    lastUpstreamUrl = null;
+  }
 
   /// 注册一个上游地址，返回本地代理地址。[headers] 为该流的防盗链请求头，
   /// 清单改写出的子资源沿用同一组 headers。

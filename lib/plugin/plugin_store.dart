@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../generated/l10n.dart';
+import '../util/http_error.dart';
 import '../util/http_util.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart';
@@ -262,6 +263,12 @@ class PluginStore {
     final String content;
     try {
       content = await _downloadText(trimmed);
+    } on PluginCallException catch (e) {
+      // 404/410 是服务端明确答复资源不存在：直接报错，
+      // 不要吞掉再当直播订阅加进去。网络/超时/5xx 等可能只是暂时
+      // 不通，仍回落直播订阅的原有识别逻辑。
+      if (e.code == 'NOT_FOUND') rethrow;
+      return false;
     } catch (_) {
       return false;
     }
@@ -344,7 +351,11 @@ class PluginStore {
 
   /// 给刷新后未确认（新增或版本变化）的源下载插件文件并回填 meta，
   /// 最多 4 个并发；下载失败的源回退到旧缓存/旧标记（有的话）。
-  static Future<List<PluginSourceInfo>> _refreshChangedSources(String url, List<PluginSourceInfo> sources, List<PluginSourceInfo> oldSources) async {
+  static Future<List<PluginSourceInfo>> _refreshChangedSources(
+    String url,
+    List<PluginSourceInfo> sources,
+    List<PluginSourceInfo> oldSources,
+  ) async {
     final result = List<PluginSourceInfo>.of(sources);
     final pending = [
       for (var i = 0; i < sources.length; i++)
@@ -469,7 +480,13 @@ class PluginStore {
     final meta = PluginRuntime.readMeta(content);
     final localPath = await _cachePluginFile(meta.id, content);
     await _updateSource(
-      source.copyWith(localPath: localPath, mature: meta.mature, matureKnown: true, name: meta.name, version: source.version.isNotEmpty ? source.version : meta.version),
+      source.copyWith(
+        localPath: localPath,
+        mature: meta.mature,
+        matureKnown: true,
+        name: meta.name,
+        version: source.version.isNotEmpty ? source.version : meta.version,
+      ),
     );
     return content;
   }
@@ -524,20 +541,31 @@ class PluginStore {
   /// （默认关闭直连，用户手动选了代理才走代理，复用 HttpUtil + GithubProxy），
   /// 非 GitHub 地址直连不受影响；两种都做内容形态校验。
   static Future<String> _downloadText(String url) async {
-    final content = await HttpUtil().getRequest<String>(
-      url,
-      isShowLoading: false,
-      validator: isValidPluginContent,
-      options: Options(
-        responseType: ResponseType.plain,
-        sendTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 30),
-        headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'},
-      ),
-    );
+    final String? content;
+    try {
+      content = await HttpUtil().getRequestStrict<String>(
+        url,
+        validator: isValidPluginContent,
+        options: Options(
+          responseType: ResponseType.plain,
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 30),
+          headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'},
+        ),
+      );
+    } on DioException catch (e) {
+      // 按状态码/类型定性：404/410 资源不存在或已失效、403 无权限、
+      // 5xx 服务异常、超时/连接失败才是网络错误，不再一律报网络。
+      final classified = dioErrorClassification(e);
+      LogUtil.v('影视订阅下载失败 $url status=${e.response?.statusCode} type=${e.type}');
+      throw PluginCallException(classified.code, classified.message);
+    } catch (e) {
+      LogUtil.v('影视订阅下载失败 $url $e');
+      throw PluginCallException('NETWORK', S.current.downloadFailedCheckNetwork);
+    }
     if (content == null) {
       LogUtil.v('影视订阅下载失败 $url');
-      throw PluginCallException('NETWORK', S.current.downloadFailedCheckNetwork);
+      throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
     }
     return content.startsWith('\uFEFF') ? content.substring(1) : content;
   }

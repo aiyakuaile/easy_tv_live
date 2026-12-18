@@ -121,7 +121,15 @@ void main() {
       expect(vodFriendlyError(const PluginCallException('UPSTREAM_CHANGED', 'response is not valid JSON')), '内容解析失败，该源可能已失效');
       expect(vodFriendlyError(Exception('PARSING_CONTAINER_UNSUPPORTED')), '暂不支持此内容或格式，请切换线路或源重试');
       expect(vodFriendlyError(const PluginCallException('AUTH_REQUIRED', '401 unauthorized')), '该源需要登录或暂无访问权限');
-      expect(vodFriendlyError(const PluginCallException('NOT_FOUND', '404')), '该源暂时不可用，请稍后重试或切换其他源');
+      expect(vodFriendlyError(const PluginCallException('NOT_FOUND', '404')), '资源不存在或已失效，请切换其他源');
+    });
+
+    test('状态码先于解析/网络判定，404 不是网络错误', () {
+      expect(vodFriendlyError(Exception('HTTP 404 <html>not valid json</html> network')), '资源不存在或已失效，请切换其他源');
+      expect(vodFriendlyError(Exception('410 Gone')), '资源不存在或已失效，请切换其他源');
+      expect(vodFriendlyError(Exception('403 Forbidden')), '该源需要登录或暂无访问权限');
+      expect(vodFriendlyError(Exception('502 Bad Gateway')), '源服务异常，请稍后重试');
+      expect(vodFriendlyError(Exception('connection refused')), '网络异常，请检查网络后重试');
     });
   });
 }

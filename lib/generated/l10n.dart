@@ -732,6 +732,10 @@ class S {
     return Intl.message('订阅内容无效，请检查链接后重试', name: 'vodErrorInvalidSubscription', desc: '', args: []);
   }
 
+  String get vodErrorResourceNotFound {
+    return Intl.message('资源不存在或已失效，请切换其他源', name: 'vodErrorResourceNotFound', desc: '', args: []);
+  }
+
   String get vodErrorSourceUnavailable {
     return Intl.message('该源暂时不可用，请稍后重试或切换其他源', name: 'vodErrorSourceUnavailable', desc: '', args: []);
   }

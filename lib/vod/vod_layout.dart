@@ -1,4 +1,3 @@
-
 import '../widget/app_focusable.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -1306,19 +1305,27 @@ abstract final class VodCoverPrecache {
 ///
 /// 只按错误类别输出本地化文案，绝不透传原始异常：插件内部错误码、
 /// 英文技术报错、URL、堆栈等只进日志，不上界面。分类顺序：
-/// 超时 → 登录 → 限流 → 解析 → 格式不支持 → 无可播放内容 →
+/// 状态码（404/410 不存在 → 401/403 无权限 → 429 限流 → 5xx 服务异常）
+/// → 超时 → 登录 → 限流 → 解析 → 格式不支持 → 无可播放内容 →
 /// 订阅无效 → 源不可用 → 服务异常 → 网络 → 内部断开 → 兜底。
+/// 状态码是服务端明确答复，必须先于解析/网络判定：
+/// 404 的 HTML 页既不是解析失败，更不是网络错误。
 String vodFriendlyError(Object error) {
   final text = error.toString();
   final lower = text.toLowerCase();
   bool has(List<String> keys) => keys.any((k) => lower.contains(k.toLowerCase()));
+  bool hasStatus(String pattern) => RegExp('\\b(?:$pattern)\\b').hasMatch(lower);
 
+  if (has(['NOT_FOUND']) || hasStatus('404|410')) return S.current.vodErrorResourceNotFound;
+  if (hasStatus('401|403')) return S.current.vodErrorLoginRequired;
+  if (hasStatus('429')) return S.current.vodErrorRateLimited;
+  if (hasStatus('5\\d\\d')) return S.current.vodErrorServer;
   // 超时先于网络：Dio 超时文案里也带 connection 字样。
   if (has(['TIMEOUT', 'timed out', 'timeout', '超时'])) return S.current.vodSourceTimeout;
-  if (has(['AUTH_REQUIRED', 'UNAUTHORIZED', 'FORBIDDEN', '401', '403', 'unauthorized', 'forbidden', '需要登录', '请先登录', '登录失效', '未登录'])) {
+  if (has(['AUTH_REQUIRED', 'UNAUTHORIZED', 'FORBIDDEN', 'unauthorized', 'forbidden', '需要登录', '请先登录', '登录失效', '未登录'])) {
     return S.current.vodErrorLoginRequired;
   }
-  if (has(['RATE_LIMIT', '429', 'too many requests', '请求过于频繁', '访问频繁'])) return S.current.vodErrorRateLimited;
+  if (has(['RATE_LIMIT', 'too many requests', '请求过于频繁', '访问频繁'])) return S.current.vodErrorRateLimited;
   if (has([
     'UPSTREAM_CHANGED',
     'PARSE',
@@ -1356,10 +1363,10 @@ String vodFriendlyError(Object error) {
   if (has(['订阅内容不是有效', '没有可用源', '请输入 http', 'invalid subscription', 'no available source'])) {
     return S.current.vodErrorInvalidSubscription;
   }
-  if (has(['NOT_FOUND', '404', '410', 'not found', '已失效', '不存在', '已被删除', '源加载失败', '插件加载失败', '插件初始化失败', '插件缺少', '插件 meta', 'load_failed'])) {
+  if (has(['SOURCE_UNAVAILABLE', 'not found', '已失效', '不存在', '已被删除', '源加载失败', '插件加载失败', '插件初始化失败', '插件缺少', '插件 meta', 'load_failed'])) {
     return S.current.vodErrorSourceUnavailable;
   }
-  if (has(['UPSTREAM_ERROR', '500', '502', '503', '504', 'bad gateway', 'service unavailable', '服务器响应异常', '上游'])) {
+  if (has(['UPSTREAM_ERROR', 'bad gateway', 'service unavailable', '服务器响应异常', '上游'])) {
     return S.current.vodErrorServer;
   }
   if (has([

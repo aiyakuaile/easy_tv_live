@@ -296,6 +296,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("This content or format isn't supported. Try another line or source."),
     "vodErrorNoPlayable": MessageLookupByLibrary.simpleMessage("No playable address available"),
     "vodErrorInvalidSubscription": MessageLookupByLibrary.simpleMessage("Invalid subscription. Check the link and try again."),
+    "vodErrorResourceNotFound": MessageLookupByLibrary.simpleMessage("This resource no longer exists. Try another source."),
     "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage(
       "This source is unavailable right now. Try again later or switch sources.",
     ),

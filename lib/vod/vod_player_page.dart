@@ -13,6 +13,7 @@ import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart' show VodSourceSession;
 import '../util/env_util.dart';
+import '../util/http_error.dart';
 import '../util/log_util.dart';
 import '../util/player_kernel_util.dart';
 import 'media_proxy.dart';
@@ -346,6 +347,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 播放失败只展示分类文案；内核、原始报错、流地址等详情只进日志。
   /// 分类兜底（加载失败）换成播放语境文案，其余分类（网络/超时/格式等）沿用。
   String _playbackFriendlyError(Object error) {
+    // 上游明确回了状态码就按状态码定性：404 资源不存在、403 无权限、
+    // 5xx 服务异常，不被播放器笼统的 Source error 盖成网络/播放失败。
+    final upstream = httpStatusFriendlyError(_proxy.lastUpstreamStatus);
+    if (upstream != null) return upstream;
     final friendly = vodFriendlyError(error);
     return friendly == S.current.vodLoadFailedRetry ? S.current.vodErrorPlaybackRetry : friendly;
   }

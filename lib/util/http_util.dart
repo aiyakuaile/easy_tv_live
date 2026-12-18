@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:easy_tv_live/util/github_proxy.dart';
+import 'package:easy_tv_live/util/http_error.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
@@ -96,6 +97,27 @@ class HttpUtil {
     }
   }
 
+  /// 同 [getRequest] 但失败抛 [DioException]（不弹提示、不吞状态码），
+  /// 调用方按状态码分类：404 资源不存在、403 无权限、5xx 服务异常，
+  /// 不要一律按网络错误处理。
+  Future<T?> getRequestStrict<T>(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
+    bool Function(dynamic data)? validator,
+  }) {
+    return _getWithRoutes<T>(
+      path,
+      queryParameters: queryParameters,
+      options: options,
+      cancelToken: cancelToken,
+      onReceiveProgress: onReceiveProgress,
+      validator: validator,
+    );
+  }
+
   Future<T?> _getWithRoutes<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
@@ -160,9 +182,7 @@ class HttpUtil {
   /// 手动选了代理才走代理），失败不自动换线；.part 断点保留，
   /// 用户重试时用 Range 续下，不从头再来。
   Future<int?> downloadFile(String url, String savePath, {ValueChanged<double>? progressCallback}) async {
-    final candidate = GithubProxy.isGithubUrl(url)
-        ? GithubProxy.candidateFor(url)
-        : ProxyCandidate(GithubProxy.directRoute, url);
+    final candidate = GithubProxy.isGithubUrl(url) ? GithubProxy.candidateFor(url) : ProxyCandidate(GithubProxy.directRoute, url);
     // 断点续下写 .part 文件，全部完成才改名到目标路径，
     // 避免残文件被当成完整字体/APK 直接使用。
     final partPath = '$savePath.part';
@@ -262,7 +282,9 @@ void formatError(DioException e, bool isShowLoading) {
   } else if (e.type == DioExceptionType.receiveTimeout) {
     AppToast.show(S.current.netReceiveTimeout);
   } else if (e.type == DioExceptionType.badResponse) {
-    AppToast.error(S.current.vodErrorServer);
+    // 按状态码定性：404 资源不存在、403 无权限、5xx 服务异常，
+    // 不能一律报服务异常，更不能报网络错误。
+    AppToast.error(dioErrorClassification(e).message);
   } else if (e.type == DioExceptionType.cancel) {
     AppToast.show(S.current.netCancel);
   } else {

@@ -15,6 +15,7 @@ import 'package:sp_util/sp_util.dart';
 
 import '../generated/l10n.dart';
 import '../util/app_version.dart';
+import '../util/http_error.dart';
 import '../util/log_util.dart';
 import 'plugin_models.dart';
 
@@ -670,7 +671,13 @@ class _HostBridge {
           try {
             data = jsonDecode(utf8.decode(bytes, allowMalformed: true));
           } catch (_) {
-            throw PluginCallException('UPSTREAM_CHANGED', S.current.responseNotValidJson);
+            // 非 2xx（如 404 的 HTML 页）不是解析问题：把原文和状态码
+            // 交回插件判断，不冒充 UPSTREAM_CHANGED 更不冒充网络错误。
+            final status = response.statusCode ?? 0;
+            if (status >= 200 && status < 300) {
+              throw PluginCallException('UPSTREAM_CHANGED', S.current.responseNotValidJson);
+            }
+            data = utf8.decode(bytes, allowMalformed: true);
           }
         } else {
           data = utf8.decode(bytes, allowMalformed: true);
@@ -694,12 +701,14 @@ class _HostBridge {
         }
       }
     }
-    final type = lastError?.type;
-    if (type == DioExceptionType.connectionTimeout || type == DioExceptionType.receiveTimeout || type == DioExceptionType.sendTimeout) {
-      throw PluginCallException('TIMEOUT', S.current.netSendTimeout);
-    }
     LogUtil.v('插件网络请求失败详情: ${lastError?.message}');
-    throw PluginCallException('NETWORK', S.current.vodNetworkError);
+    if (lastError == null) {
+      throw PluginCallException('NETWORK', S.current.vodNetworkError);
+    }
+    // 按状态码/类型定性：404 资源不存在、403 无权限、5xx 服务异常、
+    // 超时单独一类，只有连接失败才是网络错误。
+    final classified = dioErrorClassification(lastError);
+    throw PluginCallException(classified.code, classified.message);
   }
 
   // ---- storage（按插件 id 隔离，sp_util 持久化） ----
