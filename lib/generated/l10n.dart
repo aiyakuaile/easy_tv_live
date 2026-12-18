@@ -703,7 +703,7 @@ class S {
   }
 
   /// `回到顶部`
-String get vodErrorLoginRequired {
+  String get vodErrorLoginRequired {
     return Intl.message('该源需要登录或暂无访问权限', name: 'vodErrorLoginRequired', desc: '', args: []);
   }
 
@@ -1199,15 +1199,7 @@ String get vodErrorLoginRequired {
   }
 
   String get setRemoteConfigDesc {
-    return Intl.message('通过远程链接导入配置，添加后将自动获取并应用最新配置。', name: 'setRemoteConfigDesc', desc: '', args: []);
-  }
-
-  String get setRemoteConfigAdd {
-    return Intl.message('添加', name: 'setRemoteConfigAdd', desc: '', args: []);
-  }
-
-  String get setRemoteConfigEnabled {
-    return Intl.message('已启用', name: 'setRemoteConfigEnabled', desc: '', args: []);
+    return Intl.message('通过远程链接导入配置，应用后将自动获取最新配置并覆盖应用内设置。', name: 'setRemoteConfigDesc', desc: '', args: []);
   }
 
   String get setRemoteConfigScanPush {

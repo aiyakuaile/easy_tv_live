@@ -152,7 +152,6 @@ class _SettingRemoteState extends State<SettingRemote> {
   }
 
   Widget _buildMainCard(ThemeProvider themeProvider, {required bool compact}) {
-    final link = themeProvider.remoteControlLink ?? '';
     final input = TextField(
       controller: _controller,
       canRequestFocus: !EnvUtil.isTV(),
@@ -193,14 +192,34 @@ class _SettingRemoteState extends State<SettingRemote> {
         foregroundColor: Colors.white,
         disabledBackgroundColor: AppTheme.bright.withValues(alpha: 0.45),
         disabledForegroundColor: Colors.white70,
-        minimumSize: const Size(128, 54),
+        minimumSize: const Size(0, 54),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
       icon: _applying
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
-          : const Icon(Icons.add, size: 20),
-      label: Text(S.current.setRemoteConfigAdd),
+          : const Icon(Icons.check_circle_outline, size: 20),
+      label: Text(S.current.setApplyRemoteConfig),
+    );
+    final deleteButton = OutlinedButton.icon(
+      onPressed: _applying
+          ? null
+          : () {
+              themeProvider.setRemoteControlLink('');
+              _controller.text = '';
+            },
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.white70,
+        disabledForegroundColor: Colors.white38,
+        minimumSize: const Size(0, 54),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      icon: const Icon(Icons.delete_outline, size: 20),
+      label: Text(S.current.setDeleteRemoteConfig),
     );
 
     return Container(
@@ -245,69 +264,10 @@ class _SettingRemoteState extends State<SettingRemote> {
             ),
           ],
           const Gap(22),
-          if (compact)
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [input, const Gap(14), applyButton])
-          else
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: input),
-                const Gap(14),
-                applyButton,
-              ],
-            ),
-          if (link.isNotEmpty) ...[
-            const Gap(22),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.03),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Row(
-                children: [
-                  _iconBadge(Icons.link, size: 40),
-                  const Gap(14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          link,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 15, color: Colors.white),
-                        ),
-                        const Gap(4),
-                        Text(S.current.setRemoteConfigAddress, style: const TextStyle(fontSize: 12.5, color: Colors.white38)),
-                      ],
-                    ),
-                  ),
-                  const Gap(12),
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(color: AppTheme.accent, shape: BoxShape.circle),
-                  ),
-                  const Gap(7),
-                  Text(
-                    S.current.setRemoteConfigEnabled,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.accent),
-                  ),
-                  const Gap(6),
-                  IconButton(
-                    tooltip: S.current.setDeleteRemoteConfig,
-                    onPressed: () {
-                      themeProvider.setRemoteControlLink('');
-                      _controller.text = '';
-                    },
-                    icon: const Icon(Icons.delete_outline, size: 21, color: Colors.white54),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          // 远程配置只有一个链接，就在输入框里；按钮在输入框下面。
+          input,
+          const Gap(18),
+          Wrap(spacing: 14, runSpacing: 12, children: [applyButton, if (themeProvider.isOpenRemoteControl) deleteButton]),
         ],
       ),
     );

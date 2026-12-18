@@ -224,9 +224,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "setRemoteConfigScanTip": MessageLookupByLibrary.simpleMessage(
       "Scan the QR code below with your phone to push the remote config address",
     ),
-    "setRemoteConfigDesc": MessageLookupByLibrary.simpleMessage("Import settings from a remote link. The latest config is fetched and applied after adding."),
-    "setRemoteConfigAdd": MessageLookupByLibrary.simpleMessage("Add"),
-    "setRemoteConfigEnabled": MessageLookupByLibrary.simpleMessage("Enabled"),
+    "setRemoteConfigDesc": MessageLookupByLibrary.simpleMessage(
+      "Import settings from a remote link. Applying it fetches the latest config and overrides in-app settings.",
+    ),
     "setRemoteConfigScanPush": MessageLookupByLibrary.simpleMessage("Push from Phone"),
     "setScan": MessageLookupByLibrary.simpleMessage("Scan"),
     "setFlashlight": MessageLookupByLibrary.simpleMessage("Flashlight"),
@@ -301,7 +301,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("This content or format isn't supported. Try another line or source."),
     "vodErrorNoPlayable": MessageLookupByLibrary.simpleMessage("No playable address available"),
     "vodErrorInvalidSubscription": MessageLookupByLibrary.simpleMessage("Invalid subscription. Check the link and try again."),
-    "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage("This source is unavailable right now. Try again later or switch sources."),
+    "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage(
+      "This source is unavailable right now. Try again later or switch sources.",
+    ),
     "vodErrorServer": MessageLookupByLibrary.simpleMessage("The source service returned an error. Please try again later."),
     "vodErrorPlaybackRetry": MessageLookupByLibrary.simpleMessage("Playback failed. Try another line or try again later."),
     "vodBackToTop": MessageLookupByLibrary.simpleMessage("Back to Top"),
