@@ -31,7 +31,7 @@ import '../provider/theme_provider.dart';
 /// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏返回栏固定
 ///   （右侧扫一扫 / GitHub 主页图标），无 logo 头部；赞赏/订阅管理/字体/
 ///   远程配置与分组导航同在一个滚动列表、同一套条目样式；右栏显示选中组，
-///   选中上述入口时右栏内嵌对应页
+///   桌面端默认选中左栏第一项「赞赏榜」，选中上述入口时右栏内嵌对应页
 ///   （不 push 新页，返回或再选分组切回），导航聚焦即预览切换；TV 遥控左右在
 ///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
 ///   双栏整体限宽居中，大屏两侧留白，不整屏铺满；
@@ -63,7 +63,14 @@ class _SettingPageState extends State<SettingPage> {
   /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体/远程配置）；
   /// null 表示右栏显示选中分组。选中入口不 push 新页，右栏直接切换，
   /// 返回或再选分组切回分组内容。
-  _SidePage? _sidePage;
+  /// 桌面端默认选中左栏第一项「赞赏榜」，不落到第一个分组「外观」；
+  /// TV / 手机横屏仍默认第一个分组（TV 初始焦点也在该分组）。
+  _SidePage? _sidePage = (!EnvUtil.isMobile && !EnvUtil.isTV()) ? _SidePage.donate : null;
+
+  /// 当前内嵌页是否为进入设置时的默认选中（桌面默认赞赏榜）：
+  /// 默认页按返回直接退出设置，不先切回分组；用户主动选中的入口页
+  /// 仍按原行为返回先切回分组内容。
+  bool _sidePageIsDefault = !EnvUtil.isMobile && !EnvUtil.isTV();
 
   /// 左栏分组导航自己的滚动控制器：只有导航列表滚动，
   /// 返回栏在滚动区之外固定，不随导航滚动。
@@ -80,12 +87,16 @@ class _SettingPageState extends State<SettingPage> {
     setState(() {
       _selectedGroupIndex = index;
       _sidePage = null;
+      _sidePageIsDefault = false;
     });
   }
 
   void _selectSidePage(_SidePage page) {
     if (_sidePage == page) return;
-    setState(() => _sidePage = page);
+    setState(() {
+      _sidePage = page;
+      _sidePageIsDefault = false;
+    });
   }
 
   @override
@@ -138,10 +149,13 @@ class _SettingPageState extends State<SettingPage> {
     }
 
     return PopScope(
-      // 右栏内嵌入口页时，返回先切回分组内容，再按返回才退出设置。
-      canPop: _sidePage == null,
+      // 右栏内嵌入口页时，返回先切回分组内容，再按返回才退出设置；
+      // 桌面默认选中的赞赏榜是设置首页，返回直接退出。
+      canPop: _sidePage == null || _sidePageIsDefault,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _sidePage != null) setState(() => _sidePage = null);
+        if (!didPop && _sidePage != null && !_sidePageIsDefault) {
+          setState(() => _sidePage = null);
+        }
       },
       child: Scaffold(
         // 与右栏同底色：限宽居中后大屏两侧留白与内容区无色差断层。
@@ -664,7 +678,8 @@ class _SettingPageState extends State<SettingPage> {
     final button = AppFocusable(
       semanticLabel: S.current.setBack,
       onSelect: () {
-        if (_sidePage != null) {
+        // 默认选中的赞赏榜按返回直接退出设置；主动选中的入口页先切回分组。
+        if (_sidePage != null && !_sidePageIsDefault) {
           setState(() => _sidePage = null);
         } else {
           Navigator.of(context).maybePop();
