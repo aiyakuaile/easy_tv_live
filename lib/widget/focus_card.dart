@@ -147,7 +147,7 @@ class _FocusCardState extends State<FocusCard> {
                                 hintText: S.current.addFiledHintText,
                                 hintStyle: const TextStyle(color: Colors.white70),
                                 enabledBorder: OutlineInputBorder(
-                                  borderSide: const BorderSide(color: Colors.white30),
+                                  borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.35)),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 focusedBorder: OutlineInputBorder(

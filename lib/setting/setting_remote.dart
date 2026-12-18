@@ -161,11 +161,11 @@ class _SettingRemoteState extends State<SettingRemote> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
@@ -210,7 +210,7 @@ class _SettingRemoteState extends State<SettingRemote> {
         disabledForegroundColor: Colors.white38,
         minimumSize: const Size(0, 50),
         padding: const EdgeInsets.symmetric(horizontal: 24),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
+        side: BorderSide(color: AppTheme.accent.withValues(alpha: 0.45)),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
         // 从主题 labelLarge 派生，保持 inherit:false 与按钮默认样式一致，
         // 避免样式切换插值时 inherit 不一致报错（见 subscribe_page）。

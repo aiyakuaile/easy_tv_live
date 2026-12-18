@@ -857,7 +857,8 @@ class VodChip extends StatelessWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: focused ? Colors.white : Colors.transparent, width: 2),
+            // 边框只给 TV 遥控焦点（主题色）；桌面悬停无边框，只放大+微光+淡底。
+            border: Border.all(color: focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
             boxShadow: focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.45), blurRadius: 18)] : null,
           ),
           child: Row(

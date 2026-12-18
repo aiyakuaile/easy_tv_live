@@ -261,10 +261,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                     const Spacer(),
                     IconButton(
                       tooltip: S.current.openSettings,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black87,
-                        side: const BorderSide(color: Colors.white),
-                      ),
+                      style: IconButton.styleFrom(backgroundColor: Colors.black87),
                       icon: const Icon(Icons.settings, color: Colors.white),
                       onPressed: () async {
                         widget.controller?.pause();
@@ -280,10 +277,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                     const SizedBox(width: 12),
                     IconButton(
                       tooltip: S.current.tipChannelList,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black87,
-                        side: const BorderSide(color: Colors.white),
-                      ),
+                      style: IconButton.styleFrom(backgroundColor: Colors.black87),
                       icon: const Icon(Icons.list_alt, color: Colors.white),
                       onPressed: () {
                         setState(() {
@@ -295,10 +289,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                     const SizedBox(width: 12),
                     IconButton(
                       tooltip: S.current.tipChangeLine,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black87,
-                        side: const BorderSide(color: Colors.white),
-                      ),
+                      style: IconButton.styleFrom(backgroundColor: Colors.black87),
                       icon: const Icon(Icons.legend_toggle, color: Colors.white),
                       onPressed: () {
                         setState(() {
@@ -314,10 +305,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                         onPressed: () async {
                           SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
                         },
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black87,
-                          side: const BorderSide(color: Colors.white),
-                        ),
+                        style: IconButton.styleFrom(backgroundColor: Colors.black87),
                         icon: const Icon(Icons.screen_rotation, color: Colors.white),
                       ),
                     if (!EnvUtil.isMobile) const SizedBox(width: 12),
@@ -328,10 +316,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                           LogUtil.v('isFullScreen:::::$_isFullScreen');
                           _window?.isFullScreen = !_isFullScreen;
                         },
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black87,
-                          side: const BorderSide(color: Colors.white),
-                        ),
+                        style: IconButton.styleFrom(backgroundColor: Colors.black87),
                         icon: Icon(_isFullScreen ? Icons.close_fullscreen : Icons.fit_screen_outlined, color: Colors.white),
                       ),
                   ],

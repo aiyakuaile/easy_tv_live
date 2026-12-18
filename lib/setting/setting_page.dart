@@ -431,7 +431,7 @@ class _SettingPageState extends State<SettingPage> {
               child: Container(
                 decoration: const BoxDecoration(
                   color: Color(0xFF11151B),
-                  border: Border(right: BorderSide(color: Color(0x14FFFFFF))),
+                  border: Border(right: BorderSide(color: Color(0xFF232830))),
                 ),
                 child: _buildSideNavigation(
                   groups,
@@ -637,7 +637,7 @@ class _SettingPageState extends State<SettingPage> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             mainAxisSize: iconOnly ? MainAxisSize.min : MainAxisSize.max,
@@ -691,7 +691,7 @@ class _SettingPageState extends State<SettingPage> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Center(child: _ScanIcon(size: 22, color: focused ? AppTheme.accent : Colors.white)),
         ),
@@ -725,7 +725,7 @@ class _SettingPageState extends State<SettingPage> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Center(child: _GithubIcon(size: 21, color: focused ? AppTheme.accent : Colors.white)),
         ),
@@ -1122,7 +1122,7 @@ class _SideNavItem extends StatelessWidget {
                 ? AppTheme.accent.withValues(alpha: 0.14)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -1215,12 +1215,12 @@ class _SettingGroupCard extends StatelessWidget {
     final content = Column(
       children: [
         for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
+          if (i > 0) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0xFF232830)),
           // 首行是右栏区域入口：左栏右移落到这里。
           _SettingRowView(row: rows[i], remoteFocus: remoteFocus, entry: i == 0),
         ],
         if (group.footer != null) ...[
-          if (rows.isNotEmpty) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
+          if (rows.isNotEmpty) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0xFF232830)),
           group.footer!,
         ],
       ],
@@ -1280,7 +1280,7 @@ class _SettingRowViewState extends State<_SettingRowView> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -1423,7 +1423,7 @@ class _OptionRow extends StatelessWidget {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -1467,7 +1467,7 @@ class _OptionRow extends StatelessWidget {
   }
 }
 
-/// 主题色选择：色点一排横向滚动（不换行），选中打勾 + 白描边；
+/// 主题色选择：色点一排横向滚动（不换行），选中打勾（无白描边）；
 /// 横屏/安卓 TV 每点可遥控聚焦，左右移动跟随滚动，确认即切换并持久化
 /// （整应用即时跟随，不用重启），竖屏点按。选中项自动滚到可见区。
 class _ThemeColorPicker extends StatefulWidget {
@@ -1612,8 +1612,8 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
   }
 }
 
-/// 单个主题色点：实心档填充（白勾可读），选中白描边+打勾，
-/// 遥控聚焦时白圈放大，和设置行焦点语言一致。
+/// 单个主题色点：实心档填充（白勾可读），选中打勾；
+/// TV 遥控聚焦主题色圈+放大，桌面悬停无边框只放大+光晕。
 /// 描边宽度恒定、内圈尺寸恒定，选中/聚焦只动画颜色与光晕：
 /// 旧写法动画描边宽度（1→2.5→3）会让内圈直径随之变化，
 /// 活动边界在动画中一闪一闪。
@@ -1657,7 +1657,7 @@ class _ThemeColorDot extends StatelessWidget {
                 curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: focused || selected ? Colors.white : Colors.transparent, width: 2.5),
+                  border: Border.all(color: focused && remoteFocus ? AppTheme.accent : Colors.transparent, width: 2.5),
                   boxShadow: focused ? [BoxShadow(color: color.accent.withValues(alpha: 0.55), blurRadius: 14)] : null,
                 ),
               ),

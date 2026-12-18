@@ -635,7 +635,7 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
 /// 右入口（首页/分类/直播）+ 搜索 + 设置，内容区全宽。
 /// 小横屏入口只显图标保 Tab 区宽度；平板/TV 图标+文字。
 /// 全部可遥控聚焦：左右在顶栏内移动，下键进内容、上键回顶栏
-/// （dpad 空间导航），焦点样式与海报卡一致（白框+主题色光晕）。
+/// （dpad 空间导航），焦点样式与海报卡一致（TV 主题色框+光晕，桌面悬停无框）。
 class _LandscapeTopBar extends StatelessWidget {
   final List<String> titles;
   final int selectedIndex;
@@ -739,7 +739,7 @@ class _LandscapeTopBar extends StatelessWidget {
   }
 }
 
-/// 顶栏入口按钮：图标（+文字），选中主题色下划线，聚焦白框放大。
+/// 顶栏入口按钮：图标（+文字），选中主题色下划线，TV 聚焦主题色框、桌面悬停无框放大。
 class _TopBarAction extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -758,6 +758,7 @@ class _TopBarAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final form = vodFormOf(context);
     final metrics = VodLandscapeMetrics.of(context);
     return Padding(
       padding: const EdgeInsets.only(left: 4),
@@ -779,7 +780,7 @@ class _TopBarAction extends StatelessWidget {
               decoration: BoxDecoration(
                 color: state.focused ? VodColors.surfaceHigh : Colors.transparent,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
+                border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
                 boxShadow: state.focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
               ),
               child: Column(
@@ -2124,7 +2125,7 @@ class _PosterMenuOption extends StatelessWidget {
           decoration: BoxDecoration(
             color: state.focused ? VodColors.accent : VodColors.surfaceHigh,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
+            border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -3148,7 +3149,7 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
 /// 分类 Tab 条：单行文字 Tab + 主题色下划线。
 /// 横屏分类模式（方案二）它顶替源 Tab 占顶栏主位（[inTopBar]，
 /// 无自身底边框/高度随顶栏）；竖屏分类时在内容上方一行。
-/// 遥控聚焦白框+下划线，聚焦/选中自动滚到可视区。
+/// TV 遥控聚焦主题色框+下划线，桌面悬停无框，聚焦/选中自动滚到可视区。
 class _CategoryFilterBar extends StatelessWidget {
   final List<VodCategory> categories;
   final String? selectedId;
@@ -3209,7 +3210,7 @@ class _CategoryTab extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            border: Border.all(color: focused ? Colors.white : Colors.transparent, width: 2),
+            border: Border.all(color: focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
             borderRadius: BorderRadius.circular(10),
             color: focused ? VodColors.surfaceHigh : Colors.transparent,
           ),
@@ -3913,7 +3914,7 @@ class _SearchBackButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: state.focused ? VodColors.surfaceHigh : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
+            border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
             boxShadow: state.focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
           ),
           child: Icon(Icons.arrow_back, size: form.isTv ? 26 : 22, color: Colors.white),

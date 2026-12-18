@@ -95,7 +95,7 @@ class _AppreciateImage extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        border: Border.all(color: AppTheme.accent.withValues(alpha: 0.18)),
         boxShadow: flat ? null : [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.16), blurRadius: 28, spreadRadius: -6)],
       ),
       child: ClipRRect(
