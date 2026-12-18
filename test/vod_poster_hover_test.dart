@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('poster hover has no border, only scale and theme glow', (tester) async {
+  testWidgets('poster hover has no border or glow, only scale and lift up', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -38,9 +38,16 @@ void main() {
     final decoration = container.decoration! as BoxDecoration;
     // 桌面悬停无边框（TV 焦点框才保留主题色边框）。
     expect(decoration.border!.top.color, Colors.transparent);
-    // 主题色微光保留。
-    expect(decoration.boxShadow, isNotNull);
-    expect(decoration.boxShadow!.first.color, VodColors.accent.withValues(alpha: 0.5));
+    // 不加微光阴影。
+    expect(decoration.boxShadow, isNull);
+    // 只保留放大 + 向上位移（桌面大屏形态上移 8）。
+    final scale = tester.widget<AnimatedScale>(find.descendant(of: find.byType(VodFocusShell), matching: find.byType(AnimatedScale)));
+    expect(scale.scale, VodFocusShell.focusScale);
+    final transforms = tester
+        .widgetList<Transform>(find.descendant(of: find.byType(VodFocusShell), matching: find.byType(Transform)))
+        .where((t) => t.transform.getTranslation().y != 0);
+    expect(transforms, hasLength(1));
+    expect(transforms.first.transform.getTranslation().y, -8);
     expect(tester.takeException(), isNull);
   });
 }

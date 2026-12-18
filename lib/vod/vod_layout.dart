@@ -727,7 +727,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
                       child: form.isPortrait
                           ? card()
                           : Padding(
-                              padding: EdgeInsets.symmetric(horizontal: cardWidth * 0.05 / 2.1, vertical: railHeight * 0.05 / 2.1),
+                              padding: VodFocusShell.focusReserveInsets(width: cardWidth, height: railHeight, form: form),
                               child: card(),
                             ),
                     ),
@@ -767,7 +767,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
           itemBuilder: (context, index) => form.isPortrait
               ? card()
               : Padding(
-                  padding: EdgeInsets.symmetric(horizontal: cardWidth * 0.05 / 2.1, vertical: cellHeight * 0.05 / 2.1),
+                  padding: VodFocusShell.focusReserveInsets(width: cardWidth, height: cellHeight, form: form),
                   child: card(),
                 ),
         );
@@ -979,6 +979,25 @@ class VodFocusShell extends StatelessWidget {
     required this.child,
   });
 
+  /// 聚焦/悬停放大倍率（TV 遥控与桌面悬停一致）。
+  static const double focusScale = 1.05;
+
+  /// 聚焦/悬停时向上位移量：只放大 + 上移，不加微光阴影。
+  static double focusLift(VodForm form) => form.isTv ? 8.0 : 6.0;
+
+  /// 固定格子里为「放大 + 上移」预留的内缩：
+  /// 左右按放大反推；底部同旧内缩，顶部再多留上移量，
+  /// 放大上移后顶边正好落在格子边界内，不被视口/相邻格子裁剪。
+  /// 骨架屏共用同一计算，加载完成不跳动。
+  static EdgeInsets focusReserveInsets({required double width, required double height, required VodForm form}) {
+    final insetX = width.isFinite ? width * (focusScale - 1) / (focusScale + 1) : 0.0;
+    if (!height.isFinite) return EdgeInsets.symmetric(horizontal: insetX);
+    final insetBottom = height * (focusScale - 1) / (focusScale + 1);
+    // 顶边 = insetTop - (focusScale-1)/2 × 内容高 - 上移量 = 0 反推 insetTop。
+    final insetTop = (focusLift(form) + (focusScale - 1) / 2 * (height - insetBottom)) / (1 + (focusScale - 1) / 2);
+    return EdgeInsets.fromLTRB(insetX, insetTop, insetX, insetBottom);
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
@@ -996,39 +1015,43 @@ class VodFocusShell extends StatelessWidget {
       onSelect: onTap,
       onLongSelect: onLongPress,
       builder: (context, state, _) {
-        final scaled = AnimatedScale(
-          scale: state.pressed ? 0.97 : (state.focused ? 1.05 : 1.0),
-          duration: VodMotion.duration(context, const Duration(milliseconds: 210)),
+        final duration = VodMotion.duration(context, const Duration(milliseconds: 210));
+        // 动画只保留放大 + 向上位移，不加微光阴影；
+        // TV 遥控聚焦与桌面鼠标悬停一致（state.focused 两种含义同效）。
+        final scaled = TweenAnimationBuilder<double>(
+          tween: Tween(end: state.focused && !state.pressed ? -focusLift(form) : 0.0),
+          duration: duration,
           curve: VodMotion.curve,
-          child: GestureDetector(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: AnimatedContainer(
-              duration: VodMotion.duration(context, VodMotion.normal),
-              curve: VodMotion.curve,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(radius),
-                // 边框只给安卓 TV 遥控焦点（主题色，与光晕同色）；
-                // 桌面鼠标悬停不要边框，只保留放大 + 主题色微光。
-                // state.focused 在 TV 是遥控聚焦、桌面是悬停，靠形态区分。
-                border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2.5),
-                boxShadow: state.focused
-                    ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.5), blurRadius: 24, spreadRadius: 1)]
-                    : null,
+          builder: (context, lift, child) => Transform.translate(offset: Offset(0, lift), child: child),
+          child: AnimatedScale(
+            scale: state.pressed ? 0.97 : (state.focused ? focusScale : 1.0),
+            duration: duration,
+            curve: VodMotion.curve,
+            child: GestureDetector(
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: AnimatedContainer(
+                duration: VodMotion.duration(context, VodMotion.normal),
+                curve: VodMotion.curve,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  // 边框只给安卓 TV 遥控焦点（主题色）；
+                  // 桌面鼠标悬停不要边框，只放大 + 上移。
+                  // state.focused 在 TV 是遥控聚焦、桌面是悬停，靠形态区分。
+                  border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2.5),
+                ),
+                child: child,
               ),
-              child: child,
             ),
           ),
         );
         if (!reserveFocusScaleSpace) return scaled;
-        // 内缩量按 1.05 放大反推：(格子 - 2×内缩) × 1.05 = 格子，
-        // 放大后的描边正好落在格子边界内，不被固定空间裁掉。
+        // 内缩量按放大 + 上移反推，放大上移后正好落在格子边界内，
+        // 不被固定空间裁掉（见 focusReserveInsets）。
         return LayoutBuilder(
           builder: (context, constraints) {
-            final insetX = constraints.maxWidth.isFinite ? constraints.maxWidth * 0.05 / 2.1 : 0.0;
-            final insetY = constraints.maxHeight.isFinite ? constraints.maxHeight * 0.05 / 2.1 : 0.0;
             return Padding(
-              padding: EdgeInsets.symmetric(horizontal: insetX, vertical: insetY),
+              padding: focusReserveInsets(width: constraints.maxWidth, height: constraints.maxHeight, form: form),
               child: scaled,
             );
           },
