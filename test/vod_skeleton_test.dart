@@ -54,4 +54,16 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(bottommostBlock(tester), greaterThan(1000));
   });
+
+  // 回归：大屏骨架卡内缩预留放大空间后，可用高比
+  // 「海报 2:3 + 文字区」少约 2.2px，海报定高时 Column 底部溢出。
+  // 海报改 Expanded 吸收差值后，各尺寸栏目/网格骨架都不应溢出。
+  testWidgets('skeleton cards do not overflow bottom at large sizes', (tester) async {
+    for (final size in [const Size(1920, 1080), const Size(1691, 950), const Size(1280, 720), const Size(960, 540)]) {
+      for (final sectionRows in [true, false]) {
+        await pumpSkeleton(tester, sectionRows: sectionRows, size: size);
+        expect(tester.takeException(), isNull, reason: '$size sectionRows=$sectionRows');
+      }
+    }
+  });
 }

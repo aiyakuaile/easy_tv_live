@@ -312,8 +312,10 @@ class VodLandscapeMetrics {
   /// 内容区可用宽（顶栏布局内容全宽，只扣左右边距），网格/栏目行估算用。
   double get contentWidth => (screen.width - pagePadding * 2).clamp(200.0, double.infinity);
 
-  /// 卡片文字区高度（标题 + 副标题 + 间距），栏目行高/网格宽高比共用。
-  double get cardTextHeight => 7 + cardTitleSize * 1.25 + cardSubtitleSize * 1.3;
+  /// 卡片文字区高度（海报下间距 8 + 标题 + 副标题 + 底部留白 6），
+  /// 栏目行高/网格宽高比共用。标题左右各留 8 内边距，
+  /// 聚焦/悬停描边框住整卡时文字不紧贴框线。
+  double get cardTextHeight => 8 + cardTitleSize * 1.25 + cardSubtitleSize * 1.3 + 6;
 
   /// 海报网格列数：按内容宽与目标卡宽反推，钳制 3–8 列。
   int posterColumnsFor(double availableWidth) {
@@ -630,19 +632,36 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
     // 竖屏栏目卡 6 + 标题行 + 副标题行 ≈ 40），骨架行高才和
     // 真实栏目行/网格行对齐，加载完成不跳动。
     final textHeight = form.isPortrait ? 40.0 : metrics.cardTextHeight;
-    Widget card() => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AspectRatio(
-          aspectRatio: 2 / 3,
-          child: _block(radius: form.isPortrait ? 8 : 12),
-        ),
-        const SizedBox(height: 7),
-        _block(height: (textHeight - 11) * 0.55, radius: 4),
-        const SizedBox(height: 4),
-        FractionallySizedBox(widthFactor: 0.6, child: _block(height: (textHeight - 11) * 0.45, radius: 4)),
-      ],
-    );
+    Widget card() {
+      // 与真实海报卡同构：海报 Expanded 占满剩余高度，文字区定高。
+      // 大屏卡先内缩预留放大空间，内缩后可用高比「海报 2:3 + 文字区」
+      // 少约文字区的 5%（约 2.2px），海报若按 AspectRatio 定高，
+      // Column 就会底部溢出这 2.2px；Expanded 让海报吸收差值。
+      final gap = form.isPortrait ? 7.0 : 8.0;
+      final bottom = form.isPortrait ? 0.0 : 6.0;
+      final blockTotal = textHeight - gap - 4 - bottom;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: _block(radius: form.isPortrait ? 8 : 12)),
+          SizedBox(height: gap),
+          // 标题块左右内边距与真实卡标题一致（大屏各 8），不贴边。
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: form.isPortrait ? 0 : 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _block(height: blockTotal * 0.55, radius: 4),
+                const SizedBox(height: 4),
+                FractionallySizedBox(widthFactor: 0.6, child: _block(height: blockTotal * 0.45, radius: 4)),
+              ],
+            ),
+          ),
+          if (bottom > 0) SizedBox(height: bottom),
+        ],
+      );
+    }
+
     // 按内容区实际高度算要画几栏/几行，铺满整个内容区：
     // 固定 3 栏/2 行在大屏（桌面高窗、TV）下半屏是空的。
     // 多画一栏/一行让底部露半截，与真实列表可滚动的观感一致；
@@ -943,7 +962,10 @@ class VodFocusShell extends StatelessWidget {
               curve: VodMotion.curve,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(radius),
-                border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2.5),
+                // 边框只给安卓 TV 遥控焦点（主题色，与光晕同色）；
+                // 桌面鼠标悬停不要边框，只保留放大 + 主题色微光。
+                // state.focused 在 TV 是遥控聚焦、桌面是悬停，靠形态区分。
+                border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2.5),
                 boxShadow: state.focused
                     ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.5), blurRadius: 24, spreadRadius: 1)]
                     : null,

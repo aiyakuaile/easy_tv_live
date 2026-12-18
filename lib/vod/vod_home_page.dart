@@ -2350,20 +2350,30 @@ class VodPosterCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 7),
-          Text(
-            item.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: VodLandscapeMetrics.of(context).cardTitleSize, fontWeight: FontWeight.w500),
-          ),
-          if (item.cardSubtitle.isNotEmpty)
-            Text(
-              item.cardSubtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: VodLandscapeMetrics.of(context).cardSubtitleSize, color: VodColors.textSecondary),
+          const SizedBox(height: 8),
+          // 标题左右各留 8、底部留 6：悬停/聚焦描边框住整卡时，
+          // 剧名不紧贴框线。文字区总高与 metrics.cardTextHeight 对齐。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: VodLandscapeMetrics.of(context).cardTitleSize, height: 1.25, fontWeight: FontWeight.w500),
+                ),
+                if (item.cardSubtitle.isNotEmpty)
+                  Text(
+                    item.cardSubtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: VodLandscapeMetrics.of(context).cardSubtitleSize, height: 1.3, color: VodColors.textSecondary),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
