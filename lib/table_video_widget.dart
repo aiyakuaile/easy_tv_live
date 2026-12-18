@@ -6,7 +6,7 @@ import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:easy_tv_live/widget/volume_brightness_widget.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
+import 'package:easy_tv_live/widget/app_loading.dart';
 import 'package:video_player/video_player.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -171,7 +171,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                           },
                           child: const Icon(Icons.play_circle_outline, color: Colors.white, size: 50),
                         ),
-                      if (widget.isBuffering && !widget.drawerIsOpen) const SpinKitSpinningLines(color: Colors.white),
+                      if (widget.isBuffering && !widget.drawerIsOpen) const AppLoadingIndicator(size: 48),
                     ],
                   )
                 : VideoHoldBg(toastString: widget.drawerIsOpen ? '' : widget.toastString),

@@ -1,10 +1,9 @@
 import 'package:easy_tv_live/util/bing_util.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
-import '../util/app_theme.dart';
+import 'app_loading.dart';
 import '../provider/theme_provider.dart';
 
 /// 视频未播放/加载中的背景：复古电视横版占位图铺满 + 压暗，
@@ -57,7 +56,7 @@ class VideoHoldBg extends StatelessWidget {
       },
       child: Column(
         children: [
-          SpinKitSpinningLines(color: toastString == '' ? Colors.transparent : AppTheme.bright, size: 40),
+          if (toastString != '') const AppLoadingIndicator(size: 44) else const SizedBox(height: 44),
           const Spacer(),
           FittedBox(
             child: Padding(

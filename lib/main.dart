@@ -15,7 +15,6 @@ import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:easy_tv_live/util/player_kernel_util.dart';
 import 'package:easy_tv_live/util/system_ui_util.dart';
 import 'package:material_ui/material_ui.dart';
@@ -86,18 +85,7 @@ class MyApp extends StatelessWidget {
         if (fontFamily == 'system') {
           fontFamily = null;
         }
-        // EasyLoading 只剩 loading 转圈，样式跟深色主题走；
-        // Toast 统一走 AppToast。主题切换重建时同步刷新。
-        EasyLoading.instance
-          ..loadingStyle = EasyLoadingStyle.custom
-          ..backgroundColor = const Color(0xFF1F242D)
-          ..indicatorColor = AppTheme.accent
-          ..textColor = Colors.white
-          ..radius = 16
-          ..fontSize = EnvUtil.isTV() ? 19 : 15
-          ..indicatorSize = EnvUtil.isTV() ? 52 : 40
-          ..maskType = EasyLoadingMaskType.none
-          ..userInteractions = false;
+        // 全局 loading 走 AppLoading、Toast 走 AppToast，样式统一。
         return MaterialApp(
           navigatorKey: AppToast.navigatorKey,
           navigatorObservers: [homeCoverObserver],
@@ -171,7 +159,7 @@ class MyApp extends StatelessWidget {
             );
             final content = MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
-              child: FlutterEasyLoading(child: child),
+              child: child ?? const SizedBox.shrink(),
             );
             return LandscapeImmersive(
               child: EnvUtil.isTV()

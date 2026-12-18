@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../generated/l10n.dart';
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
+import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
 
+export '../widget/app_loading.dart';
 export '../widget/app_toast.dart' show AppToastKind;
 import 'episode_groups.dart';
 
@@ -560,10 +562,10 @@ class VodPlaceholderImage extends StatelessWidget {
   }
 }
 
-/// 骨架屏：海报形状的占位块 + 一道微光斜扫过（shimmer）。
-/// 闪光只做一层 ShaderMask 渐变位移，占位块本身静态，
-/// 不逐块动画，低端盒子也流畅；系统减少动画时完全静态。
-class VodSkeleton extends StatefulWidget {
+/// 骨架屏：海报形状的占位块 + 统一微光斜扫（AppShimmer）。
+/// 占位块本身静态，不逐块动画，低端盒子也流畅；
+/// 系统减少动画时完全静态。
+class VodSkeleton extends StatelessWidget {
   /// 竖屏首页栏目行骨架（标题条 + 一行海报），false 为海报网格骨架。
   final bool sectionRows;
 
@@ -572,19 +574,6 @@ class VodSkeleton extends StatefulWidget {
   /// 顶栏主位，内容区不占位。
   final bool categoryBar;
   const VodSkeleton({super.key, this.sectionRows = false, this.categoryBar = false});
-
-  @override
-  State<VodSkeleton> createState() => _VodSkeletonState();
-}
-
-class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
 
   Widget _block({double? width, double? height, double radius = 8, Widget? child}) {
     return Container(
@@ -600,38 +589,9 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
     );
   }
 
-  /// 微光扫过：渐变带从左上斜扫到右下，只提亮占位块本身
-  /// （srcATop 不染背景空隙），亮度低不刺眼，扫完停顿再下一轮。
-  Widget _shimmer(Widget child) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        // 前 70% 时间扫过，后 30% 停顿，避免一直闪。
-        final t = (_controller.value / 0.7).clamp(0.0, 1.0);
-        final x = -1.2 + t * 2.4;
-        return ShaderMask(
-          blendMode: BlendMode.srcATop,
-          shaderCallback: (rect) => LinearGradient(
-            begin: Alignment(x - 0.55, -0.35),
-            end: Alignment(x + 0.55, 0.35),
-            colors: [Colors.white.withValues(alpha: 0), Colors.white.withValues(alpha: 0.13), Colors.white.withValues(alpha: 0)],
-          ).createShader(rect),
-          child: child,
-        );
-      },
-      child: child,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    final reduced = VodMotion.reduced(context);
-    if (reduced) {
-      if (_controller.isAnimating) _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
-    }
     final metrics = VodLandscapeMetrics.of(context);
     // 卡片文字区与真实卡片同高（大屏 metrics.cardTextHeight，
     // 竖屏栏目卡 6 + 标题行 + 副标题行 ≈ 40），骨架行高才和
@@ -672,7 +632,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
     // 固定 3 栏/2 行在大屏（桌面高窗、TV）下半屏是空的。
     // 多画一栏/一行让底部露半截，与真实列表可滚动的观感一致；
     // 高度无界时（不应发生）退回旧的固定数量。
-    if (widget.sectionRows) {
+    if (sectionRows) {
       // 与真实栏目行同形：边距/标题高/标题到行距/卡宽/行高
       // 全部对齐 _HomeSectionsView 大屏与竖屏两套真实排布。
       final pad = form.isPortrait ? 12.0 : metrics.pagePadding;
@@ -737,7 +697,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
               ],
             ],
           );
-          return reduced ? list : RepaintBoundary(child: _shimmer(list));
+          return AppShimmer(child: list);
         },
       );
     }
@@ -773,7 +733,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
         );
         // 分类页竖屏：网格上方预留真实分类条同高（48 + 底边框）占位，
         // Tab 块与真实文字 Tab 同排布，数据回来不跳动。
-        final Widget content = widget.categoryBar && form.isPortrait
+        final Widget content = categoryBar && form.isPortrait
             ? Column(
                 children: [
                   Container(
@@ -810,7 +770,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
                 ],
               )
             : grid;
-        return reduced ? content : RepaintBoundary(child: _shimmer(content));
+        return AppShimmer(child: content);
       },
     );
   }

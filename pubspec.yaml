@@ -33,7 +33,6 @@ dependencies:
 
   fvp: ^0.40.0
   video_player: ^2.14.1
-  flutter_easyloading_plus: ^3.2.0
   wakelock_plus: ^1.8.2
   flutter_spinkit: ^5.2.2
   dio: ^5.11.1

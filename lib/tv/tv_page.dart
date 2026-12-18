@@ -11,7 +11,7 @@ import 'package:easy_tv_live/widget/date_position_widget.dart';
 import 'package:easy_tv_live/widget/empty_page.dart';
 import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
+import 'package:easy_tv_live/widget/app_loading.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
@@ -276,7 +276,7 @@ class _TvPageState extends State<TvPage> {
                                   )
                                 : VideoHoldBg(toastString: _drawerIsOpen ? '' : widget.toastString),
                             if (_drawerIsOpen) const DatePositionWidget(),
-                            if (widget.isBuffering && !_drawerIsOpen) const SpinKitSpinningLines(color: Colors.white),
+                            if (widget.isBuffering && !_drawerIsOpen) const AppLoadingIndicator(size: 56),
                             ValueListenableBuilder<String>(
                               valueListenable: _digitSelValue,
                               builder: (BuildContext context, String value, Widget? child) {

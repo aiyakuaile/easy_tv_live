@@ -1159,10 +1159,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                       border: Border.all(color: VodColors.accent.withValues(alpha: 0.35)),
                     ),
                     child: buffering
-                        ? Padding(
-                            padding: const EdgeInsets.all(22),
-                            child: CircularProgressIndicator(color: VodColors.brandRedBright, strokeWidth: 3.5),
-                          )
+                        ? Center(child: AppLoadingIndicator(size: form.isTv ? 52 : 40, strokeWidth: 3.5))
                         : Icon(Icons.play_arrow, size: form.isTv ? 52 : 42, color: VodColors.cream),
                   ),
                 ),
@@ -1332,15 +1329,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: spinnerSize,
-                height: spinnerSize,
-                child: CircularProgressIndicator(
-                  color: VodColors.brandRedBright,
-                  strokeWidth: 3,
-                  backgroundColor: Colors.white.withValues(alpha: 0.10),
-                ),
-              ),
+              AppLoadingIndicator(size: spinnerSize, strokeWidth: 3),
               const SizedBox(height: 18),
               Text(
                 S.current.loading,
@@ -1484,13 +1473,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     const SizedBox(height: 10),
                     SizedBox(
                       width: 160,
-                      child: LinearProgressIndicator(
-                        value: _hudValue!.clamp(0.0, 1.0),
-                        minHeight: 4,
-                        backgroundColor: Colors.white24,
-                        color: VodColors.brandRedBright,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
+                      child: AppLoadingBar(value: _hudValue!.clamp(0.0, 1.0), height: 4, trackColor: Colors.white24),
                     ),
                   ],
                 ],

@@ -7,9 +7,9 @@ import 'package:easy_tv_live/util/github_proxy.dart';
 import 'package:easy_tv_live/util/http_error.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 
 import '../generated/l10n.dart';
+import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
 
 class HttpUtil {
@@ -37,7 +37,7 @@ class HttpUtil {
     bool isShowLoading = true,
   }) async {
     LogUtil.v('PostRequest::::::$path');
-    if (isShowLoading) EasyLoading.show();
+    if (isShowLoading) AppLoading.show();
     try {
       final response = await _dio.post<T>(
         path,
@@ -56,7 +56,7 @@ class HttpUtil {
       if (isShowLoading) AppToast.error(S.current.vodNetworkError);
       return null;
     } finally {
-      if (isShowLoading) EasyLoading.dismiss();
+      if (isShowLoading) AppLoading.dismiss();
     }
   }
 
@@ -73,7 +73,7 @@ class HttpUtil {
     bool isShowLoading = true,
     bool Function(dynamic data)? validator,
   }) async {
-    if (isShowLoading) EasyLoading.show();
+    if (isShowLoading) AppLoading.show();
     try {
       final data = await _getWithRoutes<T>(
         path,
@@ -93,7 +93,7 @@ class HttpUtil {
       return null;
     } finally {
       // 非 DioException 异常（如校验/解析抛错）也不能让 loading 卡住。
-      if (isShowLoading) EasyLoading.dismiss();
+      if (isShowLoading) AppLoading.dismiss();
     }
   }
 

@@ -946,57 +946,25 @@ class _VodDetailPageState extends State<VodDetailPage> {
 /// 竖屏沉浸式——backdrop 大图区（用条目已知的横版图/封面打底，
 /// 没有图时品牌暖色渐变 + 猫头鹰水印）、标题/元信息行、播放按钮、
 /// 简介行、选集网格；横屏/安卓 TV——左海报右信息，backdrop 全幅打底。
-/// 占位块呼吸明暗（相位错开成波浪）+ 大图区微光扫过；
-/// 系统「减少动画」时静态呈现，不转圈、不闪烁。
+/// 占位块静态 + 统一微光斜扫（AppShimmer，与列表骨架同节奏）；
+/// 系统「减少动画」时完全静态。
 /// 配色走品牌深色 + 主题色（brandRed/brandRedBright 跟随设置，cream 不变）。
-class _VodDetailSkeleton extends StatefulWidget {
+class _VodDetailSkeleton extends StatelessWidget {
   final VodItem item;
   final VodForm form;
   const _VodDetailSkeleton({required this.item, required this.form});
 
-  @override
-  State<_VodDetailSkeleton> createState() => _VodDetailSkeletonState();
-}
+  VodForm get _form => form;
 
-class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (VodMotion.reduced(context)) {
-      _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  bool get _reduced => VodMotion.reduced(context);
-  VodForm get _form => widget.form;
-
-  /// 呼吸占位块：透明度随相位错开起伏；[warm] 为带主题色暖意的块，
-  /// [accent] 为播放钮/当前集这类主题色块。
-  Widget _block({
-    double? width,
-    double? height,
-    double radius = 6,
-    double phase = 0,
-    bool warm = false,
-    bool accent = false,
-    Widget? child,
-  }) {
+  /// 静态占位块（微光由外层 AppShimmer 统一扫过）；
+  /// [warm] 为带主题色暖意的块，[accent] 为播放钮/当前集这类主题色块。
+  Widget _block({double? width, double? height, double radius = 6, bool warm = false, bool accent = false, Widget? child}) {
     final base = accent
         ? VodColors.brandRed
         : warm
         ? Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.18), VodColors.surface)
         : VodColors.surfaceHigh;
-    final block = Container(
+    return Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
@@ -1007,41 +975,6 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
       alignment: Alignment.center,
       child: child,
     );
-    if (_reduced) return Opacity(opacity: 0.75, child: block);
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        // 三角波呼吸，相位错开让相邻块依次明暗，不整片同闪。
-        final t = (_controller.value + phase) % 1.0;
-        final wave = t < 0.5 ? t * 2 : (1 - t) * 2;
-        return Opacity(opacity: 0.5 + wave * 0.45, child: child);
-      },
-      child: block,
-    );
-  }
-
-  /// 大图区微光：一道奶白斜光缓慢扫过 backdrop/海报。
-  Widget _shimmer() {
-    if (_reduced) return const SizedBox.shrink();
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final s = _controller.value * 1.7 - 0.35;
-        final a = s.clamp(0.0, 1.0);
-        final b = (s + 0.18).clamp(a, 1.0);
-        final c = (s + 0.36).clamp(b, 1.0);
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Colors.transparent, VodColors.cream.withValues(alpha: 0.07), Colors.transparent],
-              stops: [a, b, c],
-            ),
-          ),
-        );
-      },
-    );
   }
 
   /// backdrop 大图：条目已知图打底 + 底部渐变融入背景；
@@ -1051,10 +984,9 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
       fit: StackFit.expand,
       children: [
         if (url.isNotEmpty)
-          VodCoverImage(url: url, cacheWidth: cacheWidth, fallbackText: widget.item.title)
+          VodCoverImage(url: url, cacheWidth: cacheWidth, fallbackText: item.title)
         else
           const VodPlaceholderImage(asset: VodPlaceholders.videoLoading, cacheWidth: 800),
-        Positioned.fill(child: _shimmer()),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -1070,7 +1002,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
   }
 
   /// 分区标题骨架：主题色竖条 + 标题条（与真实 VodSectionHeader 同形）。
-  Widget _sectionHeader(double phase) {
+  Widget _sectionHeader() {
     return Row(
       children: [
         Container(
@@ -1079,14 +1011,14 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
           decoration: BoxDecoration(color: VodColors.brandRedBright, borderRadius: BorderRadius.circular(2)),
         ),
         const SizedBox(width: 10),
-        _block(width: _form.isTv ? 92 : 72, height: _form.isTv ? 20 : 16, radius: 4, phase: phase),
+        _block(width: _form.isTv ? 92 : 72, height: _form.isTv ? 20 : 16, radius: 4),
       ],
     );
   }
 
   /// 标题（条目已知则直接显示真实标题，加载完不跳变）+ 元信息/标签行。
   List<Widget> _titleMeta({required double titleSize}) {
-    final title = widget.item.title.trim();
+    final title = item.title.trim();
     return [
       if (title.isNotEmpty)
         Text(
@@ -1107,16 +1039,15 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
             width: 62,
             height: _form.isPortrait ? 18 : (_form.isTv ? 24 : 22),
             radius: 6,
-            phase: 0.1,
             warm: true,
             child: Icon(Icons.star, size: 13, color: VodColors.brandRedBright.withValues(alpha: 0.8)),
           ),
           const SizedBox(width: 10),
-          _block(width: 44, height: 14, radius: 4, phase: 0.15),
+          _block(width: 44, height: 14, radius: 4),
           const SizedBox(width: 10),
-          _block(width: 56, height: 14, radius: 4, phase: 0.2),
+          _block(width: 56, height: 14, radius: 4),
           const SizedBox(width: 10),
-          _block(width: 72, height: 14, radius: 4, phase: 0.25),
+          _block(width: 72, height: 14, radius: 4),
         ],
       ),
       const SizedBox(height: 10),
@@ -1124,7 +1055,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
         children: [
           for (var i = 0; i < 3; i++) ...[
             if (i > 0) const SizedBox(width: 8),
-            _block(width: 54.0 + i * 14, height: _form.isTv ? 18 : 16, radius: 10, phase: 0.2 + i * 0.07, warm: true),
+            _block(width: 54.0 + i * 14, height: _form.isTv ? 18 : 16, radius: 10, warm: true),
           ],
         ],
       ),
@@ -1134,14 +1065,14 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
   /// 简介行骨架：三行长短不一的文字条。
   List<Widget> _description() {
     return [
-      _sectionHeader(0.3),
+      _sectionHeader(),
       const SizedBox(height: 12),
       for (final (i, factor) in const [(0, 1.0), (1, 0.94), (2, 0.58)]) ...[
         if (i > 0) const SizedBox(height: 8),
         FractionallySizedBox(
           alignment: Alignment.centerLeft,
           widthFactor: factor,
-          child: _block(height: _form.isTv ? 16 : 14, radius: 4, phase: 0.35 + i * 0.07),
+          child: _block(height: _form.isTv ? 16 : 14, radius: 4),
         ),
       ],
     ];
@@ -1154,7 +1085,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
         ? const [76.0, 92.0, 76.0, 120.0, 76.0, 92.0, 76.0, 76.0]
         : const [56.0, 68.0, 56.0, 96.0, 56.0, 68.0, 56.0, 56.0];
     return [
-      _sectionHeader(0.5),
+      _sectionHeader(),
       const SizedBox(height: 12),
       Wrap(
         spacing: 10,
@@ -1166,7 +1097,6 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
               height: _form.isTv ? 60 : 42,
               child: _block(
                 radius: 10,
-                phase: 0.55 + index * 0.05,
                 accent: index == 0,
                 warm: index != 0,
                 child: FractionallySizedBox(
@@ -1186,13 +1116,13 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
     ];
   }
 
-  Widget _buildPortrait() {
+  Widget _buildPortrait(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     // 与真实竖屏详情同一大图高度，加载完布局不跳。SliverAppBar 的
     // 总高度 = expandedHeight + 状态栏高，骨架少了状态栏那截的话，
     // 加载完成时标题以下整块会下移一个状态栏高度（肉眼一抖）。
     final headerHeight = (width * 0.82).clamp(300.0, 340.0) + MediaQuery.paddingOf(context).top;
-    final backdrop = widget.item.backdrop.isNotEmpty ? widget.item.backdrop : widget.item.cover;
+    final backdrop = item.backdrop.isNotEmpty ? item.backdrop : item.cover;
     return ListView(
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.only(bottom: 32 + MediaQuery.viewPaddingOf(context).bottom),
@@ -1237,7 +1167,6 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                     width: 96,
                     height: 54,
                     radius: 12,
-                    phase: 0.12,
                     child: Icon(Icons.favorite_border, size: 22, color: VodColors.textSecondary.withValues(alpha: 0.7)),
                   ),
                 ],
@@ -1253,8 +1182,8 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
     );
   }
 
-  Widget _buildLarge() {
-    final backdrop = widget.item.backdrop.isNotEmpty ? widget.item.backdrop : widget.item.cover;
+  Widget _buildLarge(BuildContext context) {
+    final backdrop = item.backdrop.isNotEmpty ? item.backdrop : item.cover;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1299,11 +1228,10 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (widget.item.cover.isNotEmpty)
-                            VodCoverImage(url: widget.item.cover, cacheWidth: 480, fallbackText: widget.item.title)
+                          if (item.cover.isNotEmpty)
+                            VodCoverImage(url: item.cover, cacheWidth: 480, fallbackText: item.title)
                           else
                             _block(radius: 14, warm: true),
-                          Positioned.fill(child: _shimmer()),
                         ],
                       ),
                     ),
@@ -1347,7 +1275,6 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                           width: _form.isTv ? 128 : 112,
                           height: _form.isTv ? 44 : 40,
                           radius: 26,
-                          phase: 0.12,
                           child: Icon(Icons.favorite_border, size: 20, color: VodColors.textSecondary.withValues(alpha: 0.7)),
                         ),
                       ],
@@ -1368,6 +1295,9 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(label: S.current.vodLoadingDetails, child: _form.isPortrait ? _buildPortrait() : _buildLarge());
+    return Semantics(
+      label: S.current.vodLoadingDetails,
+      child: AppShimmer(child: _form.isPortrait ? _buildPortrait(context) : _buildLarge(context)),
+    );
   }
 }

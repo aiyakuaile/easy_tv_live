@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../util/app_theme.dart';
+import 'app_loading.dart';
 import '../util/env_util.dart';
 
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
@@ -124,11 +124,10 @@ class _VolumeBrightnessWidgetState extends State<VolumeBrightnessWidget> {
                       Icon(_controlType == 1 ? Icons.light_mode : Icons.volume_up_outlined, color: Colors.white, size: 20),
                       const SizedBox(width: 5),
                       Expanded(
-                        child: LinearProgressIndicator(
+                        child: AppLoadingBar(
                           value: _controlType == 1 ? _brightness : _volume,
-                          backgroundColor: Colors.white.withValues(alpha: 0.5),
-                          color: AppTheme.accent,
-                          borderRadius: BorderRadius.circular(10),
+                          height: 4,
+                          trackColor: Colors.white.withValues(alpha: 0.5),
                         ),
                       ),
                     ],

@@ -6,13 +6,13 @@ import 'package:easy_tv_live/entity/remote_model.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../generated/l10n.dart';
 import 'http_util.dart';
+import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
 
 class RemoteUtil {
@@ -22,7 +22,7 @@ class RemoteUtil {
     final isOpenRemoteControl = themeProvider.isOpenRemoteControl;
     if (!isOpenRemoteControl) {
       LogUtil.v('未开启远程配置::::::');
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
       return false;
     }
     LogUtil.v('请求远程配置项::::::');
@@ -55,7 +55,7 @@ class RemoteUtil {
       AppToast.error(S.current.vodLoadFailedRetry);
       return false;
     } finally {
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
     }
   }
 

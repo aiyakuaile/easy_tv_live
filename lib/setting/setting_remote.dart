@@ -6,7 +6,6 @@ import 'package:easy_tv_live/tv/html_string.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:gap/gap.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:provider/provider.dart';
@@ -15,6 +14,7 @@ import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
 import '../util/app_theme.dart';
 import '../util/log_util.dart';
+import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
 import 'setting_pane_style.dart';
 
@@ -104,7 +104,7 @@ class _SettingRemoteState extends State<SettingRemote> {
   Future<void> _applyRemoteSetting() async {
     if (_applying) return;
     setState(() => _applying = true);
-    EasyLoading.show(status: S.current.setProcessingRemoteConfig);
+    AppLoading.show(status: S.current.setProcessingRemoteConfig);
     try {
       final isApply = await RemoteUtil.getRemoteData(context, false);
       if (isApply) {
@@ -115,7 +115,7 @@ class _SettingRemoteState extends State<SettingRemote> {
       LogUtil.v('应用远程配置失败::::::$e');
       AppToast.error(S.current.vodLoadFailedRetry);
     } finally {
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
       if (mounted) setState(() => _applying = false);
     }
   }
@@ -194,7 +194,7 @@ class _SettingRemoteState extends State<SettingRemote> {
         textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       icon: _applying
-          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
+          ? AppLoadingIndicator(size: 18, strokeWidth: 2.2, color: Colors.white)
           : const Icon(Icons.check_circle_outline, size: 20),
       label: Text(S.current.setApplyRemoteConfig),
     );

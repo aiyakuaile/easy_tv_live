@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/font_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
+import 'package:easy_tv_live/widget/app_loading.dart';
 import 'package:easy_tv_live/widget/focus_button.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -228,12 +228,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
             left: 70,
             right: 12,
             bottom: 0,
-            child: LinearProgressIndicator(
-              value: model.progress,
-              minHeight: 2,
-              backgroundColor: Colors.transparent,
-              color: AppTheme.accent,
-            ),
+            child: AppLoadingBar(value: model.progress, height: 2, trackColor: Colors.transparent),
           ),
       ],
     );

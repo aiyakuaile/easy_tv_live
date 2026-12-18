@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:easy_tv_live/util/app_theme.dart';
+import 'package:easy_tv_live/widget/app_loading.dart';
 import 'package:easy_tv_live/provider/download_provider.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,10 +38,11 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
                     alignment: Alignment.center,
                     children: [
                       Positioned.fill(
-                        child: LinearProgressIndicator(
+                        child: AppLoadingBar(
                           value: provider.progress,
-                          backgroundColor: AppTheme.accent.withValues(alpha: 0.2),
-                          color: AppTheme.accent,
+                          height: 44,
+                          trackColor: AppTheme.accent.withValues(alpha: 0.2),
+                          borderRadius: 0,
                         ),
                       ),
                       Text(

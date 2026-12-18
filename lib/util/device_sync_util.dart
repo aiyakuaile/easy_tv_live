@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
 
@@ -9,19 +8,20 @@ import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
 import 'font_util.dart';
 import 'm3u_util.dart';
+import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
 
 class DeviceSyncUtil {
   DeviceSyncUtil._();
 
   static Future<void> applyAllSettings(BuildContext context, Map<String, dynamic> syncMap) async {
-    EasyLoading.show(status: S.current.processing);
+    AppLoading.show(status: S.current.processing);
     try {
       await _applyAllSettings(context, syncMap);
     } catch (_) {
       AppToast.error(S.current.setSyncFailed);
     } finally {
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
     }
   }
 

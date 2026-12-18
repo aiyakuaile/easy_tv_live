@@ -17,7 +17,6 @@ import 'package:easy_tv_live/widget/focus_card.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
@@ -27,6 +26,7 @@ import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
 import '../util/env_util.dart';
+import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
 import 'setting_pane_style.dart';
 
@@ -582,7 +582,7 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _refreshVodSubscription(PluginSubscription subscription) async {
     if (_refreshingUrls.contains(subscription.url)) return;
     setState(() => _refreshingUrls.add(subscription.url));
-    EasyLoading.show(status: S.current.setRefreshingSubscription);
+    AppLoading.show(status: S.current.setRefreshingSubscription);
     try {
       await PluginStore.refreshSubscription(subscription.url);
       if (!mounted) return;
@@ -593,7 +593,7 @@ class _SubScribePageState extends State<SubScribePage> {
       if (!mounted) return;
       AppToast.error(e is PluginCallException && e.message.isNotEmpty ? e.message : S.current.setSubscriptionRefreshFailed);
     } finally {
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
       if (mounted) setState(() => _refreshingUrls.remove(subscription.url));
     }
   }
@@ -663,9 +663,7 @@ class _SubScribePageState extends State<SubScribePage> {
                 TextButton.icon(
                   style: _buttonStyle(compact: compact),
                   onPressed: refreshing ? null : () => _refreshVodSubscription(subscription),
-                  icon: refreshing
-                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.accent))
-                      : const Icon(Icons.refresh, size: 18),
+                  icon: refreshing ? const AppLoadingIndicator(size: 16, strokeWidth: 2) : const Icon(Icons.refresh, size: 18),
                   label: Text(S.current.refresh),
                 ),
                 TextButton(
@@ -873,7 +871,7 @@ class _SubScribePageState extends State<SubScribePage> {
     // 解析失败）都必须关掉 loading 并给友好提示，不能让转圈一直挂着。
     try {
       if (res.startsWith('http')) {
-        EasyLoading.show(status: S.current.setIdentifyingSubscription);
+        AppLoading.show(status: S.current.setIdentifyingSubscription);
         final isVod = await PluginStore.tryAddVodSubscription(res);
         if (isVod) {
           AppToast.success(S.current.setVodSubscriptionAdded);
@@ -915,7 +913,7 @@ class _SubScribePageState extends State<SubScribePage> {
       LogUtil.v('添加订阅失败: $e');
       AppToast.error(e is PluginCallException && e.message.isNotEmpty ? e.message : S.current.downloadFailedCheckNetwork);
     } finally {
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
     }
   }
 
@@ -966,7 +964,7 @@ class _SubScribePageState extends State<SubScribePage> {
 
   Future<void> _syncData(int type) async {
     if (!mounted) return;
-    EasyLoading.show(status: S.current.setSyncing);
+    AppLoading.show(status: S.current.setSyncing);
     try {
       final Map<String, dynamic> params;
       if (type == 0) {
@@ -992,7 +990,7 @@ class _SubScribePageState extends State<SubScribePage> {
       LogUtil.v('同步数据失败: $e');
       AppToast.error(S.current.setSyncFailed);
     } finally {
-      EasyLoading.dismiss();
+      AppLoading.dismiss();
     }
   }
 }

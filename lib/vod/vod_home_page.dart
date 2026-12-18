@@ -2233,12 +2233,7 @@ class VodPosterCard extends StatelessWidget {
                           left: 0,
                           right: 0,
                           bottom: 0,
-                          child: LinearProgressIndicator(
-                            value: progress.clamp(0.0, 1.0),
-                            minHeight: 3,
-                            backgroundColor: Colors.black54,
-                            valueColor: AlwaysStoppedAnimation(_PortraitColors.accent),
-                          ),
+                          child: AppLoadingBar(value: progress.clamp(0.0, 1.0), height: 3, trackColor: Colors.black54, borderRadius: 0),
                         ),
                       if (_portraitBadge.isNotEmpty)
                         Positioned(
@@ -2341,12 +2336,7 @@ class VodPosterCard extends StatelessWidget {
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      child: LinearProgressIndicator(
-                        value: progress.clamp(0.0, 1.0),
-                        minHeight: 3,
-                        backgroundColor: Colors.black54,
-                        valueColor: AlwaysStoppedAnimation(VodColors.accent),
-                      ),
+                      child: AppLoadingBar(value: progress.clamp(0.0, 1.0), height: 3, trackColor: Colors.black54, borderRadius: 0),
                     ),
                 ],
               ),
@@ -2539,7 +2529,7 @@ class _PosterGridState extends State<_PosterGrid> {
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
           child: widget.loadingMore
-              ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent))
+              ? const AppLoadingIndicator(size: 22, strokeWidth: 2)
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -3040,8 +3030,8 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
   /// 无轮播、无分类行、无「更多」；下拉刷新 + 回到顶部保留。
   Widget _buildPortraitSections(List<VodSection> visibleSections) {
     final list = RefreshIndicator(
-      color: _PortraitColors.accent,
-      backgroundColor: const Color(0xFF1C1C1C),
+      color: VodColors.accent,
+      backgroundColor: VodColors.surface,
       onRefresh: _refresh,
       child: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
@@ -3750,7 +3740,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
             padding: EdgeInsets.fromLTRB(pad, 2, pad, 6),
             child: Row(
               children: [
-                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)),
+                const AppLoadingIndicator(size: 16, strokeWidth: 2),
                 const SizedBox(width: 10),
                 Text(
                   S.current.vodSearchingSources(_query, _states.length - searchingCount, _states.length),
@@ -3789,7 +3779,7 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                     child: VodSectionHeader(title: state.name, count: state.items.isEmpty ? null : state.items.length),
                   ),
                   if (state.loadingMore)
-                    SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)),
+                    const AppLoadingIndicator(size: 16, strokeWidth: 2),
                 ],
               ),
             ),
@@ -4024,7 +4014,7 @@ class _SourceResultRowState extends State<_SourceResultRow> with AutomaticKeepAl
               width: cardWidth,
               child: Center(
                 child: state.loadingMore
-                    ? CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)
+                    ? const AppLoadingIndicator(size: 20, strokeWidth: 2)
                     : VodChip(title: S.current.vodRetry, icon: Icons.refresh, onTap: widget.onLoadMore),
               ),
             );
