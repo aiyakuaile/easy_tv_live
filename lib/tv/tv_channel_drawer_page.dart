@@ -14,7 +14,8 @@ class TVChannelDrawerPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final drawWidth = max(size.width * 0.55, 520.0);
+    // 720p 档保底 520，1080p 约 704，大屏封顶 760 不遮满屏。
+    final drawWidth = (size.width * 0.55).clamp(520.0, 760.0);
     return Container(
       padding: EdgeInsets.only(left: MediaQuery.paddingOf(context).left),
       width: min(drawWidth, size.width),

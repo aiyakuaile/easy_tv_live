@@ -71,7 +71,7 @@ double _centeredTabOffset({
 /// 固定在源 Tab 列最前面的收藏 Tab 标题（竖屏第 0 页 / 大屏第 0 个胶囊）。
 const String _favoritesTabTitle = '我的收藏';
 
-/// 源能力对应的左侧栏入口（大屏收藏页与源页共用同一份判定）。
+/// 源能力对应的顶栏入口（大屏收藏页与源页共用同一份判定）。
 List<_VodEntry> _entriesForSession(VodSourceSession session) => [
   if (session.hasHome) _VodEntry.home,
   if (session.hasCatalog) _VodEntry.catalog,
@@ -82,7 +82,8 @@ List<_VodEntry> _entriesForSession(VodSourceSession session) => [
 /// 影视首页：激活影视订阅后显示。三种形态两套规则（见 [VodForm]）：
 /// 手机竖屏触摸优先（文字源 Tab 即标题栏、搜索/设置固定在右侧、
 /// 栏目横向滑动行、下拉刷新）；
-/// 手机横屏 / 安卓 TV 大屏布局（左侧栏导航、遥控焦点）。
+/// 手机横屏 / 安卓 TV 主流影视 App 顶栏布局（源 Tab + 入口在顶栏、
+/// 内容全宽、遥控焦点上下进出顶栏）。
 /// 多仓顶部 Tab 切源，单仓直接进；按源能力动态显示入口。
 class VodHomePage extends StatefulWidget {
   /// 当前激活的影视订阅地址，只显示这个订阅里开启的源。
@@ -107,7 +108,7 @@ class _VodHomePageState extends State<VodHomePage> {
   /// 默认 false，进入影视首页仍停在第一个源，不默认停收藏页。
   bool _showFavorites = false;
 
-  /// 大屏收藏页左侧栏点入口后，回到源页时要落到的入口。
+  /// 大屏收藏页顶栏点入口后，回到源页时要落到的入口。
   _VodEntry? _pendingEntry;
 
   @override
@@ -213,7 +214,7 @@ class _VodHomePageState extends State<VodHomePage> {
       backgroundColor: form.isPortrait ? _PortraitColors.background : VodColors.background,
       // 竖屏没有应用标题栏：源名称文字 Tab 本身就是标题栏，
       // 搜索/设置固定在 Tab 行右侧（纯触摸，没有遥控操作）。
-      // 横屏/TV 设置在左侧栏底部，可遥控聚焦。
+      // 横屏/TV 入口与设置都在顶栏右侧，可遥控聚焦。
       body: SafeArea(
         // 切源/加载完成时内容淡入上浮，不硬切。
         child: form.isPortrait && _sources.isNotEmpty
@@ -244,7 +245,8 @@ class _VodHomePageState extends State<VodHomePage> {
                               sources: _sources,
                               sourceIndex: _sourceIndex,
                               onSelectSource: _openSource,
-                              sourceBar: _buildSourceBar(form),
+                              topBarBuilder: (entries, current, onSelect) =>
+                                  _buildTopBar(form, entries: entries, current: current, onSelectEntry: onSelect),
                               onOpenSettings: _openSettings,
                               initialEntry: _pendingEntry,
                               onInitialEntryConsumed: () {
@@ -257,44 +259,45 @@ class _VodHomePageState extends State<VodHomePage> {
     );
   }
 
-  /// 大屏「我的收藏」页：左侧栏保留（首页/分类/搜索/直播点选即
-  /// 回到当前源的对应入口），右侧源 Tab 列第一个是收藏、已选中，
-  /// 内容区是收藏+观看历史分区。当前源会话保留不释放，回来不重拉。
+  /// 大屏「我的收藏」页：顶栏保留（入口点选即回到当前源对应入口），
+  /// 源 Tab 第一个是收藏、已选中，内容全宽收藏+观看历史分区。
+  /// 当前源会话保留不释放，回来不重拉。
   Widget _buildLargeFavorites(VodSourceSession session) {
-    return Row(
+    return Column(
       children: [
-        _VodRail(
+        _buildTopBar(
+          vodFormOf(context),
           entries: _entriesForSession(session),
           current: null,
-          onSelect: (entry) => setState(() {
+          onSelectEntry: (entry) => setState(() {
             _showFavorites = false;
             _pendingEntry = entry;
           }),
-          onOpenSettings: _openSettings,
         ),
         Expanded(
-          child: Column(
-            children: [
-              _buildSourceBar(vodFormOf(context)),
-              Expanded(
-                child: _FavoritesView(session: session, onBrowseHome: () => setState(() => _showFavorites = false)),
-              ),
-            ],
-          ),
+          child: _FavoritesView(session: session, onBrowseHome: () => setState(() => _showFavorites = false)),
         ),
       ],
     );
   }
 
-  /// 大屏源 Tab：第一个固定「我的收藏」，其后是各源（单仓也一样，
-  /// 收藏与唯一源并列两个 Tab）。竖屏不用这里，源 Tab 在
-  /// [_PortraitTopBar] 里和搜索/设置同一行。
-  Widget _buildSourceBar(VodForm form) {
+  /// 横屏/TV 顶栏：左品牌、中源 Tab（第一个固定「我的收藏」，
+  /// 单仓也与唯一源并列）、右入口+搜索+设置。竖屏不用这里，
+  /// 源 Tab 在 [_PortraitTopBar] 里和搜索/设置同一行。
+  Widget _buildTopBar(
+    VodForm form, {
+    required List<_VodEntry> entries,
+    required _VodEntry? current,
+    required ValueChanged<_VodEntry> onSelectEntry,
+  }) {
     if (form.isPortrait) return const SizedBox.shrink();
-    return _LargeSourceBar(
+    return _LandscapeTopBar(
       titles: [_favoritesTabTitle, for (final source in _sources) source.name],
       selectedIndex: _showFavorites ? 0 : _sourceIndex + 1,
-      form: form,
+      entries: entries,
+      currentEntry: current,
+      onSelectEntry: onSelectEntry,
+      onOpenSettings: _openSettings,
       onSelectTab: (index) {
         if (index == 0) {
           setState(() => _showFavorites = true);
@@ -309,7 +312,7 @@ class _VodHomePageState extends State<VodHomePage> {
   }
 
   /// 无源 / 加载中 / 加载失败：设置入口在任何状态下都必须可达，
-  /// 否则切到影视会被困在首页。竖屏靠 Tab 行右侧图标，大屏靠左侧栏占位。
+  /// 否则切到影视会被困在首页。竖屏靠 Tab 行右侧图标，大屏靠顶栏。
   Widget _buildPlaceholder(VodForm form) {
     final Widget content;
     if (_sources.isEmpty && !_loading) {
@@ -352,31 +355,24 @@ class _VodHomePageState extends State<VodHomePage> {
         ],
       );
     }
-    // 大屏占位同样保留源 Tab 列（含收藏）与左侧栏设置；
+    // 大屏占位同样保留顶栏（源 Tab 含收藏 + 设置）；
     // 加载中/失败时也能进收藏页看本地记录，不被源状态困住。
     final session = _session;
-    return Row(
+    return Column(
       children: [
-        _VodRail(
+        _buildTopBar(
+          form,
           entries: _showFavorites && session != null ? _entriesForSession(session) : const [],
           current: null,
-          onSelect: (entry) => setState(() {
+          onSelectEntry: (entry) => setState(() {
             _showFavorites = false;
             _pendingEntry = entry;
           }),
-          onOpenSettings: _openSettings,
         ),
         Expanded(
-          child: Column(
-            children: [
-              _buildSourceBar(form),
-              Expanded(
-                child: _showFavorites
-                    ? _FavoritesView(session: session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
-                    : content,
-              ),
-            ],
-          ),
+          child: _showFavorites
+              ? _FavoritesView(session: session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
+              : content,
         ),
       ],
     );
@@ -400,15 +396,14 @@ extension on _VodEntry {
   };
 }
 
-/// 大屏源 Tab：横滑胶囊，选中/聚焦的 Tab 自动滚动居中，
+/// 顶栏源 Tab：横滑胶囊，选中/聚焦的 Tab 自动滚动居中，
 /// 遥控左右移动焦点时 Tab 始终在可视区中间附近，不会跑出屏幕。
 class _LargeSourceBar extends StatefulWidget {
   /// Tab 标题列：第一个固定「我的收藏」，其后是各源名。
   final List<String> titles;
   final int selectedIndex;
-  final VodForm form;
   final ValueChanged<int> onSelectTab;
-  const _LargeSourceBar({required this.titles, required this.selectedIndex, required this.form, required this.onSelectTab});
+  const _LargeSourceBar({required this.titles, required this.selectedIndex, required this.onSelectTab});
 
   @override
   State<_LargeSourceBar> createState() => _LargeSourceBarState();
@@ -448,22 +443,22 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
   void _center(int index, {required bool animate}) {
     if (!mounted || !_scroll.hasClients || !_viewportWidth.isFinite || _viewportWidth <= 0) return;
     if (index < 0 || index >= widget.titles.length) return;
-    final form = widget.form;
+    final metrics = VodLandscapeMetrics.of(context);
     final widths = [
       for (var i = 0; i < widget.titles.length; i++)
         _measureTextWidth(
               context,
               widget.titles[i],
-              TextStyle(fontSize: form.isTv ? 17 : 14, fontWeight: i == index ? FontWeight.w600 : FontWeight.normal),
+              TextStyle(fontSize: metrics.chipFontSize, fontWeight: i == index ? FontWeight.w600 : FontWeight.normal),
             ) +
-            (form.isTv ? 22 : 16) * 2 +
+            metrics.chipHPadding * 2 +
             2,
     ];
     final target = _centeredTabOffset(
       widths: widths,
       index: index,
       viewportWidth: _viewportWidth,
-      leadingPadding: form.pagePadding,
+      leadingPadding: 2,
       spacing: 10,
       maxScrollExtent: _scroll.position.maxScrollExtent,
     );
@@ -477,94 +472,141 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
 
   @override
   Widget build(BuildContext context) {
-    final form = widget.form;
-    return SizedBox(
-      height: form.isTv ? 72 : 56,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth.isFinite) _viewportWidth = constraints.maxWidth;
-          return ListView.separated(
-            controller: _scroll,
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.fromLTRB(form.pagePadding, 16, form.pagePadding, 8),
-            itemCount: widget.titles.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, index) => VodChip(
-              title: widget.titles[index],
-              selected: index == widget.selectedIndex,
-              autofocus: index == widget.selectedIndex,
-              onFocusChange: (focused) {
-                if (focused) _center(index, animate: true);
-              },
-              onTap: () {
-                _center(index, animate: true);
-                if (index != widget.selectedIndex) widget.onSelectTab(index);
-              },
-            ),
-          );
-        },
-      ),
+    final metrics = VodLandscapeMetrics.of(context);
+    // 嵌在顶栏中段：高度随顶栏，左右只留小间隙与品牌/入口分隔。
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth.isFinite) _viewportWidth = constraints.maxWidth;
+        return ListView.separated(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(2, metrics.compactHeight ? 7 : 12, 10, metrics.compactHeight ? 7 : 12),
+          itemCount: widget.titles.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 10),
+          itemBuilder: (context, index) => VodChip(
+            title: widget.titles[index],
+            fontSize: metrics.chipFontSize,
+            hPadding: metrics.chipHPadding,
+            selected: index == widget.selectedIndex,
+            autofocus: index == widget.selectedIndex,
+            onFocusChange: (focused) {
+              if (focused) _center(index, animate: true);
+            },
+            onTap: () {
+              _center(index, animate: true);
+              if (index != widget.selectedIndex) widget.onSelectTab(index);
+            },
+          ),
+        );
+      },
     );
   }
 }
 
-/// 大屏左侧栏：入口导航 + 底部设置。竖屏不使用。
-class _VodRail extends StatelessWidget {
+/// 横屏/TV 顶栏（主流影视 App 首页）：左品牌、中源 Tab 横滑、
+/// 右入口（首页/分类/直播）+ 搜索 + 设置，内容区全宽。
+/// 小横屏入口只显图标保 Tab 区宽度；平板/TV 图标+文字。
+/// 全部可遥控聚焦：左右在顶栏内移动，下键进内容、上键回顶栏
+/// （dpad 空间导航），焦点样式与海报卡一致（白框+主题色光晕）。
+class _LandscapeTopBar extends StatelessWidget {
+  final List<String> titles;
+  final int selectedIndex;
   final List<_VodEntry> entries;
-  final _VodEntry? current;
-  final ValueChanged<_VodEntry> onSelect;
+  final _VodEntry? currentEntry;
+  final ValueChanged<int> onSelectTab;
+  final ValueChanged<_VodEntry> onSelectEntry;
   final VoidCallback onOpenSettings;
-  const _VodRail({required this.entries, required this.current, required this.onSelect, required this.onOpenSettings});
+  const _LandscapeTopBar({
+    required this.titles,
+    required this.selectedIndex,
+    required this.entries,
+    required this.currentEntry,
+    required this.onSelectTab,
+    required this.onSelectEntry,
+    required this.onOpenSettings,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final form = vodFormOf(context);
-    final width = form.isTv ? 148.0 : 92.0;
+    final metrics = VodLandscapeMetrics.of(context);
+    final showLabels = !metrics.compactHeight && metrics.screen.width >= 860;
+    final showBrandText = metrics.screen.width >= 760;
+    // 搜索收成图标按钮，其余入口按能力排在顶栏右侧。
+    final navEntries = entries.where((e) => e != _VodEntry.search).toList();
+    final hasSearch = entries.contains(_VodEntry.search);
     return Container(
-      width: width,
+      height: metrics.sourceBarHeight,
       decoration: const BoxDecoration(
         color: VodColors.surface,
-        border: Border(right: BorderSide(color: VodColors.divider)),
+        border: Border(bottom: BorderSide(color: VodColors.divider)),
       ),
-      padding: EdgeInsets.symmetric(vertical: form.isTv ? 28 : 16, horizontal: 10),
-      child: Column(
+      padding: EdgeInsets.only(left: metrics.pagePadding, right: metrics.pagePadding - 6),
+      child: Row(
         children: [
-          Icon(Icons.movie_creation_outlined, color: VodColors.accent, size: form.isTv ? 34 : 26),
-          const SizedBox(height: 6),
-          Text(
-            '影视',
-            style: TextStyle(fontSize: form.isTv ? 20 : 15, fontWeight: FontWeight.w700),
+          VodOwlMark(size: metrics.brandSize),
+          if (showBrandText) ...[
+            const SizedBox(width: 10),
+            Text(
+              '影视',
+              style: TextStyle(fontSize: metrics.brandTitleSize, fontWeight: FontWeight.w700, color: Colors.white),
+            ),
+          ],
+          SizedBox(width: metrics.compactHeight ? 10 : 18),
+          Expanded(
+            child: _LargeSourceBar(titles: titles, selectedIndex: selectedIndex, onSelectTab: onSelectTab),
           ),
-          SizedBox(height: form.isTv ? 36 : 22),
-          for (final entry in entries)
-            _RailItem(
+          for (final entry in navEntries)
+            _TopBarAction(
               icon: entry.icon,
               label: entry.label,
-              selected: entry == current,
-              autofocus: entry == current,
-              onTap: () => onSelect(entry),
+              showLabel: showLabels,
+              selected: entry == currentEntry,
+              onTap: () => onSelectEntry(entry),
             ),
-          const Spacer(),
-          _RailItem(icon: Icons.settings_outlined, label: '设置', selected: false, autofocus: entries.isEmpty, onTap: onOpenSettings),
+          if (hasSearch)
+            _TopBarAction(
+              icon: Icons.search,
+              label: '搜索',
+              showLabel: false,
+              selected: currentEntry == _VodEntry.search,
+              onTap: () => onSelectEntry(_VodEntry.search),
+            ),
+          _TopBarAction(
+            icon: Icons.settings_outlined,
+            label: '设置',
+            showLabel: false,
+            selected: false,
+            autofocus: entries.isEmpty,
+            onTap: onOpenSettings,
+          ),
         ],
       ),
     );
   }
 }
 
-class _RailItem extends StatelessWidget {
+/// 顶栏入口按钮：图标（+文字），选中主题色下划线，聚焦白框放大。
+class _TopBarAction extends StatelessWidget {
   final IconData icon;
   final String label;
+  final bool showLabel;
   final bool selected;
   final bool autofocus;
   final VoidCallback onTap;
-  const _RailItem({required this.icon, required this.label, required this.selected, this.autofocus = false, required this.onTap});
+  const _TopBarAction({
+    required this.icon,
+    required this.label,
+    required this.showLabel,
+    required this.selected,
+    this.autofocus = false,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final form = vodFormOf(context);
+    final metrics = VodLandscapeMetrics.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(left: 4),
       child: DpadFocusable(
         autofocus: autofocus,
         tapToSelect: false,
@@ -573,35 +615,46 @@ class _RailItem extends StatelessWidget {
         builder: (context, state, child) => GestureDetector(
           onTap: onTap,
           child: AnimatedScale(
-            scale: state.pressed ? 0.95 : (state.focused ? 1.06 : 1.0),
+            scale: state.pressed ? 0.94 : (state.focused ? 1.07 : 1.0),
             duration: VodMotion.duration(context, const Duration(milliseconds: 200)),
             curve: VodMotion.curve,
             child: AnimatedContainer(
               duration: VodMotion.duration(context, VodMotion.normal),
               curve: VodMotion.curve,
-              padding: EdgeInsets.symmetric(vertical: form.isTv ? 14 : 10),
+              padding: EdgeInsets.symmetric(horizontal: showLabel ? 12 : 9, vertical: metrics.compactHeight ? 7 : 9),
               decoration: BoxDecoration(
-                color: selected ? VodColors.brandRedBright : (state.focused ? VodColors.surfaceHigh : Colors.transparent),
-                borderRadius: BorderRadius.circular(14),
+                color: state.focused ? VodColors.surfaceHigh : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
+                boxShadow: state.focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
               ),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  TweenAnimationBuilder<Color?>(
-                    tween: ColorTween(end: selected || state.focused ? Colors.white : VodColors.textSecondary),
-                    duration: VodMotion.duration(context, VodMotion.normal),
-                    builder: (context, color, child) => Icon(icon, size: form.isTv ? 28 : 22, color: color),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: metrics.actionIconSize, color: selected || state.focused ? Colors.white : VodColors.textSecondary),
+                      if (showLabel) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: metrics.actionLabelSize,
+                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                            color: selected || state.focused ? Colors.white : VodColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  AnimatedDefaultTextStyle(
+                  const SizedBox(height: 3),
+                  AnimatedContainer(
                     duration: VodMotion.duration(context, VodMotion.normal),
                     curve: VodMotion.curve,
-                    style: TextStyle(
-                      fontSize: form.isTv ? 16 : 13,
-                      color: selected || state.focused ? Colors.white : VodColors.textSecondary,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                    ),
-                    child: Text(label),
+                    width: selected ? 18 : 0,
+                    height: 3,
+                    decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
                   ),
                 ],
               ),
@@ -1265,7 +1318,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
             sources: widget.sources,
             sourceIndex: index,
             onSelectSource: (sourceIndex) => _goToPage(sourceIndex + 1),
-            sourceBar: const SizedBox.shrink(),
+            topBarBuilder: (_, _, _) => const SizedBox.shrink(),
             onOpenSettings: widget.onOpenSettings,
             showPortraitTopBar: false,
             isCurrentPage: page == _currentPage,
@@ -1303,7 +1356,9 @@ class _VodSourceView extends StatefulWidget {
   final List<PluginSourceInfo> sources;
   final int sourceIndex;
   final ValueChanged<int> onSelectSource;
-  final Widget sourceBar;
+
+  /// 横屏/TV 顶栏构建器：入口状态在源页内，顶栏由父级按当前入口组装。
+  final Widget Function(List<_VodEntry> entries, _VodEntry? current, ValueChanged<_VodEntry> onSelect) topBarBuilder;
   final VoidCallback onOpenSettings;
 
   /// 竖屏分页切源时 Tab 栏在 PageView 外统一绘制，页内不再重复。
@@ -1316,7 +1371,7 @@ class _VodSourceView extends StatefulWidget {
   /// 只有当前页的搜索框可以自动聚焦，避免邻页抢键盘。
   final bool isCurrentPage;
 
-  /// 大屏从收藏页左侧栏回来时要落到的入口（为空走默认第一个）。
+  /// 大屏从收藏页顶栏回来时要落到的入口（为空走默认第一个）。
   final _VodEntry? initialEntry;
 
   /// [initialEntry] 已落位通知父级清掉，避免旋转重建时残留旧入口。
@@ -1327,7 +1382,7 @@ class _VodSourceView extends StatefulWidget {
     required this.sources,
     required this.sourceIndex,
     required this.onSelectSource,
-    required this.sourceBar,
+    required this.topBarBuilder,
     required this.onOpenSettings,
     this.showPortraitTopBar = true,
     this.onEntryChanged,
@@ -1452,23 +1507,11 @@ class _VodSourceViewState extends State<_VodSourceView> {
         ],
       );
     }
-    // 横屏/TV：左侧栏导航，右侧源 Tab + 内容。
-    return Row(
+    // 横屏/TV：顶栏（源 Tab + 入口）+ 全宽内容，主流影视 App 布局。
+    return Column(
       children: [
-        _VodRail(
-          entries: _entries,
-          current: _entry,
-          onSelect: (entry) => setState(() => _entry = entry),
-          onOpenSettings: widget.onOpenSettings,
-        ),
-        Expanded(
-          child: Column(
-            children: [
-              widget.sourceBar,
-              Expanded(child: _content()),
-            ],
-          ),
-        ),
+        widget.topBarBuilder(_entries, _entry, (entry) => setState(() => _entry = entry)),
+        Expanded(child: _content()),
       ],
     );
   }
@@ -1922,7 +1965,6 @@ class VodPosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final form = vodFormOf(context);
     if (portraitHome) {
       return VodPressable(
         child: InkWell(
@@ -2096,14 +2138,14 @@ class VodPosterCard extends StatelessWidget {
             item.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: form.isTv ? 17 : 14, fontWeight: FontWeight.w500),
+            style: TextStyle(fontSize: VodLandscapeMetrics.of(context).cardTitleSize, fontWeight: FontWeight.w500),
           ),
           if (item.cardSubtitle.isNotEmpty)
             Text(
               item.cardSubtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: form.isTv ? 14 : 12, color: VodColors.textSecondary),
+              style: TextStyle(fontSize: VodLandscapeMetrics.of(context).cardSubtitleSize, color: VodColors.textSecondary),
             ),
         ],
       ),
@@ -2167,20 +2209,23 @@ class _PosterGridState extends State<_PosterGrid> {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    final width = MediaQuery.sizeOf(context).width;
-    final columns = form.posterColumns(width);
+    final metrics = VodLandscapeMetrics.of(context);
+    // 列数按内容区实际宽反推（顶栏布局全宽），竖屏保持旧列数。
+    final avail = metrics.contentWidth;
+    final columns = form.isPortrait ? form.posterColumns(metrics.screen.width) : metrics.posterColumnsFor(avail);
+    final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
     Widget grid = NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
       child: GridView.builder(
         controller: _scroll,
         // 惯性滚动 + 弹性回弹，不生硬停住。
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        padding: EdgeInsets.fromLTRB(form.pagePadding, 12, form.pagePadding, 20),
+        padding: EdgeInsets.fromLTRB(pad, metrics.compactHeight ? 10 : 14, pad, 20),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
-          crossAxisSpacing: form.isTv ? 20 : 12,
-          mainAxisSpacing: form.isTv ? 24 : 16,
-          childAspectRatio: 0.60,
+          crossAxisSpacing: form.isPortrait ? 12 : metrics.gridSpacing,
+          mainAxisSpacing: form.isPortrait ? 16 : metrics.gridMainSpacing,
+          childAspectRatio: form.isPortrait ? 0.60 : metrics.gridAspectFor(metrics.gridCardWidth(avail)),
         ),
         itemCount: widget.items.length,
         itemBuilder: (context, index) {
@@ -2305,7 +2350,8 @@ List<VodSection> _savedSections() {
 }
 
 String _historySubtitle(PlaybackHistoryEntry entry) {
-  final episode = entry.episodeLabel.isEmpty ? '' : '第 ${entry.episodeLabel} 集';
+  // 历史副标题用原始集名，不拼「第 X 集」（集名可能是日期/期号）。
+  final episode = entry.episodeLabel.trim();
   if (entry.finished) return [episode, '已看完'].where((e) => e.isNotEmpty).join(' · ');
   if (entry.positionSec > 0) {
     final at = '${entry.positionSec ~/ 60}:${(entry.positionSec % 60).toString().padLeft(2, '0')}';
@@ -2428,7 +2474,7 @@ class _FavoritesView extends StatelessWidget {
   }
 
   Widget _buildEmpty(BuildContext context) {
-    // 不用带 autofocus 的通用空状态：焦点留在收藏 Tab/左侧栏，
+    // 不用带 autofocus 的通用空状态：焦点留在收藏 Tab/顶栏，
     // 按钮靠方向键可达，不抢不困。
     return Center(
       child: Padding(
@@ -2523,9 +2569,9 @@ class _FavoritesView extends StatelessWidget {
 
   /// 横屏/TV：与源首页同款大屏栏目行，卡片遥控可达。
   Widget _buildLarge(BuildContext context, List<VodSection> sections) {
-    final form = vodFormOf(context);
-    final railHeight = form.isTv ? 316.0 : 248.0;
-    final cardWidth = form.isTv ? 172.0 : 140.0;
+    final metrics = VodLandscapeMetrics.of(context);
+    final cardWidth = metrics.sectionCardWidthFor(metrics.contentWidth);
+    final railHeight = metrics.sectionRailHeightFor(cardWidth);
     return ListView.builder(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       padding: const EdgeInsets.only(bottom: 24),
@@ -2539,7 +2585,12 @@ class _FavoritesView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(form.pagePadding, 18, form.pagePadding, 12),
+                padding: EdgeInsets.fromLTRB(
+                  metrics.pagePadding,
+                  metrics.compactHeight ? 12 : 18,
+                  metrics.pagePadding,
+                  metrics.compactHeight ? 8 : 12,
+                ),
                 child: VodSectionHeader(title: section.title, count: section.items.length),
               ),
               SizedBox(
@@ -2547,9 +2598,9 @@ class _FavoritesView extends StatelessWidget {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                  padding: EdgeInsets.symmetric(horizontal: form.pagePadding),
+                  padding: EdgeInsets.symmetric(horizontal: metrics.pagePadding),
                   itemCount: section.items.length,
-                  separatorBuilder: (_, _) => SizedBox(width: form.isTv ? 18 : 12),
+                  separatorBuilder: (_, _) => SizedBox(width: metrics.gridSpacing),
                   itemBuilder: (context, itemIndex) {
                     VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.cover), cacheWidth: 420);
                     return SizedBox(width: cardWidth, child: _card(context, section, itemIndex, portrait: false));
@@ -2654,8 +2705,9 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
     if (visibleSections.length == 1) {
       return _PosterGrid(items: visibleSections.first.items, session: widget.session, onRefresh: _refresh);
     }
-    final railHeight = form.isTv ? 316.0 : 248.0;
-    final cardWidth = form.isTv ? 172.0 : 140.0;
+    final metrics = VodLandscapeMetrics.of(context);
+    final cardWidth = metrics.sectionCardWidthFor(metrics.contentWidth);
+    final railHeight = metrics.sectionRailHeightFor(cardWidth);
     return ListView.builder(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       padding: const EdgeInsets.only(bottom: 24),
@@ -2669,7 +2721,12 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(form.pagePadding, 18, form.pagePadding, 12),
+                padding: EdgeInsets.fromLTRB(
+                  metrics.pagePadding,
+                  metrics.compactHeight ? 12 : 18,
+                  metrics.pagePadding,
+                  metrics.compactHeight ? 8 : 12,
+                ),
                 child: VodSectionHeader(title: section.title, count: section.items.length),
               ),
               SizedBox(
@@ -2677,9 +2734,9 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                  padding: EdgeInsets.symmetric(horizontal: form.pagePadding),
+                  padding: EdgeInsets.symmetric(horizontal: metrics.pagePadding),
                   itemCount: section.items.length,
-                  separatorBuilder: (_, _) => SizedBox(width: form.isTv ? 18 : 12),
+                  separatorBuilder: (_, _) => SizedBox(width: metrics.gridSpacing),
                   itemBuilder: (context, itemIndex) {
                     VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.cover), cacheWidth: 420);
                     return SizedBox(
@@ -2912,7 +2969,6 @@ class _CatalogViewState extends State<_CatalogView> {
 
   @override
   Widget build(BuildContext context) {
-    final form = vodFormOf(context);
     return _AsyncBody<List<VodCategory>>(
       future: _categoriesFuture,
       onRetry: () => setState(() => _categoriesFuture = widget.session.categories()),
@@ -2921,17 +2977,24 @@ class _CatalogViewState extends State<_CatalogView> {
         return Column(
           children: [
             SizedBox(
-              height: form.isTv ? 64 : 52,
+              height: VodLandscapeMetrics.of(context).chipBarHeight,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                padding: EdgeInsets.fromLTRB(form.pagePadding, 6, form.pagePadding, 6),
+                padding: EdgeInsets.fromLTRB(
+                  VodLandscapeMetrics.of(context).pagePadding,
+                  6,
+                  VodLandscapeMetrics.of(context).pagePadding,
+                  6,
+                ),
                 itemCount: categories.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 10),
                 itemBuilder: (context, index) {
                   final category = categories[index];
                   return VodChip(
                     title: category.label,
+                    fontSize: VodLandscapeMetrics.of(context).chipFontSize,
+                    hPadding: VodLandscapeMetrics.of(context).chipHPadding,
                     selected: category.id == _category?.id,
                     onTap: () => setState(() {
                       _category = category;
@@ -3122,7 +3185,12 @@ class _SearchViewState extends State<_SearchView> {
     }
     return ListView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-      padding: EdgeInsets.fromLTRB(form.pagePadding, 8, form.pagePadding, 24),
+      padding: EdgeInsets.fromLTRB(
+        form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
+        8,
+        form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
+        24,
+      ),
       children: [
         if (_history.isNotEmpty) ...[
           Row(
@@ -3185,7 +3253,12 @@ class _SearchViewState extends State<_SearchView> {
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(form.pagePadding, form.isPortrait ? 8 : 16, form.pagePadding, 12),
+          padding: EdgeInsets.fromLTRB(
+            form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
+            form.isPortrait ? 8 : (VodLandscapeMetrics.of(context).compactHeight ? 10 : 16),
+            form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
+            12,
+          ),
           child: Row(
             children: [
               Expanded(
@@ -3236,7 +3309,12 @@ class _SearchViewState extends State<_SearchView> {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-              padding: EdgeInsets.fromLTRB(form.pagePadding, 0, form.pagePadding, 8),
+              padding: EdgeInsets.fromLTRB(
+                form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
+                0,
+                form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
+                8,
+              ),
               itemCount: _suggestions.length,
               separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) =>
@@ -3316,16 +3394,23 @@ class _LiveViewState extends State<_LiveView> {
           children: [
             if (groups.length > 1)
               SizedBox(
-                height: form.isTv ? 64 : 52,
+                height: VodLandscapeMetrics.of(context).chipBarHeight,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.fromLTRB(form.pagePadding, 6, form.pagePadding, 6),
+                  padding: EdgeInsets.fromLTRB(
+                    VodLandscapeMetrics.of(context).pagePadding,
+                    6,
+                    VodLandscapeMetrics.of(context).pagePadding,
+                    6,
+                  ),
                   itemCount: groups.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 10),
                   itemBuilder: (context, index) {
                     final group = groups[index];
                     return VodChip(
                       title: group.label,
+                      fontSize: VodLandscapeMetrics.of(context).chipFontSize,
+                      hPadding: VodLandscapeMetrics.of(context).chipHPadding,
                       selected: group.id == _group?.id,
                       onTap: () => setState(() {
                         _group = group;
@@ -3359,15 +3444,15 @@ class _LiveViewState extends State<_LiveView> {
                             ),
                           );
                         }
-                        final width = MediaQuery.sizeOf(context).width;
+                        final metrics = VodLandscapeMetrics.of(context);
                         return GridView.builder(
                           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                          padding: EdgeInsets.fromLTRB(form.pagePadding, 12, form.pagePadding, 20),
+                          padding: EdgeInsets.fromLTRB(metrics.pagePadding, 12, metrics.pagePadding, 20),
                           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: form.isTv ? (width > 1500 ? 4 : 3) : 3,
-                            crossAxisSpacing: 16,
-                            mainAxisSpacing: 16,
-                            childAspectRatio: 2.6,
+                            crossAxisCount: metrics.liveColumnsFor(metrics.contentWidth),
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
+                            childAspectRatio: metrics.compactHeight ? 2.9 : 2.6,
                           ),
                           itemCount: page.items.length,
                           itemBuilder: (context, index) => VodFocusShell(

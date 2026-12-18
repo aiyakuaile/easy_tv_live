@@ -352,6 +352,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
                               child: Text(
                                 _playButtonLabel(detail),
                                 key: ValueKey(_playButtonLabel(detail)),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                               ),
                             ),
@@ -577,20 +579,30 @@ class _VodDetailPageState extends State<VodDetailPage> {
     });
   }
 
+  /// 播放按钮文案用原始集名，不自己拼「第 X 集」：
+  /// 集名可能是日期/期号/标题（如「2026年12月18日」），拼集号会误导。
+  /// 太长时中间省略保留头尾，日期尾巴等可辨识部分不丢。
+  String _episodeDisplayName(String label) {
+    final name = label.trim();
+    if (name.length <= 16) return name;
+    return '${name.substring(0, 9)}…${name.substring(name.length - 6)}';
+  }
+
   String _playButtonLabel(VodDetail detail) {
     final playlist = detail.playlists[_playlistIndex.clamp(0, detail.playlists.length - 1)];
     final episode = playlist.episodes[_currentEpisodeIndex.clamp(0, playlist.episodes.length - 1)];
+    final name = _episodeDisplayName(episode.label);
     if (_historyMatchesCurrent(detail)) {
       final entry = _history!;
       if (entry.isResumable) {
         final at = _formatClock(entry.positionSec);
-        return playlist.episodes.length <= 1 ? '继续播放 · $at' : '继续播放第 ${episode.label} 集 · $at';
+        return playlist.episodes.length <= 1 ? '继续播放 · $at' : '继续播放 $name · $at';
       }
       // 上一集已看完、记录指向本集开头。
-      if (entry.positionSec < 5 && _currentEpisodeIndex > 0) return '继续播放第 ${episode.label} 集';
+      if (entry.positionSec < 5 && _currentEpisodeIndex > 0) return '继续播放 $name';
     }
     if (playlist.episodes.length <= 1) return '立即播放';
-    return _currentEpisodeIndex == 0 ? '播放第 ${episode.label} 集' : '继续播放第 ${episode.label} 集';
+    return _currentEpisodeIndex == 0 ? '播放 $name' : '继续播放 $name';
   }
 
   String _formatClock(int seconds) {

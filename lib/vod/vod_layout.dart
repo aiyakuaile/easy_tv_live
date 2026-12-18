@@ -33,12 +33,283 @@ extension VodFormX on VodForm {
     VodForm.tv => 48,
   };
 
-  /// 海报网格列数。
+  /// 海报网格列数（旧入口，竖屏/兜底用）。
+  /// 横屏/TV 首页请用 [VodLandscapeMetrics.posterColumnsFor]，
+  /// 它按内容区宽度（扣侧栏与边距）和目标卡宽推导，不写死列数。
   int posterColumns(double width) => switch (this) {
-    VodForm.phonePortrait => width < 360 ? 3 : 3,
+    VodForm.phonePortrait => 3,
     VodForm.phoneLandscape => width > 1000 ? 6 : 5,
     VodForm.tv => width > 1500 ? 7 : 6,
   };
+}
+
+/// 横屏首页布局指标：按可用宽高分档，兼顾大小屏幕。
+///
+/// 断点策略（逻辑像素）：
+/// - 手机小横屏（高 < 430，如 640×360、844×390、915×412）：
+///   顶栏高 48、边距 16、源 Tab 高 48，栏目卡约 112 宽，
+///   一屏能看到一整栏 + 下一栏标题，不被大卡挤压；
+/// - 手机大横屏/小平板（宽 < 1050 且高 < 620）：
+///   顶栏高 52、边距 20、卡约 128；
+/// - 平板横屏（高 ≥ 620 或宽 ≥ 1100）：顶栏高 56、边距 28、卡约 144，
+///   字号间距放大，不显空；
+/// - 安卓 TV 720p 档（高 ≤ 600，常见 960×540）：顶栏高 64、边距 36、
+///   卡约 148；1080p 档（高 ≤ 800）：顶栏高 72、边距 44、卡约 164；
+///   更大：顶栏高 80、边距 52、卡约 180。TV 保留安全边距与大字号，
+///   遥控焦点尺寸不缩水。
+///
+/// 网格列数不写死：以目标卡宽反推列数并钳制，卡宽落在
+/// 104–196 之间，小屏不挤成细条、大屏不稀疏成巨卡。
+class VodLandscapeMetrics {
+  final VodForm form;
+  final Size screen;
+
+  /// 是否小高度横屏（手机横屏）：纵向空间最紧，优先压缩纵向占用。
+  final bool compactHeight;
+
+  final double brandSize;
+  final double pagePadding;
+  final double sourceBarHeight;
+  final double chipBarHeight;
+  final double chipFontSize;
+  final double chipHPadding;
+  final double actionIconSize;
+  final double actionLabelSize;
+  final double brandTitleSize;
+  final double sectionTitleSize;
+  final double cardTitleSize;
+  final double cardSubtitleSize;
+  final double gridSpacing;
+  final double gridMainSpacing;
+
+  /// 网格目标卡宽（反推列数用）。
+  final double targetCardWidth;
+
+  const VodLandscapeMetrics._({
+    required this.form,
+    required this.screen,
+    required this.compactHeight,
+    required this.brandSize,
+    required this.pagePadding,
+    required this.sourceBarHeight,
+    required this.chipBarHeight,
+    required this.chipFontSize,
+    required this.chipHPadding,
+    required this.actionIconSize,
+    required this.actionLabelSize,
+    required this.brandTitleSize,
+    required this.sectionTitleSize,
+    required this.cardTitleSize,
+    required this.cardSubtitleSize,
+    required this.gridSpacing,
+    required this.gridMainSpacing,
+    required this.targetCardWidth,
+  });
+
+  factory VodLandscapeMetrics.of(BuildContext context) => VodLandscapeMetrics.resolve(vodFormOf(context), MediaQuery.sizeOf(context));
+
+  factory VodLandscapeMetrics.resolve(VodForm form, Size screen) {
+    final w = screen.width.isFinite && screen.width > 0 ? screen.width : 800.0;
+    final h = screen.height.isFinite && screen.height > 0 ? screen.height : 400.0;
+    final size = Size(w, h);
+    if (form.isTv) {
+      if (h <= 600) {
+        return VodLandscapeMetrics._(
+          form: form,
+          screen: size,
+          compactHeight: false,
+          brandSize: 36,
+          pagePadding: 36,
+          sourceBarHeight: 64,
+          chipBarHeight: 56,
+          chipFontSize: 15,
+          chipHPadding: 18,
+          actionIconSize: 26,
+          actionLabelSize: 14,
+          brandTitleSize: 18,
+          sectionTitleSize: 21,
+          cardTitleSize: 16,
+          cardSubtitleSize: 13,
+          gridSpacing: 16,
+          gridMainSpacing: 20,
+          targetCardWidth: 150,
+        );
+      }
+      if (h <= 800) {
+        return VodLandscapeMetrics._(
+          form: form,
+          screen: size,
+          compactHeight: false,
+          brandSize: 40,
+          pagePadding: 44,
+          sourceBarHeight: 72,
+          chipBarHeight: 60,
+          chipFontSize: 16,
+          chipHPadding: 20,
+          actionIconSize: 28,
+          actionLabelSize: 15,
+          brandTitleSize: 19,
+          sectionTitleSize: 23,
+          cardTitleSize: 17,
+          cardSubtitleSize: 14,
+          gridSpacing: 18,
+          gridMainSpacing: 22,
+          targetCardWidth: 164,
+        );
+      }
+      return VodLandscapeMetrics._(
+        form: form,
+        screen: size,
+        compactHeight: false,
+        brandSize: 44,
+        pagePadding: 52,
+        sourceBarHeight: 80,
+        chipBarHeight: 64,
+        chipFontSize: 17,
+        chipHPadding: 22,
+        actionIconSize: 30,
+        actionLabelSize: 16,
+        brandTitleSize: 20,
+        sectionTitleSize: 24,
+        cardTitleSize: 17,
+        cardSubtitleSize: 14,
+        gridSpacing: 20,
+        gridMainSpacing: 24,
+        targetCardWidth: 180,
+      );
+    }
+    if (form.isPortrait) {
+      // 竖屏不走横屏指标，给一组与旧版一致的兜底值，避免误用时变形。
+      return VodLandscapeMetrics._(
+        form: form,
+        screen: size,
+        compactHeight: false,
+        brandSize: 32,
+        pagePadding: 16,
+        sourceBarHeight: 56,
+        chipBarHeight: 52,
+        chipFontSize: 14,
+        chipHPadding: 16,
+        actionIconSize: 22,
+        actionLabelSize: 13,
+        brandTitleSize: 15,
+        sectionTitleSize: 18,
+        cardTitleSize: 14,
+        cardSubtitleSize: 12,
+        gridSpacing: 12,
+        gridMainSpacing: 16,
+        targetCardWidth: 128,
+      );
+    }
+    // 手机横屏三档。
+    if (h < 430 || w < 760) {
+      return VodLandscapeMetrics._(
+        form: form,
+        screen: size,
+        compactHeight: true,
+        brandSize: 28,
+        pagePadding: 16,
+        sourceBarHeight: 48,
+        chipBarHeight: 46,
+        chipFontSize: 13,
+        chipHPadding: 13,
+        actionIconSize: 20,
+        actionLabelSize: 11,
+        brandTitleSize: 13,
+        sectionTitleSize: 16,
+        cardTitleSize: 13,
+        cardSubtitleSize: 11.5,
+        gridSpacing: 10,
+        gridMainSpacing: 14,
+        targetCardWidth: 124,
+      );
+    }
+    if (w < 1050 && h < 620) {
+      return VodLandscapeMetrics._(
+        form: form,
+        screen: size,
+        compactHeight: false,
+        brandSize: 30,
+        pagePadding: 20,
+        sourceBarHeight: 52,
+        chipBarHeight: 50,
+        chipFontSize: 14,
+        chipHPadding: 15,
+        actionIconSize: 22,
+        actionLabelSize: 12,
+        brandTitleSize: 14,
+        sectionTitleSize: 17,
+        cardTitleSize: 14,
+        cardSubtitleSize: 12,
+        gridSpacing: 12,
+        gridMainSpacing: 16,
+        targetCardWidth: 138,
+      );
+    }
+    return VodLandscapeMetrics._(
+      form: form,
+      screen: size,
+      compactHeight: false,
+      brandSize: 34,
+      pagePadding: 28,
+      sourceBarHeight: 56,
+      chipBarHeight: 52,
+      chipFontSize: 14,
+      chipHPadding: 16,
+      actionIconSize: 24,
+      actionLabelSize: 13,
+      brandTitleSize: 16,
+      sectionTitleSize: 19,
+      cardTitleSize: 15,
+      cardSubtitleSize: 12.5,
+      gridSpacing: 14,
+      gridMainSpacing: 18,
+      targetCardWidth: 152,
+    );
+  }
+
+  /// 内容区可用宽（顶栏布局内容全宽，只扣左右边距），网格/栏目行估算用。
+  double get contentWidth => (screen.width - pagePadding * 2).clamp(200.0, double.infinity);
+
+  /// 卡片文字区高度（标题 + 副标题 + 间距），栏目行高/网格宽高比共用。
+  double get cardTextHeight => 7 + cardTitleSize * 1.25 + cardSubtitleSize * 1.3;
+
+  /// 海报网格列数：按内容宽与目标卡宽反推，钳制 3–8 列。
+  int posterColumnsFor(double availableWidth) {
+    final avail = availableWidth.isFinite && availableWidth > 0 ? availableWidth : contentWidth;
+    final cols = ((avail + gridSpacing) / (targetCardWidth + gridSpacing)).round();
+    return cols.clamp(form.isTv ? 4 : 3, 9);
+  }
+
+  /// 网格实际卡宽（列数定下后均分）。
+  double gridCardWidth(double availableWidth) {
+    final cols = posterColumnsFor(availableWidth);
+    return (availableWidth - gridSpacing * (cols - 1)) / cols;
+  }
+
+  /// 网格宽高比：海报 2:3 + 文字区，卡越宽文字占比越小，不写死 0.60
+  /// （写死时小卡海报被压扁、大卡底部留空）。
+  double gridAspectFor(double cardWidth) => cardWidth / (cardWidth * 1.5 + cardTextHeight);
+
+  /// 栏目横滑行卡宽：按可见张数均分并钳制，下一张露边提示可滑。
+  double sectionCardWidthFor(double availableWidth) {
+    final avail = availableWidth.isFinite && availableWidth > 0 ? availableWidth : contentWidth;
+    // 可见张数随内容宽走（目标卡宽反推 + 0.35 张露边），
+    // 小屏约 5 张、大屏 7 张以上，卡宽始终接近目标值。
+    final visible = (avail + gridSpacing) / (targetCardWidth + gridSpacing) + 0.35;
+    final raw = (avail - gridSpacing * (visible - 1)) / visible;
+    return raw.clamp(104.0, form.isTv ? 196.0 : 168.0);
+  }
+
+  /// 栏目行高：海报 2:3 + 文字区，与实际卡宽联动不裁副标题。
+  double sectionRailHeightFor(double cardWidth) => cardWidth * 1.5 + cardTextHeight;
+
+  /// 影视直播频道网格列数：频道卡是横卡，目标宽比海报大。
+  int liveColumnsFor(double availableWidth) {
+    final target = form.isTv ? 300.0 : (compactHeight ? 248.0 : 272.0);
+    final cols = ((availableWidth + 14) / (target + 14)).round();
+    return cols.clamp(2, 5);
+  }
 }
 
 /// 影视深色配色，首页/详情/播放控制层统一。
@@ -277,47 +548,68 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
         FractionallySizedBox(widthFactor: 0.6, child: _block(height: 11, radius: 4)),
       ],
     );
+    final metrics = VodLandscapeMetrics.of(context);
     if (widget.sectionRows) {
-      return ListView(
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(form.isPortrait ? 12 : form.pagePadding, 14, form.isPortrait ? 12 : form.pagePadding, 20),
-        children: [
-          for (var section = 0; section < 3; section++) ...[
-            Row(
-              children: [
-                Container(
-                  width: 4,
-                  height: 18,
-                  decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
+      // 横屏骨架与真实栏目行同形：卡宽/张数按指标，不再三张均分撑满
+      // （大屏三张巨卡、小屏一栏占满一屏都和真实布局对不上）。
+      final pad = form.isPortrait ? 12.0 : metrics.pagePadding;
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final avail = constraints.maxWidth - pad * 2;
+          final cardWidth = form.isPortrait ? (avail - 16) / 3 : metrics.sectionCardWidthFor(avail);
+          final count = form.isPortrait ? 3 : (avail / (cardWidth + metrics.gridSpacing)).ceil().clamp(3, 9);
+          return ListView(
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(pad, metrics.compactHeight ? 10 : 14, pad, 20),
+            children: [
+              for (var section = 0; section < 3; section++) ...[
+                Row(
+                  children: [
+                    Container(
+                      width: 4,
+                      height: form.isPortrait ? 18 : metrics.sectionTitleSize,
+                      decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
+                    ),
+                    const SizedBox(width: 8),
+                    _block(width: 96, height: 17, radius: 4),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                _block(width: 96, height: 17, radius: 4),
+                SizedBox(height: metrics.compactHeight ? 8 : 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < count; i++) ...[
+                      if (i > 0) SizedBox(width: form.isPortrait ? 8 : metrics.gridSpacing),
+                      SizedBox(width: cardWidth, child: card()),
+                    ],
+                  ],
+                ),
+                SizedBox(height: metrics.compactHeight ? 14 : 22),
               ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (var i = 0; i < 3; i++) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: card())],
-              ],
-            ),
-            const SizedBox(height: 22),
-          ],
-        ],
+            ],
+          );
+        },
       );
     }
-    final width = MediaQuery.sizeOf(context).width;
-    return GridView.builder(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(form.pagePadding, 12, form.pagePadding, 20),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: form.posterColumns(width),
-        crossAxisSpacing: form.isTv ? 20 : 12,
-        mainAxisSpacing: form.isTv ? 24 : 16,
-        childAspectRatio: 0.60,
-      ),
-      itemCount: form.posterColumns(width) * 2,
-      itemBuilder: (context, index) => card(),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
+        final avail = constraints.maxWidth - pad * 2;
+        final columns = form.isPortrait ? form.posterColumns(constraints.maxWidth) : metrics.posterColumnsFor(avail);
+        final cardWidth = (avail - metrics.gridSpacing * (columns - 1)) / columns;
+        return GridView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(pad, 12, pad, 20),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            crossAxisSpacing: form.isPortrait ? 12 : metrics.gridSpacing,
+            mainAxisSpacing: form.isPortrait ? 16 : metrics.gridMainSpacing,
+            childAspectRatio: form.isPortrait ? 0.60 : metrics.gridAspectFor(cardWidth),
+          ),
+          itemCount: columns * 2,
+          itemBuilder: (context, index) => card(),
+        );
+      },
     );
   }
 }
@@ -364,6 +656,10 @@ class VodChip extends StatelessWidget {
 
   /// 大屏遥控焦点变化回调（源 Tab 居中滚动用）；竖屏不触发。
   final ValueChanged<bool>? onFocusChange;
+
+  /// 横屏首页按屏幕档位传字号/横向内边距；不传走旧默认（详情/播放页不变）。
+  final double? fontSize;
+  final double? hPadding;
   const VodChip({
     super.key,
     required this.title,
@@ -373,6 +669,8 @@ class VodChip extends StatelessWidget {
     this.icon,
     this.onTap,
     this.onFocusChange,
+    this.fontSize,
+    this.hPadding,
   });
 
   @override
@@ -398,7 +696,7 @@ class VodChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: VodMotion.duration(context, VodMotion.normal),
           curve: VodMotion.curve,
-          padding: EdgeInsets.symmetric(horizontal: form.isTv ? 22 : 16, vertical: form.isPortrait ? 9 : 10),
+          padding: EdgeInsets.symmetric(horizontal: hPadding ?? (form.isTv ? 22 : 16), vertical: form.isPortrait ? 9 : 10),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
@@ -419,8 +717,12 @@ class VodChip extends StatelessWidget {
               AnimatedDefaultTextStyle(
                 duration: VodMotion.duration(context, VodMotion.normal),
                 curve: VodMotion.curve,
-                style: TextStyle(color: fg, fontSize: form.isTv ? 17 : 14, fontWeight: selected ? FontWeight.w600 : FontWeight.normal),
-                child: Text(title),
+                style: TextStyle(
+                  color: fg,
+                  fontSize: fontSize ?? (form.isTv ? 17 : 14),
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                ),
+                child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ],
           ),
@@ -511,17 +813,23 @@ class VodSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
+    final metrics = VodLandscapeMetrics.of(context);
+    final titleSize = form.isPortrait ? 18.0 : metrics.sectionTitleSize;
     return Row(
       children: [
         Container(
           width: 4,
-          height: form.isTv ? 24 : 18,
+          height: titleSize,
           decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
         ),
         const SizedBox(width: 10),
-        Text(
-          title,
-          style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: titleSize, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
+          ),
         ),
         if (count != null) ...[
           const SizedBox(width: 8),
@@ -546,10 +854,12 @@ class VodEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    final owlSize = form.isTv ? 96.0 : 76.0;
+    final metrics = VodLandscapeMetrics.of(context);
+    // 小横屏高度紧：猫头鹰缩小并可滚动，避免空状态溢出。
+    final owlSize = metrics.compactHeight ? 52.0 : (form.isTv ? 96.0 : 76.0);
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 40),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: 40, vertical: metrics.compactHeight ? 12 : 0),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

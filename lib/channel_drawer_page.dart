@@ -17,10 +17,12 @@ class ChannelDrawerPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final drawWidth = max(size.width * 0.55 + MediaQuery.paddingOf(context).left, 360.0);
+    // 横屏抽屉：小屏保底 340 看得清频道名，平板封顶 560 不遮满屏，
+    // 且不超过屏宽 92% 留出视频区可点关闭。
+    final drawWidth = (size.width * 0.55 + MediaQuery.paddingOf(context).left).clamp(340.0, 560.0);
     return Container(
       padding: EdgeInsets.only(left: MediaQuery.paddingOf(context).left),
-      width: isLandscape ? min(drawWidth, size.width) : size.width,
+      width: isLandscape ? min(drawWidth, size.width * 0.92) : size.width,
       decoration: const BoxDecoration(gradient: LinearGradient(colors: [Colors.black, Colors.black87, Colors.transparent])),
       child: ChannelListPanel(channelListModel: channelListModel, onTapChannel: onTapChannel, autofocusPlaying: EnvUtil.isTV()),
     );
