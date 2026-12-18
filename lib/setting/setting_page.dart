@@ -23,7 +23,7 @@ import '../provider/theme_provider.dart';
 ///   单列，纯触摸；主页入口在头部右上角 GitHub 图标，赞赏与订阅管理
 ///   在首组「关于应用」；
 /// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏 logo（右侧
-///   GitHub 主页图标）、返回、赞赏与订阅管理固定入口与分组导航，右栏只
+///   GitHub 主页图标）、返回、赞赏/订阅管理/字体固定入口与分组导航，右栏只
 ///   显示选中组，导航聚焦即预览切换；TV 遥控左右在
 ///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
 ///   双栏整体限宽居中，大屏两侧留白，不整屏铺满；
@@ -77,7 +77,7 @@ class _SettingPageState extends State<SettingPage> {
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
     final focusable = twoPane || !EnvUtil.isMobile;
-    // 双栏时赞赏/订阅管理抽到左栏固定入口、主页抽到 logo 右侧 GitHub
+    // 双栏时赞赏/订阅管理/字体抽到左栏固定入口、主页抽到 logo 右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
     final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
 
@@ -181,6 +181,11 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
+  /// 字体入口：单列在「外观」组内，双栏抽到左栏固定入口。
+  void _openFont(BuildContext context) {
+    Navigator.pushNamed(context, RouterKeys.settingFont);
+  }
+
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
   /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
@@ -215,13 +220,8 @@ class _SettingPageState extends State<SettingPage> {
           onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
         ),
         rows: [
-          _SettingRow(
-            icon: Icons.font_download_outlined,
-            title: S.current.setFont,
-            onTap: () {
-              Navigator.pushNamed(context, RouterKeys.settingFont);
-            },
-          ),
+          // 双栏时字体抽到左栏固定入口，外观组不再重复；单列保留此行。
+          if (!twoPane) _SettingRow(icon: Icons.font_download_outlined, title: S.current.setFont, onTap: () => _openFont(context)),
           _SettingRow(
             icon: Icons.wallpaper_outlined,
             title: S.current.setBackground,
@@ -480,7 +480,7 @@ class _SettingPageState extends State<SettingPage> {
                 ),
                 SizedBox(height: compact ? 12 : 24),
                 _buildSideHeader(compact),
-                // 赞赏与订阅管理从分组抽到左栏固定入口，不随导航滚动，
+                // 赞赏、订阅管理与字体从分组抽到左栏固定入口，不随导航滚动，
                 // 可遥控聚焦；确认即打开对应页面，不切换右栏分组。
                 SizedBox(height: compact ? 12 : 20),
                 _SideActionItem(
@@ -495,6 +495,13 @@ class _SettingPageState extends State<SettingPage> {
                   title: S.current.setSubscriptionManagement,
                   compact: compact,
                   onSelect: () => _openSubscriptionManagement(context),
+                ),
+                const SizedBox(height: 6),
+                _SideActionItem(
+                  icon: Icons.font_download_outlined,
+                  title: S.current.setFont,
+                  compact: compact,
+                  onSelect: () => _openFont(context),
                 ),
               ],
             ),
@@ -999,7 +1006,7 @@ class _SettingPageState extends State<SettingPage> {
   }
 }
 
-/// 双栏左栏固定入口（赞赏 / 订阅管理）：卡片底与分组导航区分，
+/// 双栏左栏固定入口（赞赏 / 订阅管理 / 字体）：卡片底与分组导航区分，
 /// 聚焦主题色高亮，确认打开对应页面，不切换右栏分组。
 class _SideActionItem extends StatelessWidget {
   final IconData icon;
