@@ -189,7 +189,9 @@ class _SettingRemoteState extends State<SettingRemote> {
         minimumSize: const Size(0, 50),
         padding: const EdgeInsets.symmetric(horizontal: 24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        // 从主题 labelLarge 派生，保持 inherit:false 与按钮默认样式一致，
+        // 避免样式切换插值时 inherit 不一致报错（见 subscribe_page）。
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       icon: _applying
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
@@ -210,7 +212,9 @@ class _SettingRemoteState extends State<SettingRemote> {
         padding: const EdgeInsets.symmetric(horizontal: 24),
         side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        // 从主题 labelLarge 派生，保持 inherit:false 与按钮默认样式一致，
+        // 避免样式切换插值时 inherit 不一致报错（见 subscribe_page）。
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       icon: const Icon(Icons.delete_outline, size: 20),
       label: Text(S.current.setDeleteRemoteConfig),

@@ -440,7 +440,12 @@ class _SubScribePageState extends State<SubScribePage> {
       padding: compact ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4) : null,
       minimumSize: compact ? const Size(0, 36) : null,
       tapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
-      textStyle: emphasized ? const TextStyle(fontWeight: FontWeight.w600) : null,
+      // 始终给 textStyle 且从主题 labelLarge 派生：material_ui 的
+      // labelLarge 是 inherit:false，若 emphasized 时给 inherit:true 的
+      // 裸 TextStyle、非 emphasized 时给 null（回落 labelLarge），
+      // 使用中切换时 Material 内部 AnimatedDefaultTextStyle 插值会因
+      // inherit 不一致报错。派生样式 inherit 两端一致且保留主题字体。
+      textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500),
     );
   }
 
