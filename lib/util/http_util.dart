@@ -53,7 +53,8 @@ class HttpUtil {
   /// 自动模式多线路竞速，谁先返回有效内容用谁并取消其余，
   /// 记住最快线路下次优先；直连/手动只有一条线路。
   /// [validator] 可进一步判定内容是否有效（如版本文件必须含 latest_version），
-  /// 不合格的线路视为失败，不会抢先胜出。
+  /// 不合格的线路视为失败，不会抢先胜出；非 GitHub 地址同样校验。
+  /// [allowJsDelivr] 为 false 时自动模式不走 jsDelivr 缓存线路（要最新版的文件）。
   Future<T?> getRequest<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
@@ -62,6 +63,7 @@ class HttpUtil {
     ProgressCallback? onReceiveProgress,
     bool isShowLoading = true,
     bool Function(dynamic data)? validator,
+    bool allowJsDelivr = true,
   }) async {
     if (isShowLoading) EasyLoading.show();
     try {
@@ -72,6 +74,7 @@ class HttpUtil {
         cancelToken: cancelToken,
         onReceiveProgress: onReceiveProgress,
         validator: validator,
+        allowJsDelivr: allowJsDelivr,
       );
       if (isShowLoading) EasyLoading.dismiss();
       return data;
@@ -89,6 +92,7 @@ class HttpUtil {
     CancelToken? cancelToken,
     ProgressCallback? onReceiveProgress,
     bool Function(dynamic data)? validator,
+    bool allowJsDelivr = true,
   }) async {
     if (!GithubProxy.isGithubUrl(path)) {
       final response = await _dio.get<T>(
@@ -98,10 +102,21 @@ class HttpUtil {
         cancelToken: cancelToken,
         onReceiveProgress: onReceiveProgress,
       );
-      return response.data;
+      final data = response.data;
+      // 带 validator 的请求（如影视插件订阅）非 GitHub 地址也校验内容，
+      // HTML 错误页不放行；没带 validator 的老调用方行为不变。
+      if (validator != null && (data == null || _looksLikeHtmlErrorPage(data) || !validator(data))) {
+        throw DioException(
+          requestOptions: response.requestOptions,
+          type: DioExceptionType.badResponse,
+          response: response,
+          error: '返回内容无效',
+        );
+      }
+      return data;
     }
 
-    final candidates = GithubProxy.candidatesFor(path);
+    final candidates = GithubProxy.candidatesFor(path, allowJsDelivr: allowJsDelivr);
     // GitHub 小文件统一按纯文本收，避免各线路 content-type 不同导致
     // Dio 一会儿解成 Map 一会儿给 String，调用方解析不一致。
     final plainOptions = (options ?? Options()).copyWith(responseType: options?.responseType ?? ResponseType.plain);

@@ -9,6 +9,7 @@ import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
+import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
@@ -35,6 +36,8 @@ Future<void> main() async {
   await SpUtil.getInstance();
   // 单包手机+电视：启动时识别设备类型（或读用户手动设置的显示模式）
   await EnvUtil.init();
+  // 读平台实际版本号（pubspec version 写入包信息），供版本检测与设置展示。
+  await AppVersion.init();
   LogUtil.v('设备识别: detectedTV=${EnvUtil.detectedTV}, isTV=${EnvUtil.isTV()}, ${EnvUtil.detectedInfo}');
   if (!EnvUtil.isMobile) {
     final window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;

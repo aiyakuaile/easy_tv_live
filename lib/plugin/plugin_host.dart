@@ -12,6 +12,7 @@ import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:sp_util/sp_util.dart';
 
+import '../util/app_version.dart';
 import '../util/log_util.dart';
 import 'plugin_models.dart';
 
@@ -217,7 +218,7 @@ ${_transformModule(source)}
   static String _hostShim(PluginMeta meta, Map<String, dynamic> settings) {
     final env = {
       'protocol': '1.0.0',
-      'app': {'name': '极简TV', 'version': '3.0.0'},
+      'app': {'name': '极简TV', 'version': AppVersion.version.isEmpty ? '0.0.0' : AppVersion.version},
       'plugin': {'id': meta.id, 'version': meta.version},
       'platform': Platform.operatingSystem,
       'locale': 'zh-CN',

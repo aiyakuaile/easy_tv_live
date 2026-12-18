@@ -8,13 +8,15 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../generated/l10n.dart';
 import 'app_theme.dart';
+import 'app_version.dart';
 import 'env_util.dart';
 import 'http_util.dart';
 import 'log_util.dart';
 import '../widget/app_toast.dart';
 
 class CheckVersionUtil {
-  static const version = '3.0.0';
+  /// 当前版本读平台实际 versionName（见 AppVersion），不写死。
+  static String get version => AppVersion.version;
   static final releaseLink = EnvUtil.sourceReleaseHost();
   static final homeLink = EnvUtil.sourceHomeHost();
   static VersionEntity? latestVersionEntity;
@@ -51,6 +53,12 @@ class CheckVersionUtil {
 
   static Future<VersionEntity?> checkRelease([bool isShowLoading = true, isShowLatestToast = true]) async {
     if (latestVersionEntity != null) return latestVersionEntity;
+    await AppVersion.init();
+    if (version.isEmpty) {
+      // 读不到真实版本就不比较，避免拿空/假版本误报更新或误报最新。
+      LogUtil.v('当前版本未知，跳过版本检测');
+      return null;
+    }
     try {
       final res = await HttpUtil().getRequest(
         EnvUtil.checkVersionHost(),

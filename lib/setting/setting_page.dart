@@ -1,6 +1,7 @@
 import 'package:dpad/dpad.dart';
 import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
+import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/github_proxy.dart';
@@ -274,6 +275,10 @@ class _SettingPageState extends State<SettingPage> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (AppVersion.fullDisplay.isNotEmpty) ...[
+                  Text(AppVersion.fullDisplay, style: const TextStyle(fontSize: 13, color: Colors.white54)),
+                  const SizedBox(width: 8),
+                ],
                 if (_latestVersionEntity != null) ...[
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -556,7 +561,7 @@ class _SettingPageState extends State<SettingPage> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'v${CheckVersionUtil.version}',
+                  AppVersion.display,
                   style: TextStyle(fontSize: 12, color: AppTheme.accent, fontWeight: FontWeight.bold),
                 ),
               ],
@@ -582,7 +587,7 @@ class _SettingPageState extends State<SettingPage> {
               top: 0,
               right: -45,
               child: Text(
-                'v${CheckVersionUtil.version}',
+                AppVersion.display,
                 style: TextStyle(fontSize: 12, color: AppTheme.accent, fontWeight: FontWeight.bold),
               ),
             ),

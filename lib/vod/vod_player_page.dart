@@ -1812,13 +1812,14 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 倍速独立按钮：直接打开倍速面板（与选集分开）。
+  /// 竖屏与横屏/TV 一样图标 + 文字胶囊，与选集按钮同一样式。
   Widget _speedButton(VodForm form) {
     return _controlButton(
       id: 'speed',
       form: form,
       row: _bottomFocusOrder,
       isTop: false,
-      icon: form.isPortrait ? null : Icons.speed,
+      icon: Icons.speed,
       label: _speedLabel,
       pill: true,
       tooltip: '倍速',
@@ -1894,7 +1895,6 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   children: [
                     _playButton(form, value),
                     if (widget.episodes.length > 1) _episodesButton(form),
-                    // 竖屏倍速只留文字胶囊（倍速/1.5x），省下图标宽度防拥挤。
                     _speedButton(form),
                     if (widget.episodes.length > 1)
                       _controlButton(

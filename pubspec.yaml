@@ -45,6 +45,7 @@ dependencies:
   window_manager: ^0.7.2
   intl: ^0.20.3
   path_provider: ^2.1.6
+  package_info_plus: ^10.2.2
   provider: ^6.1.6
   xml: ^7.2.0
   http: ^1.7.0

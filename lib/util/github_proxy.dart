@@ -40,7 +40,8 @@ class ProxyProbeResult {
 
 /// GitHub 资源访问线路管理。
 ///
-/// 所有 GitHub 请求（版本检查、远程配置默认源、字体、赞赏、APK 下载）
+/// 所有 GitHub 请求（版本检查、远程配置默认源、字体、赞赏、APK 下载、
+/// 影视插件订阅的 manifest 与插件 JS）
 /// 都先传原始 github.com / raw.githubusercontent.com 地址进来，
 /// 由这里按当前模式展开成候选线路：
 /// - 直连：只有原始地址；
@@ -177,7 +178,9 @@ class GithubProxy {
   }
 
   /// 按当前模式展开候选线路（自动模式上次最快的排最前）。
-  static List<ProxyCandidate> candidatesFor(String originalUrl) {
+  /// [allowJsDelivr] 为 false 时自动模式不加 jsDelivr 线路：
+  /// CDN 有缓存，manifest / 插件 JS 这类要拿最新版的文件不走它。
+  static List<ProxyCandidate> candidatesFor(String originalUrl, {bool allowJsDelivr = true}) {
     final url = normalize(originalUrl);
     switch (mode) {
       case DataProxyMode.direct:
@@ -188,7 +191,7 @@ class GithubProxy {
         return [ProxyCandidate(route, rewritten ?? url)];
       case DataProxyMode.auto:
         final routes = <ProxyRoute>[
-          if (_jsDelivrUrl(url) != null) jsDelivrRoute,
+          if (allowJsDelivr && _jsDelivrUrl(url) != null) jsDelivrRoute,
           ...proxyRoutes,
           directRoute,
         ];

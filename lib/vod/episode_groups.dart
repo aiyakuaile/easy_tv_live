@@ -112,11 +112,11 @@ abstract final class EpisodeButtonWidth {
     return 0.7;
   }
 
-  /// 按集名文字宽度算按钮宽：文字宽 + 内边距，
-  /// 钳制在 [minWidth, availableWidth]。
-  /// 集名长到超过整行时按钮占满一行，文字换行完整显示不截断。
-  static double resolve({required double labelWidth, required double availableWidth, required double minWidth}) {
-    if (!labelWidth.isFinite || !availableWidth.isFinite || availableWidth <= 0) return minWidth;
-    return (labelWidth + horizontalPadding).clamp(minWidth, math.max(minWidth, availableWidth));
+  /// 按集名文字宽度算按钮宽：文字宽 + 内边距，不设上限。
+  /// 集名再长也单行完整显示：按钮随集名加宽，超过整行宽度时
+  /// 由外层横向滚动读全，不换行、不截断、不省略。
+  static double resolve({required double labelWidth, required double minWidth}) {
+    if (!labelWidth.isFinite || labelWidth < 0) return minWidth;
+    return math.max(minWidth, labelWidth + horizontalPadding);
   }
 }

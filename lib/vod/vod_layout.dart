@@ -909,8 +909,9 @@ class VodEpisodeChoice {
 /// 选集流式布局：按钮宽度按集名实测宽度动态生成，不写死列宽。
 /// 短集名（如「第1集」）紧凑成小按钮一行排多个；
 /// 长集名（如日期命名）按钮自动变宽、单行完整显示，不省略；
-/// 集名长到超过整行宽度时占满一行并换行完整显示（不截断）。
-/// Wrap 不等宽排布，安卓 TV 遥控按空间位置移动焦点，
+/// 集名长到超过整行宽度时按钮继续加宽、独占一行，
+/// 整个选集区横向滚动读全，文字永不换行、不截断。
+/// 不等宽排布，安卓 TV 遥控按空间位置移动焦点，
 /// 上下行按钮宽度不一也能正常落焦。
 class VodEpisodeFlow extends StatelessWidget {
   final List<VodEpisodeChoice> choices;
@@ -929,9 +930,9 @@ class VodEpisodeFlow extends StatelessWidget {
     required this.currentColor,
   });
 
-  /// 按集名实测宽度算按钮宽：文字宽 + 左右内边距，
-  /// 钳制在 [minWidth, availableWidth]；超宽集名占满一行换行。
-  double _buttonWidth(BuildContext context, VodEpisodeChoice choice, double availableWidth) {
+  /// 按集名实测宽度算按钮宽：文字宽 + 左右内边距，不设上限，
+  /// 集名再长按钮也加宽到单行放得下。
+  double _buttonWidth(BuildContext context, VodEpisodeChoice choice) {
     final painter = TextPainter(
       text: TextSpan(
         text: choice.label,
@@ -941,7 +942,7 @@ class VodEpisodeFlow extends StatelessWidget {
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    return EpisodeButtonWidth.resolve(labelWidth: painter.width, availableWidth: availableWidth, minWidth: minWidth);
+    return EpisodeButtonWidth.resolve(labelWidth: painter.width, minWidth: minWidth);
   }
 
   @override
@@ -951,59 +952,108 @@ class VodEpisodeFlow extends StatelessWidget {
       builder: (context, constraints) {
         // 右侧留 6 给当前/锁定角标探出不被裁切。
         final available = constraints.maxWidth.isFinite ? constraints.maxWidth - 6 : minWidth;
-        return Padding(
-          padding: const EdgeInsets.only(top: 6, right: 6),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final choice in choices)
-                SizedBox(
-                  width: _buttonWidth(context, choice, available),
-                  child: VodFocusShell(
-                    radius: 10,
-                    autofocus: choice.autofocus,
-                    onTap: choice.locked ? null : choice.onTap,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        AnimatedContainer(
-                          duration: VodMotion.duration(context, VodMotion.normal),
-                          curve: VodMotion.curve,
-                          constraints: BoxConstraints(minHeight: minHeight),
-                          alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: choice.current ? currentColor : VodColors.surfaceHigh,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            choice.label,
-                            // 不设 maxLines/省略：宽度已按集名动态生成，
-                            // 超行宽时换行完整显示，长集名不截断。
-                            softWrap: true,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: fontSize,
-                              height: 1.25,
-                              fontWeight: choice.current ? FontWeight.w700 : FontWeight.normal,
-                              color: choice.locked
-                                  ? VodColors.textSecondary.withValues(alpha: 0.75)
-                                  : choice.current
-                                  ? Colors.white
-                                  : VodColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        if (choice.locked || choice.current) _badge(locked: choice.locked, isTv: form.isTv),
-                      ],
-                    ),
-                  ),
-                ),
+        final widths = [for (final choice in choices) _buttonWidth(context, choice)];
+        // 按可用宽度手动分行（Wrap 会把超宽子项钳到行宽导致文字换行）：
+        // 普通按钮一行排多个，超宽集名按钮独占一行且宽度不钳制。
+        final rows = <List<int>>[];
+        var row = <int>[];
+        var rowWidth = 0.0;
+        for (var i = 0; i < choices.length; i++) {
+          final width = widths[i];
+          if (row.isNotEmpty && rowWidth + 10 + width > available) {
+            rows.add(row);
+            row = [];
+            rowWidth = 0;
+          }
+          rowWidth += (row.isEmpty ? 0 : 10) + width;
+          row.add(i);
+        }
+        if (row.isNotEmpty) rows.add(row);
+        var contentWidth = available;
+        for (final r in rows) {
+          var w = 0.0;
+          for (var j = 0; j < r.length; j++) {
+            w += (j == 0 ? 0 : 10) + widths[r[j]];
+          }
+          if (w > contentWidth) contentWidth = w;
+        }
+        final column = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var r = 0; r < rows.length; r++) ...[
+              if (r > 0) const SizedBox(height: 10),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var j = 0; j < rows[r].length; j++) ...[
+                    if (j > 0) const SizedBox(width: 10),
+                    SizedBox(width: widths[rows[r][j]], child: _button(context, form, choices[rows[r][j]])),
+                  ],
+                ],
+              ),
             ],
-          ),
+          ],
+        );
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          // 有超宽集名时整个选集区横向滚动，单行文字横向读全；
+          // 没有超宽时不套滚动区，手势与焦点行为和原来一致。
+          child: contentWidth > available
+              ? SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                  child: SizedBox(
+                    width: contentWidth + 6,
+                    child: Padding(padding: const EdgeInsets.only(right: 6), child: column),
+                  ),
+                )
+              : Padding(padding: const EdgeInsets.only(right: 6), child: column),
         );
       },
+    );
+  }
+
+  Widget _button(BuildContext context, VodForm form, VodEpisodeChoice choice) {
+    return VodFocusShell(
+      radius: 10,
+      autofocus: choice.autofocus,
+      onTap: choice.locked ? null : choice.onTap,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedContainer(
+            duration: VodMotion.duration(context, VodMotion.normal),
+            curve: VodMotion.curve,
+            constraints: BoxConstraints(minHeight: minHeight),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: choice.current ? currentColor : VodColors.surfaceHigh,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              choice.label,
+              // 单行完整显示：按钮宽已按集名实测加宽，
+              // 不换行、不省略、不截断。
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.visible,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: fontSize,
+                height: 1.25,
+                fontWeight: choice.current ? FontWeight.w700 : FontWeight.normal,
+                color: choice.locked
+                    ? VodColors.textSecondary.withValues(alpha: 0.75)
+                    : choice.current
+                    ? Colors.white
+                    : VodColors.textPrimary,
+              ),
+            ),
+          ),
+          if (choice.locked || choice.current) _badge(locked: choice.locked, isTv: form.isTv),
+        ],
+      ),
     );
   }
 

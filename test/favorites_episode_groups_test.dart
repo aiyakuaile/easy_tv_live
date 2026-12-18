@@ -103,9 +103,8 @@ void main() {
   });
 
   group('选集按钮动态宽度', () {
-    double widthOf(String label, {double available = 352, double minWidth = 56, double fontSize = 14}) => EpisodeButtonWidth.resolve(
+    double widthOf(String label, {double minWidth = 56, double fontSize = 14}) => EpisodeButtonWidth.resolve(
       labelWidth: EpisodeButtonWidth.estimateLabelWidth(label, fontSize),
-      availableWidth: available,
       minWidth: minWidth,
     );
 
@@ -122,13 +121,16 @@ void main() {
       expect(widthOf('2026年12月18日第25期特别节目完整版'), greaterThan(date));
     });
 
-    test('集名长到超过整行时占满一行（换行完整显示）', () {
-      expect(widthOf('这是一个极端超长的集名用来验证占满整行换行完整显示不截断'), 352);
+    test('集名超过整行也不钳制：按钮继续加宽单行完整显示', () {
+      const label = '这是一个极端超长的集名用来验证单行完整显示不换行不截断不省略';
+      final width = widthOf(label);
+      expect(width, greaterThan(352));
+      expect(width, greaterThanOrEqualTo(EpisodeButtonWidth.estimateLabelWidth(label, 14) + EpisodeButtonWidth.horizontalPadding));
     });
 
-    test('可用宽度异常时回退最小宽度', () {
-      expect(EpisodeButtonWidth.resolve(labelWidth: 100, availableWidth: 0, minWidth: 56), 56);
-      expect(EpisodeButtonWidth.resolve(labelWidth: double.nan, availableWidth: 352, minWidth: 56), 56);
+    test('文字宽度异常时回退最小宽度', () {
+      expect(EpisodeButtonWidth.resolve(labelWidth: double.nan, minWidth: 56), 56);
+      expect(EpisodeButtonWidth.resolve(labelWidth: -1, minWidth: 56), 56);
     });
 
     test('集名宽度估算：中文 1em、数字 0.6em', () {

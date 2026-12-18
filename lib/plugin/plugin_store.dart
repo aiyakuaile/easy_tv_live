@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../util/http_util.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart';
 import 'plugin_models.dart';
@@ -86,8 +87,6 @@ class PluginStore {
     await SpUtil.putString(_sourceEnabledKey, jsonEncode(map));
     activeNotifier.value++;
   }
-
-  static final Dio _dio = Dio();
 
   static bool get showMature => SpUtil.getBool(_showMatureKey, defValue: false) ?? false;
 
@@ -373,27 +372,41 @@ class PluginStore {
     return file.path;
   }
 
+  /// 下载上限：manifest 与单个插件 JS 都远小于此，超限视为无效内容。
+  static const _maxDownloadLength = 4 * 1024 * 1024;
+
+  /// 内容形态校验：必须是插件列表 JSON 或插件 JS。
+  /// 代理线路返回的 HTML 错误页、纯文本报错（如 404: Not Found）过不了，
+  /// 在竞速里判该线路失败并换线，不会污染插件缓存与完整性校验。
+  @visibleForTesting
+  static bool isValidPluginContent(dynamic data) {
+    if (data is! String || data.isEmpty || data.length > _maxDownloadLength) return false;
+    final head = data.trimLeft().replaceFirst('\uFEFF', '').trimLeft();
+    if (head.startsWith('{')) return _looksLikeManifest(head);
+    return RegExp(r'export\s+(const|let|var)\s+meta\s*=|export\s+default\b').hasMatch(data);
+  }
+
+  /// 下载 manifest / 插件 JS。GitHub 地址按数据代理模式选线路
+  /// （直连 / 自动竞速 / 手动，复用 HttpUtil + GithubProxy），
+  /// 非 GitHub 地址直连不受影响；两种都做内容形态校验。
+  /// 不走 jsDelivr：CDN 缓存会让 manifest 与插件更新延迟生效。
   static Future<String> _downloadText(String url) async {
-    try {
-      final response = await _dio.get<List<int>>(
-        url,
-        options: Options(
-          responseType: ResponseType.bytes,
-          sendTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(seconds: 30),
-          headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'},
-        ),
-      );
-      final bytes = response.data ?? const [];
-      if (bytes.length > 4 * 1024 * 1024) {
-        throw const PluginCallException('UPSTREAM_ERROR', '订阅文件过大');
-      }
-      return utf8.decode(bytes, allowMalformed: true);
-    } on PluginCallException {
-      rethrow;
-    } catch (e) {
-      LogUtil.v('影视订阅下载失败 $url: $e');
-      throw PluginCallException('NETWORK', '下载失败：$e');
+    final content = await HttpUtil().getRequest<String>(
+      url,
+      isShowLoading: false,
+      allowJsDelivr: false,
+      validator: isValidPluginContent,
+      options: Options(
+        responseType: ResponseType.plain,
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'},
+      ),
+    );
+    if (content == null) {
+      LogUtil.v('影视订阅下载失败 $url');
+      throw const PluginCallException('NETWORK', '下载失败，请检查网络或数据代理设置');
     }
+    return content.startsWith('\uFEFF') ? content.substring(1) : content;
   }
 }
