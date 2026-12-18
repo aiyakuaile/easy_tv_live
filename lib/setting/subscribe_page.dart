@@ -61,6 +61,9 @@ class _SubScribePageState extends State<SubScribePage> {
   /// 正在刷新的影视订阅地址集合：对应条目刷新按钮转圈并禁用，防重复点击。
   final Set<String> _refreshingUrls = {};
 
+  /// 剪贴板链接询问进行中（含确认后的订阅处理）：防切回前台时重复弹窗。
+  bool _checkingClipboard = false;
+
   @override
   void initState() {
     super.initState();
@@ -96,11 +99,13 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   Future<void> _pasteClipboard() async {
-    if (EnvUtil.isTV()) return;
-    final clipData = await Clipboard.getData(Clipboard.kTextPlain);
-    if (!mounted) return;
-    final clipText = clipData?.text;
-    if (clipText != null && clipText.startsWith('http')) {
+    if (EnvUtil.isTV() || _checkingClipboard) return;
+    _checkingClipboard = true;
+    try {
+      final clipData = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted) return;
+      final clipText = clipData?.text;
+      if (clipText == null || !clipText.startsWith('http')) return;
       final res = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -128,10 +133,18 @@ class _SubScribePageState extends State<SubScribePage> {
           );
         },
       );
+      // 确认后先清理剪贴板再处理订阅：处理耗时/失败期间切回前台
+      // 也不会拿同一链接重复弹询问框。取消同样清理，避免反复询问。
+      try {
+        await Clipboard.setData(const ClipboardData(text: ''));
+      } catch (e) {
+        LogUtil.e('clear clipboard failed: $e');
+      }
       if (res == true) {
         await _pareUrl(clipText);
       }
-      Clipboard.setData(const ClipboardData(text: ''));
+    } finally {
+      _checkingClipboard = false;
     }
   }
 
