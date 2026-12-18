@@ -111,6 +111,44 @@ class _SettingPageState extends State<SettingPage> {
   }) {
     return [
       _SettingGroupDef(
+        title: '关于应用',
+        icon: Icons.info_outlined,
+        rows: [
+          _SettingRow(
+            icon: Icons.card_giftcard_outlined,
+            title: EnvUtil.isTV() ? '扫码赞赏' : '赞赏榜',
+            onTap: () {
+              if (EnvUtil.isTV()) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('扫码赞赏')),
+                      body: const TvAppreciatePage(),
+                    ),
+                  ),
+                );
+              } else {
+                Navigator.pushNamed(context, RouterKeys.settingReward);
+              }
+            },
+          ),
+          _SettingRow(
+            icon: Icons.home_outlined,
+            title: S.current.homePage,
+            onTap: () {
+              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.description_outlined,
+            title: S.current.releaseHistory,
+            onTap: () {
+              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.releaseLink);
+            },
+          ),
+        ],
+      ),
+      _SettingGroupDef(
         title: '订阅与影视',
         icon: Icons.subscriptions_outlined,
         rows: [
@@ -240,8 +278,8 @@ class _SettingPageState extends State<SettingPage> {
         ],
       ),
       _SettingGroupDef(
-        title: '更新与关于',
-        icon: Icons.info_outlined,
+        title: '更新',
+        icon: Icons.update_outlined,
         rows: [
           _SettingRow(
             icon: Icons.update_outlined,
@@ -286,38 +324,6 @@ class _SettingPageState extends State<SettingPage> {
             trailing: _SettingSwitch(value: theme.useLightVersionCheck),
             onTap: () {
               context.read<ThemeProvider>().setLightVersionCheck(!theme.useLightVersionCheck);
-            },
-          ),
-          _SettingRow(
-            icon: Icons.home_outlined,
-            title: S.current.homePage,
-            onTap: () {
-              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
-            },
-          ),
-          _SettingRow(
-            icon: Icons.description_outlined,
-            title: S.current.releaseHistory,
-            onTap: () {
-              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.releaseLink);
-            },
-          ),
-          _SettingRow(
-            icon: Icons.card_giftcard_outlined,
-            title: EnvUtil.isTV() ? '扫码赞赏' : '赞赏榜',
-            onTap: () {
-              if (EnvUtil.isTV()) {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('扫码赞赏')),
-                      body: const TvAppreciatePage(),
-                    ),
-                  ),
-                );
-              } else {
-                Navigator.pushNamed(context, RouterKeys.settingReward);
-              }
             },
           ),
         ],
