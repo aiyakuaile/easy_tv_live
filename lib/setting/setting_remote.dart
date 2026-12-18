@@ -13,6 +13,7 @@ import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
+import '../util/app_theme.dart';
 import '../util/log_util.dart';
 import '../widget/app_toast.dart';
 
@@ -31,6 +32,7 @@ class _SettingRemoteState extends State<SettingRemote> {
   String? _address;
   String? _ip;
   final _port = 9928;
+  bool _applying = false;
 
   late final _controller = TextEditingController(text: context.read<ThemeProvider>().remoteControlLink ?? '');
 
@@ -43,7 +45,7 @@ class _SettingRemoteState extends State<SettingRemote> {
     }
     _server = await HttpServer.bind(_ip, _port);
     _address = 'http://$_ip:$_port';
-    setState(() {});
+    if (mounted) setState(() {});
     await for (HttpRequest request in _server!) {
       if (request.method == 'GET') {
         request.response
@@ -99,10 +101,21 @@ class _SettingRemoteState extends State<SettingRemote> {
   }
 
   Future<void> _applyRemoteSetting() async {
+    if (_applying) return;
+    setState(() => _applying = true);
     EasyLoading.show(status: S.current.setProcessingRemoteConfig);
-    final isApply = await RemoteUtil.getRemoteData(context, false);
-    if (isApply) {
-      AppToast.success(S.current.setApplyConfigSuccess);
+    try {
+      final isApply = await RemoteUtil.getRemoteData(context, false);
+      if (isApply) {
+        AppToast.success(S.current.setApplyConfigSuccess);
+      }
+    } catch (e) {
+      // 错误链接等异常路径也要关 loading 并给出友好提示，不露原始报错。
+      LogUtil.v('应用远程配置失败::::::$e');
+      AppToast.error(S.current.vodLoadFailedRetry);
+    } finally {
+      EasyLoading.dismiss();
+      if (mounted) setState(() => _applying = false);
     }
   }
 
@@ -119,6 +132,241 @@ class _SettingRemoteState extends State<SettingRemote> {
     super.dispose();
   }
 
+  /// 深色玻璃卡片：与设置/赞赏页同一语言，主题色细描边 + 微光。
+  BoxDecoration _panelDecoration() {
+    return BoxDecoration(
+      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1B1F27), Color(0xFF12151B)]),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: AppTheme.accent.withValues(alpha: 0.28)),
+      boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.12), blurRadius: 26, spreadRadius: -8)],
+    );
+  }
+
+  Widget _iconBadge(IconData icon, {double size = 44}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+      child: Icon(icon, size: 22, color: AppTheme.accent),
+    );
+  }
+
+  Widget _buildMainCard(ThemeProvider themeProvider, {required bool compact}) {
+    final link = themeProvider.remoteControlLink ?? '';
+    final input = TextField(
+      controller: _controller,
+      canRequestFocus: !EnvUtil.isTV(),
+      maxLines: 1,
+      style: const TextStyle(fontSize: 15, color: Colors.white),
+      cursorColor: AppTheme.accent,
+      decoration: InputDecoration(
+        hintText: S.current.setRemoteConfigAddressHint,
+        hintStyle: const TextStyle(color: Colors.white38, fontSize: 15),
+        prefixIcon: Icon(Icons.link, size: 20, color: AppTheme.accent),
+        filled: true,
+        fillColor: Colors.white.withValues(alpha: 0.04),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: AppTheme.accent, width: 1.6),
+        ),
+      ),
+      onChanged: (val) {
+        if (val.isEmpty) {
+          themeProvider.setRemoteControlLink('');
+        }
+      },
+      onSubmitted: (_) => _onApply(themeProvider),
+    );
+    final applyButton = FilledButton.icon(
+      onPressed: _applying ? null : () => _onApply(themeProvider),
+      style: FilledButton.styleFrom(
+        backgroundColor: AppTheme.bright,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: AppTheme.bright.withValues(alpha: 0.45),
+        disabledForegroundColor: Colors.white70,
+        minimumSize: const Size(128, 54),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      icon: _applying
+          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
+          : const Icon(Icons.add, size: 20),
+      label: Text(S.current.setRemoteConfigAdd),
+    );
+
+    return Container(
+      padding: EdgeInsets.all(compact ? 20 : 28),
+      decoration: _panelDecoration(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _iconBadge(Icons.cloud_outlined),
+              const Gap(14),
+              Expanded(
+                child: Text(
+                  S.current.setRemoteConfig,
+                  style: TextStyle(fontSize: compact ? 21 : 24, fontWeight: FontWeight.w700, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+          const Gap(14),
+          Text(S.current.setRemoteConfigDesc, style: const TextStyle(fontSize: 14, height: 1.6, color: Colors.white60)),
+          if (themeProvider.isOpenRemoteControl) ...[
+            const Gap(16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: AppTheme.accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.accent.withValues(alpha: 0.30)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, size: 18, color: AppTheme.accent),
+                  const Gap(10),
+                  Expanded(
+                    child: Text(S.current.setRemoteConfigActiveTip, style: TextStyle(fontSize: 13, height: 1.45, color: AppTheme.accent)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const Gap(22),
+          if (compact)
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [input, const Gap(14), applyButton])
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: input),
+                const Gap(14),
+                applyButton,
+              ],
+            ),
+          if (link.isNotEmpty) ...[
+            const Gap(22),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.03),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+              ),
+              child: Row(
+                children: [
+                  _iconBadge(Icons.link, size: 40),
+                  const Gap(14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          link,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15, color: Colors.white),
+                        ),
+                        const Gap(4),
+                        Text(S.current.setRemoteConfigAddress, style: const TextStyle(fontSize: 12.5, color: Colors.white38)),
+                      ],
+                    ),
+                  ),
+                  const Gap(12),
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(color: AppTheme.accent, shape: BoxShape.circle),
+                  ),
+                  const Gap(7),
+                  Text(
+                    S.current.setRemoteConfigEnabled,
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.accent),
+                  ),
+                  const Gap(6),
+                  IconButton(
+                    tooltip: S.current.setDeleteRemoteConfig,
+                    onPressed: () {
+                      themeProvider.setRemoteControlLink('');
+                      _controller.text = '';
+                    },
+                    icon: const Icon(Icons.delete_outline, size: 21, color: Colors.white54),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _onApply(ThemeProvider themeProvider) {
+    final url = _controller.text.trim();
+    if (url.isNotEmpty) {
+      if (url.startsWith('http')) {
+        themeProvider.setRemoteControlLink(url);
+        _applyRemoteSetting();
+      } else {
+        AppToast.show(S.current.setEnterAccessibleHttpLink);
+      }
+    } else {
+      AppToast.show(S.current.setRemoteConfigAddressHint);
+    }
+  }
+
+  Widget _buildScanCard({required bool compact}) {
+    return Container(
+      padding: EdgeInsets.all(compact ? 20 : 24),
+      decoration: _panelDecoration(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            S.current.setRemoteConfigScanPush,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white),
+            textAlign: TextAlign.center,
+          ),
+          const Gap(10),
+          Text(
+            S.current.setRemoteConfigScanTip,
+            style: const TextStyle(fontSize: 13.5, height: 1.55, color: Colors.white60),
+            textAlign: TextAlign.center,
+          ),
+          const Gap(20),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.20), blurRadius: 24, spreadRadius: -6)],
+            ),
+            width: compact ? 168 : 196,
+            child: PrettyQrView.data(data: _address!),
+          ),
+          const Gap(16),
+          Text(
+            _address!,
+            style: const TextStyle(fontSize: 12.5, color: Colors.white38),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final showQR = EnvUtil.isTV() && _address != null;
@@ -130,100 +378,38 @@ class _SettingRemoteState extends State<SettingRemote> {
           : isHorizontal
           ? null
           : AppBar(title: Text(S.current.setRemoteConfig), centerTitle: false),
-      backgroundColor: isHorizontal ? const Color(0xFF1E2022) : null,
-      body: SingleChildScrollView(
-        child: Consumer<ThemeProvider>(
-          builder: (BuildContext context, ThemeProvider themeProvider, Widget? child) {
-            return Padding(
-              padding: const EdgeInsets.only(left: 20, right: 20, top: 30),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 30),
-                    child: Text(
-                      themeProvider.isOpenRemoteControl ? S.current.setRemoteConfigActiveTip : '',
-                      style: TextStyle(fontSize: 18, color: Colors.red),
-                    ),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: TextField(
-                          controller: _controller,
-                          canRequestFocus: !EnvUtil.isTV(),
-                          maxLines: 1,
-                          style: const TextStyle(fontSize: 16),
-                          textAlign: TextAlign.justify,
-                          decoration: InputDecoration(
-                            hintText: S.current.setRemoteConfigAddressHint,
-                            labelText: S.current.setRemoteConfigAddress,
-                          ),
-                          onChanged: (val) {
-                            if (val.isEmpty) {
-                              themeProvider.setRemoteControlLink('');
-                            }
-                          },
-                        ),
-                      ),
-                      Gap(20),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ElevatedButton(
-                            onPressed: () {
-                              final url = _controller.text.trim();
-                              if (url.isNotEmpty) {
-                                if (url.startsWith('http')) {
-                                  themeProvider.setRemoteControlLink(url);
-                                  _applyRemoteSetting();
-                                } else {
-                                  AppToast.show(S.current.setEnterAccessibleHttpLink);
-                                }
-                              } else {
-                                AppToast.show(S.current.setRemoteConfigAddressHint);
-                              }
-                            },
-                            child: Text(S.current.setApplyRemoteConfig),
-                          ),
-                          Gap(20),
-                          if (themeProvider.isOpenRemoteControl)
-                            ElevatedButton(
-                              onPressed: () {
-                                themeProvider.setRemoteControlLink('');
-                                _controller.text = '';
-                              },
-                              child: Text(S.current.setDeleteRemoteConfig),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Gap(50),
-                  if (showQR)
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
+      backgroundColor: Colors.black,
+      body: Consumer<ThemeProvider>(
+        builder: (BuildContext context, ThemeProvider themeProvider, Widget? child) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 760;
+              final compact = constraints.maxWidth < 560;
+              final mainCard = _buildMainCard(themeProvider, compact: compact);
+              final content = wide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(S.current.setRemoteConfigScanTip, style: const TextStyle(fontSize: 16)),
-                        Gap(10),
-                        Container(
-                          decoration: const BoxDecoration(color: Colors.white),
-                          margin: const EdgeInsets.all(10),
-                          padding: const EdgeInsets.all(10),
-                          width: 150,
-                          child: _address == null ? null : PrettyQrView.data(data: _address!),
-                        ),
+                        Expanded(child: mainCard),
+                        if (showQR) ...[const Gap(20), SizedBox(width: 300, child: _buildScanCard(compact: false))],
                       ],
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        mainCard,
+                        if (showQR) ...[const Gap(20), _buildScanCard(compact: compact)],
+                      ],
+                    );
+              return SingleChildScrollView(
+                padding: EdgeInsets.all(compact ? 16 : 24),
+                child: Center(
+                  child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1180), child: content),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }

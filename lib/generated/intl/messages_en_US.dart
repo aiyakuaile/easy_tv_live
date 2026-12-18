@@ -224,6 +224,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "setRemoteConfigScanTip": MessageLookupByLibrary.simpleMessage(
       "Scan the QR code below with your phone to push the remote config address",
     ),
+    "setRemoteConfigDesc": MessageLookupByLibrary.simpleMessage("Import settings from a remote link. The latest config is fetched and applied after adding."),
+    "setRemoteConfigAdd": MessageLookupByLibrary.simpleMessage("Add"),
+    "setRemoteConfigEnabled": MessageLookupByLibrary.simpleMessage("Enabled"),
+    "setRemoteConfigScanPush": MessageLookupByLibrary.simpleMessage("Push from Phone"),
     "setScan": MessageLookupByLibrary.simpleMessage("Scan"),
     "setFlashlight": MessageLookupByLibrary.simpleMessage("Flashlight"),
     "setScanHint": MessageLookupByLibrary.simpleMessage("Place the QR code inside the frame to scan"),

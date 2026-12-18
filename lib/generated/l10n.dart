@@ -1198,6 +1198,22 @@ String get vodErrorLoginRequired {
     return Intl.message('手机扫描下方二维码进行推送远程配置地址', name: 'setRemoteConfigScanTip', desc: '', args: []);
   }
 
+  String get setRemoteConfigDesc {
+    return Intl.message('通过远程链接导入配置，添加后将自动获取并应用最新配置。', name: 'setRemoteConfigDesc', desc: '', args: []);
+  }
+
+  String get setRemoteConfigAdd {
+    return Intl.message('添加', name: 'setRemoteConfigAdd', desc: '', args: []);
+  }
+
+  String get setRemoteConfigEnabled {
+    return Intl.message('已启用', name: 'setRemoteConfigEnabled', desc: '', args: []);
+  }
+
+  String get setRemoteConfigScanPush {
+    return Intl.message('手机扫码推送', name: 'setRemoteConfigScanPush', desc: '', args: []);
+  }
+
   /// `设备已连接`
   String get setDeviceConnected {
     return Intl.message('设备已连接', name: 'setDeviceConnected', desc: '', args: []);

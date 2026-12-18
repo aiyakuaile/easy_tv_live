@@ -76,12 +76,13 @@ class HttpUtil {
         validator: validator,
         allowJsDelivr: allowJsDelivr,
       );
-      if (isShowLoading) EasyLoading.dismiss();
       return data;
     } on DioException catch (e) {
-      if (isShowLoading) EasyLoading.dismiss();
       formatError(e, isShowLoading);
       return null;
+    } finally {
+      // 非 DioException 异常（如校验/解析抛错）也不能让 loading 卡住。
+      if (isShowLoading) EasyLoading.dismiss();
     }
   }
 
