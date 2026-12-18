@@ -352,14 +352,16 @@ class _SubScribePageState extends State<SubScribePage> {
                   : landscape
                   ? constraints.maxWidth - (constraints.maxWidth * 0.36).clamp(240.0, 320.0) - 1
                   : constraints.maxWidth * 0.45;
+              // 内嵌且扫码栏显示时，列表右侧留间距不贴分割线。
+              final listRightGap = showSidePanel && widget.embedded ? 16.0 : 0.0;
               // 列表内边距占掉的宽度不算可用宽度（内嵌时边距由设置页给）。
-              final columns = landscape ? _subscriptionColumns(listWidth - (widget.embedded ? 0 : 24)) : 1;
+              final columns = landscape ? _subscriptionColumns(listWidth - listRightGap - (widget.embedded ? 0 : 24)) : 1;
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SizedBox(
                     width: listWidth,
-                    child: _buildSubscriptionList(columns: columns),
+                    child: _buildSubscriptionList(columns: columns, rightPadding: listRightGap),
                   ),
                   if (showSidePanel) const VerticalDivider(width: 1, thickness: 1, color: SettingPaneStyle.dividerColor),
                   if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
@@ -504,11 +506,11 @@ class _SubScribePageState extends State<SubScribePage> {
   /// 订阅条目列表：竖屏一行一条；横屏按可用宽度 1/2 列（多列时
   /// 等宽、同行等高，卡片紧凑排版）。遥控焦点按几何位置在列间
   /// 左右/上下移动，卡片内按钮即焦点落点，与单列时一致。
-  Widget _buildSubscriptionList({required int columns}) {
+  Widget _buildSubscriptionList({required int columns, double rightPadding = 0}) {
     final itemCount = _m3uList.length + _vodSubscriptions.length;
     if (columns <= 1) {
       return ListView.separated(
-        padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(12),
+        padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.all(12),
         controller: _scrollController,
         itemBuilder: (context, index) => _buildSubscriptionItem(index, compact: false),
         separatorBuilder: (context, index) => const SizedBox(height: 10),
@@ -516,7 +518,7 @@ class _SubScribePageState extends State<SubScribePage> {
       );
     }
     return ListView.separated(
-      padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(12),
+      padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.all(12),
       controller: _scrollController,
       itemBuilder: (context, row) {
         return IntrinsicHeight(
