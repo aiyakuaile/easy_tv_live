@@ -1553,23 +1553,17 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
             ],
           ),
           const SizedBox(height: 14),
-          Padding(
-            padding: const EdgeInsets.only(left: 54),
-            // 色点行独立重绘层：头部伸缩/整页重建不连带重绘色点边界。
-            child: RepaintBoundary(
-              child: SizedBox(
-                height: 60,
-                child: ListView.separated(
-                  controller: _scrollController,
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  // 硬裁切在卡片框内滚动：Clip.none 时回弹/滚动会把色点
-                  // 画到卡片框外（竖屏越界被裁、滚出框外）。
-                  clipBehavior: Clip.hardEdge,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-                  itemCount: AppTheme.colors.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (context, index) {
+          // 色点一排靠右对齐：放得下时整排贴右边缘；放不下（竖屏窄）
+          // 保留横向滚动，选中/聚焦自动滚到可见区。
+          // 色点行独立重绘层：头部伸缩/整页重建不连带重绘色点边界。
+          RepaintBoundary(
+            child: SizedBox(
+              height: 60,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final dotSize = widget.remoteFocus ? 42.0 : 38.0;
+                  final contentWidth = 8 + AppTheme.colors.length * dotSize + (AppTheme.colors.length - 1) * 12;
+                  Widget dotAt(int index) {
                     final color = AppTheme.colors[index];
                     return _ThemeColorDot(
                       // 稳定 key：整页重建时色点元素/动画状态不串位。
@@ -1580,8 +1574,38 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
                       onSelect: () => widget.onSelect(color.id),
                       onFocus: () => _ensureVisible(color.id, animate: true),
                     );
-                  },
-                ),
+                  }
+
+                  if (contentWidth <= constraints.maxWidth) {
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < AppTheme.colors.length; i++) ...[
+                              if (i > 0) const SizedBox(width: 12),
+                              dotAt(i),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.separated(
+                    controller: _scrollController,
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    // 硬裁切在卡片框内滚动：Clip.none 时回弹/滚动会把色点
+                    // 画到卡片框外（竖屏越界被裁、滚出框外）。
+                    clipBehavior: Clip.hardEdge,
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                    itemCount: AppTheme.colors.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (context, index) => dotAt(index),
+                  );
+                },
               ),
             ),
           ),
