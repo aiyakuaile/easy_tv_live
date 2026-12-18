@@ -2772,7 +2772,6 @@ class _FavoritesView extends StatelessWidget {
                         style: const TextStyle(fontSize: 18, height: 1.2, fontWeight: FontWeight.w700, color: Colors.white),
                       ),
                     ),
-                    Text('${section.items.length}', style: const TextStyle(fontSize: 13, color: _PortraitColors.textSecondary)),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -2835,7 +2834,7 @@ class _FavoritesView extends StatelessWidget {
                   metrics.pagePadding,
                   metrics.compactHeight ? 8 : 12,
                 ),
-                child: VodSectionHeader(title: section.title, count: section.items.length),
+                child: VodSectionHeader(title: section.title),
               ),
               SizedBox(
                 height: railHeight,
@@ -2979,7 +2978,7 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                   metrics.pagePadding,
                   metrics.compactHeight ? 8 : 12,
                 ),
-                child: VodSectionHeader(title: section.title, count: section.items.length),
+                child: VodSectionHeader(title: section.title),
               ),
               SizedBox(
                 height: railHeight,

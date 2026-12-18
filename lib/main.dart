@@ -13,6 +13,7 @@ import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:easy_tv_live/util/player_kernel_util.dart';
@@ -145,7 +146,11 @@ class MyApp extends StatelessWidget {
             return const Locale('en', 'US');
           },
           debugShowCheckedModeBanner: false,
-          home: Platform.isWindows || Platform.isLinux ? DragToResizeArea(child: DragToMoveArea(child: HomePage())) : const HomePage(),
+          scrollBehavior: const _AppScrollBehavior(),
+          // 桌面只保留边缘缩放区：标题栏是原生 normal 样式，拖拽窗口走
+          // 系统标题栏即可。内容区不能再包 DragToMoveArea，否则按住鼠标
+          // 左键拖 Tab/横滑列表会被窗口拖拽抢走。
+          home: Platform.isWindows || Platform.isLinux ? const DragToResizeArea(child: HomePage()) : const HomePage(),
           builder: (context, child) {
             // dpad 只在安卓 TV 启用：全局遥控焦点导航包住 Navigator，
             // 路由/dialog/sheet 都覆盖，debug overlay 也只在 TV debug 出现。
@@ -183,4 +188,14 @@ class MyApp extends StatelessWidget {
       },
     );
   }
+}
+
+/// 桌面键鼠：Flutter 默认滚动拖拽不含鼠标，按住左键拖 Tab/横滑
+/// 列表不会滚动。把 mouse 加入 dragDevices 后内容区手势优先，
+/// 单击仍走点按（未移动时 tap 胜出）。
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {...super.dragDevices, PointerDeviceKind.mouse};
 }
