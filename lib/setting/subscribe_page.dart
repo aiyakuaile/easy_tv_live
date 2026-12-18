@@ -496,12 +496,12 @@ class _SubScribePageState extends State<SubScribePage> {
 
   /// 横屏列数按列表实际可用宽度适配：卡片最小宽度约 232（图标徽标 +
   /// 标题 + 按钮区再窄就挤，按钮可换行兜底），列间距 10。
-  /// 小屏（<474）1 列、中屏（474–715）2 列、大屏（≥716）3 列。
+  /// 小屏（<474）1 列、其余 2 列（最多 2 列，3 列太拥挤）。
   static int _subscriptionColumns(double availableWidth) {
-    return ((availableWidth + 10) ~/ 242).clamp(1, 3);
+    return ((availableWidth + 10) ~/ 242).clamp(1, 2);
   }
 
-  /// 订阅条目列表：竖屏一行一条；横屏按可用宽度 1/2/3 列（多列时
+  /// 订阅条目列表：竖屏一行一条；横屏按可用宽度 1/2 列（多列时
   /// 等宽、同行等高，卡片紧凑排版）。遥控焦点按几何位置在列间
   /// 左右/上下移动，卡片内按钮即焦点落点，与单列时一致。
   Widget _buildSubscriptionList({required int columns}) {
@@ -594,9 +594,9 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  /// 影视订阅卡片：和直播订阅同一个列表，带「影视」标签区分。
+  /// 影视订阅卡片：和直播订阅同一个列表，靠图标区分不加标签。
   /// 点「刷新」重新拉取插件列表/更新源，点「启用」激活为首页，
-  /// 点「源设置」逐个开关里面的源。标签、选中态与按钮颜色全部
+  /// 点「源设置」逐个开关里面的源。选中态与按钮颜色全部
   /// 跟随当前主题色，与设置页一致。
   Widget _buildVodCard(PluginSubscription subscription, {bool compact = false}) {
     final active = PluginStore.activeState.isVodActive(subscription.url);
@@ -627,12 +627,6 @@ class _SubScribePageState extends State<SubScribePage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
-                child: Text(S.current.setVodTag, style: TextStyle(color: AppTheme.accent, fontSize: 12)),
               ),
             ],
           ),
@@ -864,7 +858,7 @@ class _SubScribePageState extends State<SubScribePage> {
 
   Future<void> _pareUrl(String res) async {
     LogUtil.v('添加网络订阅源::::：$res');
-    // 同一个添加入口自动识别：影视订阅（插件列表/单个插件）打影视标签，
+    // 同一个添加入口自动识别：影视订阅（插件列表/单个插件），
     // 其余按直播订阅处理。识别/解析/保存任一步失败（网络超时、异常、
     // 解析失败）都必须关掉 loading 并给友好提示，不能让转圈一直挂着。
     try {

@@ -105,14 +105,6 @@ class _FocusCardState extends State<FocusCard> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (widget.model.local == true) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
-                  child: Text(S.current.vodLocal, style: TextStyle(color: AppTheme.accent, fontSize: 12)),
-                ),
-              ],
             ],
           ),
           const SizedBox(height: 8),

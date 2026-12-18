@@ -924,10 +924,6 @@ class S {
   }
 
   /// `本地`
-  String get vodLocal {
-    return Intl.message('本地', name: 'vodLocal', desc: '', args: []);
-  }
-
   /// `下载中…{percent}%`
   String vodDownloading(Object percent) {
     return Intl.message('下载中…${percent}%', name: 'vodDownloading', desc: '', args: [percent]);
@@ -1252,10 +1248,6 @@ class S {
   }
 
   /// `影视`
-  String get setVodTag {
-    return Intl.message('影视', name: 'setVodTag', desc: '', args: []);
-  }
-
   /// `{enabled}/{total} 个源开启 · {url}`
   String setSourcesEnabledCount(Object enabled, Object total, Object url) {
     return Intl.message('${enabled}/${total} 个源开启 · ${url}', name: 'setSourcesEnabledCount', desc: '', args: [enabled, total, url]);

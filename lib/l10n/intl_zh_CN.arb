@@ -342,7 +342,6 @@
   "vodGroupNoChannels": "该分组无频道",
   "vodProgramGuide": "节目单",
   "vodSwitchSource": "切换源",
-  "vodLocal": "本地",
   "vodDownloading": "下载中…{percent}%",
   "@vodDownloading": {
     "placeholders": {
@@ -418,7 +417,6 @@
   "setSyncSubscriptions": "同步订阅源",
   "setSyncFontSettings": "同步字体设置",
   "setSyncBackgroundSettings": "同步美化设置",
-  "setVodTag": "影视",
   "setSourcesEnabledCount": "{enabled}/{total} 个源开启 · {url}",
   "@setSourcesEnabledCount": {
     "placeholders": {

@@ -342,7 +342,6 @@
   "vodGroupNoChannels": "No channels in this group",
   "vodProgramGuide": "Program Guide",
   "vodSwitchSource": "Switch Source",
-  "vodLocal": "Local",
   "vodDownloading": "Downloading… {percent}%",
   "@vodDownloading": {
     "placeholders": {
@@ -418,7 +417,6 @@
   "setSyncSubscriptions": "Sync Subscription Sources",
   "setSyncFontSettings": "Sync Font Settings",
   "setSyncBackgroundSettings": "Sync Background Settings",
-  "setVodTag": "VOD",
   "setSourcesEnabledCount": "{enabled}/{total} sources enabled · {url}",
   "@setSourcesEnabledCount": {
     "placeholders": {
