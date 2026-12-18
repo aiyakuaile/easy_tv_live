@@ -37,15 +37,26 @@ class HttpUtil {
   }) async {
     LogUtil.v('PostRequest::::::$path');
     if (isShowLoading) EasyLoading.show();
-    Response? response;
     try {
-      response = await _dio.post<T>(path, data: data, options: options, cancelToken: cancelToken, onReceiveProgress: onReceiveProgress);
-      if (isShowLoading) EasyLoading.dismiss();
+      final response = await _dio.post<T>(
+        path,
+        data: data,
+        options: options,
+        cancelToken: cancelToken,
+        onReceiveProgress: onReceiveProgress,
+      );
+      return response.data;
     } on DioException catch (e) {
-      if (isShowLoading) EasyLoading.dismiss();
       formatError(e, isShowLoading);
+      return null;
+    } catch (e) {
+      // 非 DioException（如类型转换/解析抛错）也不能让 loading 卡住或异常穿透。
+      LogUtil.v('PostRequest failed: $e');
+      if (isShowLoading) AppToast.error(S.current.vodNetworkError);
+      return null;
+    } finally {
+      if (isShowLoading) EasyLoading.dismiss();
     }
-    return response?.data;
   }
 
   /// GET 请求。GitHub 地址按数据代理设置走一条线路：默认关闭直连，
@@ -74,6 +85,10 @@ class HttpUtil {
       return data;
     } on DioException catch (e) {
       formatError(e, isShowLoading);
+      return null;
+    } catch (e) {
+      LogUtil.v('GetRequest failed: $e');
+      if (isShowLoading) AppToast.error(S.current.vodNetworkError);
       return null;
     } finally {
       // 非 DioException 异常（如校验/解析抛错）也不能让 loading 卡住。

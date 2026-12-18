@@ -16,6 +16,16 @@ class DeviceSyncUtil {
 
   static Future<void> applyAllSettings(BuildContext context, Map<String, dynamic> syncMap) async {
     EasyLoading.show(status: S.current.processing);
+    try {
+      await _applyAllSettings(context, syncMap);
+    } catch (_) {
+      AppToast.error(S.current.setSyncFailed);
+    } finally {
+      EasyLoading.dismiss();
+    }
+  }
+
+  static Future<void> _applyAllSettings(BuildContext context, Map<String, dynamic> syncMap) async {
     final textScaleFactor = syncMap['textScaleFactor'];
     final fontFamily = syncMap['fontFamily'];
     final fontUrl = syncMap['fontUrl'];

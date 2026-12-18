@@ -852,45 +852,53 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _pareUrl(String res) async {
     LogUtil.v('添加网络订阅源::::：$res');
     // 同一个添加入口自动识别：影视订阅（插件列表/单个插件）打影视标签，
-    // 其余按直播订阅处理。
-    if (res.startsWith('http')) {
-      EasyLoading.show(status: S.current.setIdentifyingSubscription);
-      final isVod = await PluginStore.tryAddVodSubscription(res);
-      EasyLoading.dismiss();
-      if (isVod) {
-        AppToast.success(S.current.setVodSubscriptionAdded);
-        await _getData();
+    // 其余按直播订阅处理。识别/解析/保存任一步失败（网络超时、异常、
+    // 解析失败）都必须关掉 loading 并给友好提示，不能让转圈一直挂着。
+    try {
+      if (res.startsWith('http')) {
+        EasyLoading.show(status: S.current.setIdentifyingSubscription);
+        final isVod = await PluginStore.tryAddVodSubscription(res);
+        if (isVod) {
+          AppToast.success(S.current.setVodSubscriptionAdded);
+          await _getData();
+          return;
+        }
+      }
+      final hasIndex = _m3uList.indexWhere((element) => element.link == res);
+      LogUtil.v('添加:hasIndex:::：$hasIndex');
+      if (hasIndex != -1) {
+        AppToast.show(S.current.addRepeat);
         return;
       }
-    }
-    final hasIndex = _m3uList.indexWhere((element) => element.link == res);
-    LogUtil.v('添加:hasIndex:::：$hasIndex');
-    if (hasIndex != -1) {
-      AppToast.show(S.current.addRepeat);
-      return;
-    }
-    if (res.startsWith('http') && hasIndex == -1) {
-      LogUtil.v('添加：$res');
-      final sub = SubScribeModel(
-        time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
-        link: res,
-        selected: false,
-      );
-      _m3uList.add(sub);
-      await M3uUtil.saveLocalData(_m3uList);
-      setState(() {
-        Future.delayed(const Duration(milliseconds: 300), () {
-          if (_scrollController.positions.isNotEmpty) {
-            _scrollController.animateTo(
-              _scrollController.position.maxScrollExtent,
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeInOut,
-            );
-          }
+      if (res.startsWith('http') && hasIndex == -1) {
+        LogUtil.v('添加：$res');
+        final sub = SubScribeModel(
+          time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
+          link: res,
+          selected: false,
+        );
+        _m3uList.add(sub);
+        await M3uUtil.saveLocalData(_m3uList);
+        if (!mounted) return;
+        setState(() {
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (_scrollController.positions.isNotEmpty) {
+              _scrollController.animateTo(
+                _scrollController.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeInOut,
+              );
+            }
+          });
         });
-      });
-    } else {
-      AppToast.show(S.current.addNoHttpLink);
+      } else {
+        AppToast.show(S.current.addNoHttpLink);
+      }
+    } catch (e) {
+      LogUtil.v('添加订阅失败: $e');
+      AppToast.error(e is PluginCallException && e.message.isNotEmpty ? e.message : S.current.downloadFailedCheckNetwork);
+    } finally {
+      EasyLoading.dismiss();
     }
   }
 
@@ -942,25 +950,32 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _syncData(int type) async {
     if (!mounted) return;
     EasyLoading.show(status: S.current.setSyncing);
-    final Map<String, dynamic> params;
-    if (type == 0) {
-      params = await DeviceSyncUtil.syncAllSettings(context);
-    } else if (type == 1) {
-      params = await DeviceSyncUtil.syncVideoList();
-    } else if (type == 2) {
-      if (!mounted) return;
-      params = await DeviceSyncUtil.syncFont(context);
-    } else if (type == 3) {
-      if (!mounted) return;
-      params = await DeviceSyncUtil.syncPrettify(context);
-    } else {
-      params = {};
-    }
-    final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/sync', data: params, isShowLoading: false);
-    if (response != null) {
-      AppToast.success(S.current.setSyncSuccess);
-    } else {
+    try {
+      final Map<String, dynamic> params;
+      if (type == 0) {
+        params = await DeviceSyncUtil.syncAllSettings(context);
+      } else if (type == 1) {
+        params = await DeviceSyncUtil.syncVideoList();
+      } else if (type == 2) {
+        if (!mounted) return;
+        params = await DeviceSyncUtil.syncFont(context);
+      } else if (type == 3) {
+        if (!mounted) return;
+        params = await DeviceSyncUtil.syncPrettify(context);
+      } else {
+        params = {};
+      }
+      final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/sync', data: params, isShowLoading: false);
+      if (response != null) {
+        AppToast.success(S.current.setSyncSuccess);
+      } else {
+        AppToast.error(S.current.setSyncFailed);
+      }
+    } catch (e) {
+      LogUtil.v('同步数据失败: $e');
       AppToast.error(S.current.setSyncFailed);
+    } finally {
+      EasyLoading.dismiss();
     }
   }
 }

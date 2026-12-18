@@ -169,35 +169,69 @@ class PluginStore {
 
   /// 补齐源的 mature 标记：未确认的源下载插件读 meta 并缓存文件。
   /// 旧订阅添加时没读 meta，成人源会以 mature=false 漏出，靠这里修正。
+  /// 多个源最多 4 并发下载：串行时每个源网络失败都要等一轮超时，
+  /// 添加订阅的 loading 会被拖很久，看起来像卡死不消失。
   static Future<void> ensureSourceMeta() async {
     final subscriptions = loadSubscriptions();
     var changed = false;
     final next = <PluginSubscription>[];
     for (final subscription in subscriptions) {
-      final sources = <PluginSourceInfo>[];
-      for (final source in subscription.sources) {
-        if (source.matureKnown) {
-          sources.add(source);
-          continue;
-        }
-        try {
-          final content = source.localPath.isNotEmpty && await File(source.localPath).exists()
-              ? await File(source.localPath).readAsString()
-              : await _downloadText(source.url);
-          final meta = PluginRuntime.readMeta(content);
-          final localPath = source.localPath.isNotEmpty ? source.localPath : await _cachePluginFile(meta.id, content);
-          sources.add(
-            source.copyWith(localPath: localPath, mature: meta.mature, matureKnown: true, name: meta.name, version: meta.version),
-          );
-          changed = true;
-        } catch (e) {
-          LogUtil.v('影视源 meta 读取失败 ${source.id}: $e');
-          sources.add(source);
+      final sources = List<PluginSourceInfo?>.filled(subscription.sources.length, null);
+      final pending = <int>[];
+      for (var i = 0; i < subscription.sources.length; i++) {
+        if (subscription.sources[i].matureKnown) {
+          sources[i] = subscription.sources[i];
+        } else {
+          pending.add(i);
         }
       }
-      next.add(PluginSubscription(url: subscription.url, name: subscription.name, addedAt: subscription.addedAt, sources: sources));
+      for (var start = 0; start < pending.length; start += 4) {
+        final batch = pending.skip(start).take(4);
+        await Future.wait([
+          for (final i in batch)
+            () async {
+              final source = subscription.sources[i];
+              try {
+                final content = source.localPath.isNotEmpty && await File(source.localPath).exists()
+                    ? await File(source.localPath).readAsString()
+                    : await _downloadText(source.url);
+                final meta = PluginRuntime.readMeta(content);
+                final localPath = source.localPath.isNotEmpty ? source.localPath : await _cachePluginFile(meta.id, content);
+                sources[i] = source.copyWith(
+                  localPath: localPath,
+                  mature: meta.mature,
+                  matureKnown: true,
+                  name: meta.name,
+                  version: meta.version,
+                );
+                changed = true;
+              } catch (e) {
+                LogUtil.v('影视源 meta 读取失败 ${source.id}: $e');
+                sources[i] = source;
+              }
+            }(),
+        ]);
+      }
+      next.add(
+        PluginSubscription(
+          url: subscription.url,
+          name: subscription.name,
+          addedAt: subscription.addedAt,
+          sources: [for (final source in sources) source!],
+        ),
+      );
     }
     if (changed) await saveSubscriptions(next);
+  }
+
+  /// meta 补齐是尽力而为：订阅本身已保存成功，补齐失败不能让添加
+  /// 整体报错或 loading 卡住，未确认源后续打开源设置时还会再补。
+  static Future<void> _ensureSourceMetaBestEffort() async {
+    try {
+      await ensureSourceMeta();
+    } catch (e) {
+      LogUtil.v('影视源 meta 补齐失败: $e');
+    }
   }
 
   /// 自动识别订阅类型：内容是插件列表 JSON 或单个插件 JS 时按影视订阅添加，
@@ -219,7 +253,7 @@ class PluginStore {
     final subscription = await _parseSubscription(trimmed, content);
     final existing = loadSubscriptions()..add(subscription);
     await saveSubscriptions(existing);
-    await ensureSourceMeta();
+    await _ensureSourceMetaBestEffort();
     return true;
   }
 
@@ -247,7 +281,7 @@ class PluginStore {
     final subscription = await _parseSubscription(trimmed, content);
     existing.add(subscription);
     await saveSubscriptions(existing);
-    await ensureSourceMeta();
+    await _ensureSourceMetaBestEffort();
     return loadSubscriptions().firstWhere((e) => e.url == trimmed, orElse: () => subscription);
   }
 
