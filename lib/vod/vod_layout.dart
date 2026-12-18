@@ -566,7 +566,12 @@ class VodPlaceholderImage extends StatelessWidget {
 class VodSkeleton extends StatefulWidget {
   /// 竖屏首页栏目行骨架（标题条 + 一行海报），false 为海报网格骨架。
   final bool sectionRows;
-  const VodSkeleton({super.key, this.sectionRows = false});
+
+  /// 分类页首次加载：竖屏在网格上方预留与真实分类条同高的占位，
+  /// 分类数据回来后内容不被分类条顶下去跳动。横屏分类 Tab 在
+  /// 顶栏主位，内容区不占位。
+  final bool categoryBar;
+  const VodSkeleton({super.key, this.sectionRows = false, this.categoryBar = false});
 
   @override
   State<VodSkeleton> createState() => _VodSkeletonState();
@@ -637,7 +642,8 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
       // 大屏卡先内缩预留放大空间，内缩后可用高比「海报 2:3 + 文字区」
       // 少约文字区的 5%（约 2.2px），海报若按 AspectRatio 定高，
       // Column 就会底部溢出这 2.2px；Expanded 让海报吸收差值。
-      final gap = form.isPortrait ? 7.0 : 8.0;
+      // 竖屏卡海报下间距 6（portraitHome 卡），大屏 8，与真实卡一致。
+      final gap = form.isPortrait ? 6.0 : 8.0;
       final bottom = form.isPortrait ? 0.0 : 6.0;
       final blockTotal = textHeight - gap - 4 - bottom;
       return Column(
@@ -765,7 +771,46 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
                   child: card(),
                 ),
         );
-        return reduced ? grid : RepaintBoundary(child: _shimmer(grid));
+        // 分类页竖屏：网格上方预留真实分类条同高（48 + 底边框）占位，
+        // Tab 块与真实文字 Tab 同排布，数据回来不跳动。
+        final Widget content = widget.categoryBar && form.isPortrait
+            ? Column(
+                children: [
+                  Container(
+                    height: 48,
+                    decoration: const BoxDecoration(
+                      border: Border(bottom: BorderSide(color: VodColors.divider)),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: EdgeInsets.symmetric(horizontal: pad, vertical: 4),
+                      child: Row(
+                        children: [
+                          for (final width in [52.0, 68.0, 56.0, 76.0, 60.0]) ...[
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _block(width: width, height: 16, radius: 4),
+                                const SizedBox(height: 5),
+                                Container(
+                                  width: width == 52 ? 22 : 0,
+                                  height: 3,
+                                  decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 20),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(child: grid),
+                ],
+              )
+            : grid;
+        return reduced ? content : RepaintBoundary(child: _shimmer(content));
       },
     );
   }

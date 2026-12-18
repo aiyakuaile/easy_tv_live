@@ -2157,8 +2157,9 @@ class VodPosterCard extends StatelessWidget {
   /// 观看进度 0–1（观看历史卡用），>0 时海报底部显示进度条。
   final double progress;
 
-  /// 竖屏首页紧凑卡：海报严格 2:3、评分在右上角、更新标记在左下角。
-  /// 只用于竖屏首页栏目行，不改变横屏/TV 与搜索/分类网格的卡片。
+  /// 竖屏紧凑卡：海报严格 2:3、评分在右上角、更新标记在左下角。
+  /// 竖屏首页栏目行与分类网格共用同一款卡，布局一致；
+  /// 横屏/TV 走大屏卡。
   final bool portraitHome;
   const VodPosterCard({
     super.key,
@@ -2466,6 +2467,10 @@ class _PosterGridState extends State<_PosterGrid> {
     final avail = metrics.contentWidth;
     final columns = form.isPortrait ? form.posterColumns(metrics.screen.width) : metrics.posterColumnsFor(avail);
     final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
+    // 竖屏网格与首页栏目行同款卡：海报 2:3 + 文字区 40，
+    // 宽高比按实际卡宽推导（旧写死 0.60 与骨架/真实卡都对不上，
+    // 加载完成跳动、海报比例被压）。
+    final portraitCardWidth = (metrics.screen.width - pad * 2 - 12 * (columns - 1)) / columns;
     Widget grid = NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
       child: GridView.builder(
@@ -2477,7 +2482,9 @@ class _PosterGridState extends State<_PosterGrid> {
           crossAxisCount: columns,
           crossAxisSpacing: form.isPortrait ? 12 : metrics.gridSpacing,
           mainAxisSpacing: form.isPortrait ? 16 : metrics.gridMainSpacing,
-          childAspectRatio: form.isPortrait ? 0.60 : metrics.gridAspectFor(metrics.gridCardWidth(avail)),
+          childAspectRatio: form.isPortrait
+              ? portraitCardWidth / (portraitCardWidth * 1.5 + 40)
+              : metrics.gridAspectFor(metrics.gridCardWidth(avail)),
         ),
         itemCount: widget.items.length,
         itemBuilder: (context, index) {
@@ -2492,6 +2499,8 @@ class _PosterGridState extends State<_PosterGrid> {
             id: 'grid-${widget.session.info.id}-${widget.items[index].id}',
             child: VodPosterCard(
               item: widget.items[index],
+              // 竖屏分类网格与首页栏目行同款紧凑卡（角标位置/标题间距一致）。
+              portraitHome: form.isPortrait,
               autofocus: form.usesRemoteFocus && index == 0,
               onTap: () => openVodDetail(context, widget.session, widget.items[index]),
               onLongPress: () => showVodPosterMenu(context, session: widget.session, item: widget.items[index]),
@@ -2552,7 +2561,10 @@ class _AsyncBody<T> extends StatelessWidget {
 
   /// 加载中骨架形态：栏目行 / 海报网格。
   final bool skeletonRows;
-  const _AsyncBody({required this.future, required this.builder, required this.onRetry, this.skeletonRows = false});
+
+  /// 分类页首次加载骨架带分类条占位（竖屏），数据回来不跳动。
+  final bool skeletonCategoryBar;
+  const _AsyncBody({required this.future, required this.builder, required this.onRetry, this.skeletonRows = false, this.skeletonCategoryBar = false});
 
   @override
   Widget build(BuildContext context) {
@@ -2565,7 +2577,7 @@ class _AsyncBody<T> extends StatelessWidget {
         // 骨架→内容淡入过渡，不硬切。
         final Widget child;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          child = VodSkeleton(key: const ValueKey('skeleton'), sectionRows: skeletonRows);
+          child = VodSkeleton(key: const ValueKey('skeleton'), sectionRows: skeletonRows, categoryBar: skeletonCategoryBar);
         } else if (snapshot.hasError) {
           child = VodErrorState(key: const ValueKey('error'), error: snapshot.error, onRetry: onRetry);
         } else {
@@ -3348,7 +3360,11 @@ class _CatalogViewState extends State<_CatalogView> {
     final category = _category;
     if (category == null) return;
     final future = _loadFirst(category);
-    setState(() => _loadFuture = future);
+    // 不能写 setState(() => _loadFuture = future)：闭包返回 Future
+    // 会抛 setState 断言（与首页 _refresh 同类 bug）。
+    setState(() {
+      _loadFuture = future;
+    });
     await future.catchError((_) {});
   }
 
@@ -3379,6 +3395,7 @@ class _CatalogViewState extends State<_CatalogView> {
   Widget build(BuildContext context) {
     return _AsyncBody<List<VodCategory>>(
       future: _categoriesFuture,
+      skeletonCategoryBar: true,
       onRetry: () => setState(() {
         _categoriesFuture = _loadCategories();
       }),
