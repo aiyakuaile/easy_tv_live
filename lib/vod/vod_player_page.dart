@@ -507,8 +507,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   void _enterFullscreen() {
     setState(() => _fullscreen = true);
+    // 只锁方向：转到横屏后 LandscapeImmersive 自动隐藏系统栏进沉浸式。
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _pokeControls();
   }
 
@@ -516,8 +516,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     setState(() => _fullscreen = false);
     // 退出全屏回竖屏（和直播横屏按钮一致）；自动方向在离开播放页时恢复，
     // 否则手机还横着拿时立刻又转回横屏，退出等于没退。
+    // 只锁方向：转回竖屏后系统栏自动恢复，不在这里抢先切（否则横屏画面上先闪出状态栏）。
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _pokeControls();
   }
 
@@ -525,12 +525,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   void _restoreOrientation() {
     // 重复叠出的第二个播放页不拥有播放，也没改过方向，不能动第一个页面的全屏状态。
     if (!_showFullscreenButton || (!_ownsPlayback && !_fullscreen)) return;
+    // 只恢复自动方向；系统栏随实际方向走：回横屏详情保持沉浸、回竖屏恢复显示。
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.landscapeLeft,
       DeviceOrientation.landscapeRight,
     ]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
   void _togglePlay() {
@@ -1160,12 +1160,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     return true;
   }
 
-  /// 猫头鹰 + 语义徽标，占位/错误/播完共用（与全站占位新风格一致）。
-  Widget _owlBadge({required double owlSize, required IconData icon, Color? badgeColor}) {
+  /// 月夜电视占位图 + 语义徽标，错误/播完共用。
+  Widget _stateBadge({required double size, required IconData icon, Color? badgeColor}) {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        VodOwlMark(size: owlSize),
+        VodPlaceholderImage(asset: VodPlaceholders.empty, width: size, height: size, radius: 20, cacheWidth: 480),
         Positioned(
           right: -10,
           bottom: -10,
@@ -1179,48 +1179,48 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 加载占位：猫头鹰外圈品牌红转圈 + 集名，不再是纯黑加灰圈。
+  /// 加载占位：复古电视横版占位图铺满舞台 + 转圈 + 集名。
   Widget _buildLoading(VodForm form) {
-    final owlSize = form.isTv ? 76.0 : 60.0;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: owlSize + 28,
-            height: owlSize + 28,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                SizedBox.expand(
-                  child: CircularProgressIndicator(
-                    color: VodColors.brandRedBright,
-                    strokeWidth: 3,
-                    backgroundColor: Colors.white.withValues(alpha: 0.10),
-                  ),
+    final spinnerSize = form.isTv ? 64.0 : 52.0;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const VodPlaceholderImage(asset: VodPlaceholders.videoLoading, cacheWidth: 800),
+        // 压暗一层，保证转圈与文字在图上可读。
+        const DecoratedBox(decoration: BoxDecoration(color: Color(0x59000000))),
+        Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: spinnerSize,
+                height: spinnerSize,
+                child: CircularProgressIndicator(
+                  color: VodColors.brandRedBright,
+                  strokeWidth: 3,
+                  backgroundColor: Colors.white.withValues(alpha: 0.10),
                 ),
-                VodOwlMark(size: owlSize),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                '正在加载…',
+                style: TextStyle(fontSize: form.isTv ? 19 : 15, fontWeight: FontWeight.w600, color: VodColors.cream),
+              ),
+              if (widget.episodes.length > 1) ...[
+                const SizedBox(height: 5),
+                Text(
+                  _episode.label,
+                  style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
+                ),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: 18),
-          Text(
-            '正在加载…',
-            style: TextStyle(fontSize: form.isTv ? 19 : 15, fontWeight: FontWeight.w600, color: VodColors.cream),
-          ),
-          if (widget.episodes.length > 1) ...[
-            const SizedBox(height: 5),
-            Text(
-              _episode.label,
-              style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
-            ),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  /// 错误占位：猫头鹰 + 断网徽标 + 原因 + 重试/返回。
+  /// 错误占位：月夜电视占位图 + 断网徽标 + 原因 + 重试/返回。
   Widget _buildError(VodForm form) {
     return Center(
       child: Padding(
@@ -1228,7 +1228,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _owlBadge(owlSize: form.isTv ? 96 : 76, icon: Icons.cloud_off_outlined),
+            _stateBadge(size: form.isTv ? 200 : 160, icon: Icons.cloud_off_outlined),
             const SizedBox(height: 20),
             Text(
               '播放失败',
@@ -1267,13 +1267,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 播完占位：猫头鹰 + 完成徽标 + 重播/下一集。
+  /// 播完占位：月夜电视占位图 + 完成徽标 + 重播/下一集。
   Widget _buildEnded(VodForm form) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _owlBadge(owlSize: form.isTv ? 96 : 76, icon: Icons.check),
+          _stateBadge(size: form.isTv ? 200 : 160, icon: Icons.check),
           const SizedBox(height: 20),
           Text(
             '已播完',
@@ -1636,7 +1636,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         child: Container(
           padding: EdgeInsets.fromLTRB(
             pad,
-            MediaQuery.paddingOf(context).top +
+            // 横屏沉浸式不留状态栏安全区；竖屏才避开状态栏。
+            (form.isPortrait ? MediaQuery.paddingOf(context).top : 0) +
                 (form.isTv
                     ? 28
                     : form.isPortrait
@@ -1755,7 +1756,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             pad,
             form.isTv ? 38 : 26,
             pad,
-            MediaQuery.paddingOf(context).bottom +
+            // 横屏沉浸式不留手势条安全区；竖屏才避开。
+            (form.isPortrait ? MediaQuery.paddingOf(context).bottom : 0) +
                 (form.isTv
                     ? 34
                     : form.isPortrait

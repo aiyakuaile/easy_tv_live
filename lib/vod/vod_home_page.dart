@@ -216,6 +216,12 @@ class _VodHomePageState extends State<VodHomePage> {
       // 搜索/设置固定在 Tab 行右侧（纯触摸，没有遥控操作）。
       // 横屏/TV 入口与设置都在顶栏右侧，可遥控聚焦。
       body: SafeArea(
+        // 横屏纯沉浸式：内容铺满全屏含刘海/挖孔区，不留安全区；
+        // 竖屏保持安全区（状态栏正常显示）。TV 靠顶栏边距留安全边。
+        top: form.isPortrait,
+        bottom: form.isPortrait,
+        left: form.isPortrait,
+        right: form.isPortrait,
         // 切源/加载完成时内容淡入上浮，不硬切。
         child: form.isPortrait && _sources.isNotEmpty
             ? _PortraitPager(

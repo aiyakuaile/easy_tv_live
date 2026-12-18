@@ -60,7 +60,6 @@ class _LiveHomePageState extends State<LiveHomePage> {
   bool _fvpRetriedCurrentLine = false;
   bool _fvpFallbackTried = false;
   bool _forceFvp = false;
-  Orientation? _lastOrientation;
 
   Future<void> _playVideo(String entMsg) async {
     if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) return;
@@ -342,11 +341,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
     return Material(
       child: OrientationBuilder(
         builder: (context, orientation) {
-          if (_lastOrientation != orientation) {
-            _lastOrientation = orientation;
-            final mode = orientation == Orientation.portrait ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky;
-            WidgetsBinding.instance.addPostFrameCallback((_) => SystemChrome.setEnabledSystemUIMode(mode));
-          }
+          // 系统栏由 LandscapeImmersive 按方向统一管理（横屏沉浸/竖屏恢复），
+          // 这里只按方向选布局，不再单独切系统栏。
           if (orientation == Orientation.portrait) {
             return MobileVideoWidget(
               toastString: toastString,

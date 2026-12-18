@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:easy_tv_live/util/player_kernel_util.dart';
+import 'package:easy_tv_live/util/system_ui_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
@@ -125,22 +126,26 @@ class MyApp extends StatelessWidget {
           builder: (context, child) {
             // dpad 全局遥控焦点导航：包住 Navigator，路由/dialog/sheet 都覆盖。
             // 效果色显式给主题色（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
-            return Dpad(
-              keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
-              theme: DpadThemeData(
-                effects: [
-                  const DpadScaleEffect(scale: 1.05),
-                  DpadBorderEffect(color: AppTheme.accent, width: 2.5, borderRadius: const BorderRadius.all(Radius.circular(8))),
-                ],
-                scrollPadding: 24,
-                // 遥控焦点滚动平滑跟随，不瞬间跳过去。
-                scrollDuration: const Duration(milliseconds: 300),
-                scrollCurve: Curves.easeOutCubic,
-              ),
-              debugOverlay: kDebugMode,
-              child: MediaQuery(
-                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
-                child: FlutterEasyLoading(child: child),
+            // 横屏纯沉浸式（隐藏状态栏、内容铺满含刘海区）、竖屏恢复，
+            // 由方向统一驱动，覆盖所有路由；TV/桌面不干预。
+            return LandscapeImmersive(
+              child: Dpad(
+                keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
+                theme: DpadThemeData(
+                  effects: [
+                    const DpadScaleEffect(scale: 1.05),
+                    DpadBorderEffect(color: AppTheme.accent, width: 2.5, borderRadius: const BorderRadius.all(Radius.circular(8))),
+                  ],
+                  scrollPadding: 24,
+                  // 遥控焦点滚动平滑跟随，不瞬间跳过去。
+                  scrollDuration: const Duration(milliseconds: 300),
+                  scrollCurve: Curves.easeOutCubic,
+                ),
+                debugOverlay: kDebugMode,
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
+                  child: FlutterEasyLoading(child: child),
+                ),
               ),
             );
           },

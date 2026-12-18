@@ -236,7 +236,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
       ),
       child: Scaffold(
         backgroundColor: VodColors.background,
-        body: form.isPortrait ? body : SafeArea(top: false, bottom: false, left: false, right: false, child: body),
+        // 横屏纯沉浸式铺满全屏（含刘海区），不套 SafeArea；竖屏 body 自带状态栏留白。
+        body: body,
       ),
     );
   }
@@ -484,12 +485,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
           ),
         ],
         Padding(
-          // 大图全幅打底，内容避开刘海/挖孔（左右）与手势条（底部）。
+          // 大图全幅打底。手机横屏纯沉浸式不考虑安全区，内容按页面边距
+          // 直接铺到刘海/挖孔区；TV 保留自身安全边距。
           padding: EdgeInsets.fromLTRB(
-            form.pagePadding + MediaQuery.viewPaddingOf(context).left,
-            (form.isTv ? 36 : 20) + MediaQuery.viewPaddingOf(context).top,
-            form.pagePadding + MediaQuery.viewPaddingOf(context).right,
-            24 + MediaQuery.viewPaddingOf(context).bottom,
+            form.pagePadding + (form.isTv ? MediaQuery.viewPaddingOf(context).left : 0),
+            (form.isTv ? 36 : 20) + (form.isTv ? MediaQuery.viewPaddingOf(context).top : 0),
+            form.pagePadding + (form.isTv ? MediaQuery.viewPaddingOf(context).right : 0),
+            24 + (form.isTv ? MediaQuery.viewPaddingOf(context).bottom : 0),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1092,29 +1094,15 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
   }
 
   /// backdrop 大图：条目已知图打底 + 底部渐变融入背景；
-  /// 无图时品牌暖色渐变 + 猫头鹰水印居中。
+  /// 无图时用复古电视横版占位图打底。
   Widget _backdrop({required String url, int cacheWidth = 1080}) {
     return Stack(
       fit: StackFit.expand,
       children: [
         if (url.isNotEmpty)
           VodCoverImage(url: url, cacheWidth: cacheWidth, fallbackText: widget.item.title)
-        else ...[
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.28), VodColors.background),
-                  Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.12), VodColors.background),
-                  VodColors.background,
-                ],
-              ),
-            ),
-          ),
-          Center(child: VodOwlMark(size: _form.isTv ? 96 : 72, opacity: 0.2)),
-        ],
+        else
+          const VodPlaceholderImage(asset: VodPlaceholders.videoLoading, cacheWidth: 800),
         Positioned.fill(child: _shimmer()),
         const DecoratedBox(
           decoration: BoxDecoration(
@@ -1333,11 +1321,12 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
           ),
         ),
         Padding(
+          // 骨架与真实横屏详情同布局：手机横屏不留安全区，TV 保留安全边距。
           padding: EdgeInsets.fromLTRB(
-            _form.pagePadding + MediaQuery.viewPaddingOf(context).left,
-            (_form.isTv ? 36 : 20) + MediaQuery.viewPaddingOf(context).top,
-            _form.pagePadding + MediaQuery.viewPaddingOf(context).right,
-            24 + MediaQuery.viewPaddingOf(context).bottom,
+            _form.pagePadding + (_form.isTv ? MediaQuery.viewPaddingOf(context).left : 0),
+            (_form.isTv ? 36 : 20) + (_form.isTv ? MediaQuery.viewPaddingOf(context).top : 0),
+            _form.pagePadding + (_form.isTv ? MediaQuery.viewPaddingOf(context).right : 0),
+            24 + (_form.isTv ? MediaQuery.viewPaddingOf(context).bottom : 0),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1364,7 +1353,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                           if (widget.item.cover.isNotEmpty)
                             VodCoverImage(url: widget.item.cover, cacheWidth: 480, fallbackText: widget.item.title)
                           else
-                            _block(radius: 14, warm: true, child: const VodOwlMark(size: 64, opacity: 0.22)),
+                            _block(radius: 14, warm: true),
                           Positioned.fill(child: _shimmer()),
                         ],
                       ),

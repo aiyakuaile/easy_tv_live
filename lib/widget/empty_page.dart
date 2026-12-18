@@ -4,7 +4,7 @@ import '../generated/l10n.dart';
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
 
-/// 空状态页（无源/无频道等）：猫头鹰图 + 刷新按钮，和新 logo 同风格。
+/// 空状态页（无源/无频道等）：月夜电视占位图 + 刷新按钮。
 class EmptyPage extends StatelessWidget {
   final GestureTapCallback onRefresh;
   final GestureTapCallback? onEnterSetting;
@@ -21,11 +21,10 @@ class EmptyPage extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(24),
             child: Image.asset(
-              'assets/images/logo.png',
-              width: 96,
-              height: 96,
-              // 与影视占位同一解码尺寸，全站只缓存一份。
-              cacheWidth: 192,
+              'assets/images/placeholder_empty.webp',
+              width: 180,
+              height: 180,
+              cacheWidth: 480,
               fit: BoxFit.cover,
               gaplessPlayback: true,
             ),

@@ -463,7 +463,8 @@ class VodPageRoute<T> extends PageRouteBuilder<T> {
       );
 }
 
-/// 猫头鹰标志小图（复用应用内 logo 资产）：占位/空状态/错误状态统一品牌元素。
+/// 猫头鹰标志小图（应用内 logo 资产）：只作品牌标识用（横屏顶栏、
+/// 无台标频道兜底），占位/空状态/错误状态已改用 VodPlaceholders 生成图。
 /// 全站固定 cacheWidth 192，图片缓存只解码一份，海报墙再多占位也不重复解码；
 /// [opacity] 走颜色调制压暗，不加 Opacity 图层，低端盒子更省。
 class VodOwlMark extends StatelessWidget {
@@ -486,6 +487,33 @@ class VodOwlMark extends StatelessWidget {
         colorBlendMode: opacity >= 1 ? null : BlendMode.modulate,
       ),
     );
+  }
+}
+
+/// 生成的占位图资产（暗调红系品牌图，非 logo 水印）：
+/// 海报加载/失败=胶片播放、视频加载=复古电视、空/错误=月夜电视。
+/// 已按实际使用尺寸压缩为 WebP（海报 400×600、加载 800×450、空状态 480×480，
+/// 单张 10KB 内），解码内存小。图片是固定红调品牌色，切换主题色时不跟随，
+/// 与 logo 红底同理。assets/images/ 已在 pubspec 整目录登记。
+abstract final class VodPlaceholders {
+  static const poster = 'assets/images/placeholder_poster.webp';
+  static const videoLoading = 'assets/images/placeholder_video_loading.webp';
+  static const empty = 'assets/images/placeholder_empty.webp';
+}
+
+/// 占位图统一呈现：铺满裁切 + 圆角，固定解码宽避免重复解码。
+class VodPlaceholderImage extends StatelessWidget {
+  final String asset;
+  final double? width;
+  final double? height;
+  final double radius;
+  final int cacheWidth;
+  const VodPlaceholderImage({super.key, required this.asset, this.width, this.height, this.radius = 0, this.cacheWidth = 400});
+
+  @override
+  Widget build(BuildContext context) {
+    final image = Image.asset(asset, width: width, height: height, cacheWidth: cacheWidth, fit: BoxFit.cover, gaplessPlayback: true);
+    return radius > 0 ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: image) : image;
   }
 }
 
@@ -539,8 +567,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
       children: [
         AspectRatio(
           aspectRatio: 2 / 3,
-          // 海报块中央淡猫头鹰水印，和加载占位同元素，不抢内容。
-          child: _block(radius: form.isPortrait ? 8 : 12, child: const VodOwlMark(size: 40, opacity: 0.16)),
+          child: _block(radius: form.isPortrait ? 8 : 12),
         ),
         const SizedBox(height: 8),
         _block(height: 13, radius: 4),
@@ -843,7 +870,7 @@ class VodSectionHeader extends StatelessWidget {
   }
 }
 
-/// 空状态统一呈现：猫头鹰图 + 语义图标小徽标 + 文案，带可选操作按钮。
+/// 空状态统一呈现：月夜电视占位图 + 语义图标小徽标 + 文案，带可选操作按钮。
 class VodEmptyState extends StatelessWidget {
   final IconData icon;
   final String message;
@@ -855,8 +882,8 @@ class VodEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     final metrics = VodLandscapeMetrics.of(context);
-    // 小横屏高度紧：猫头鹰缩小并可滚动，避免空状态溢出。
-    final owlSize = metrics.compactHeight ? 52.0 : (form.isTv ? 96.0 : 76.0);
+    // 小横屏高度紧：占位图缩小并可滚动，避免空状态溢出。
+    final imageSize = metrics.compactHeight ? 110.0 : (form.isTv ? 220.0 : 180.0);
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.symmetric(horizontal: 40, vertical: metrics.compactHeight ? 12 : 0),
@@ -866,7 +893,7 @@ class VodEmptyState extends StatelessWidget {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                VodOwlMark(size: owlSize),
+                VodPlaceholderImage(asset: VodPlaceholders.empty, width: imageSize, height: imageSize, radius: 20, cacheWidth: 480),
                 Positioned(
                   right: -10,
                   bottom: -10,
@@ -899,12 +926,11 @@ class VodEmptyState extends StatelessWidget {
   }
 }
 
-/// 封面/海报图统一组件：渐变占位 → 加载完成淡入 → 失败兜底图。
+/// 封面/海报图统一组件：占位图 → 加载完成淡入 → 失败兜底图。
 ///
-/// 占位是带主题色暖意的深色渐变 + 小猫头鹰图（不是纯色块），加载中不闪白；
-/// 失败时同款渐变 + 猫头鹰 + 标题首字，海报墙不出现破图。
-/// 头像/频道台标等传了自定义 [fallbackIcon] 的小图不放猫头鹰，
-/// 保持图标/首字兜底，只换同调配色。
+/// 加载中用胶片播放竖版占位图铺满，失败同图 + 标题首字，
+/// 海报墙不出现破图。头像/频道台标等传了自定义 [fallbackIcon] 的小图
+/// 不用海报占位图，保持图标/首字兜底。
 /// [cacheWidth] 限制解码尺寸，低端盒子内存更稳（海报 360、
 /// 横版大图 1280、头像 120 左右即可）。
 class VodCoverImage extends StatelessWidget {
@@ -967,22 +993,23 @@ class VodCoverImage extends StatelessWidget {
                     color: VodColors.cream.withValues(alpha: failed ? 0.75 : 0.45),
                   );
           }
-          final owlSize = (m * 0.32).clamp(28, 72).toDouble();
-          if (!failed) return VodOwlMark(size: owlSize, opacity: 0.72);
-          if (initial == null || m < 72) return VodOwlMark(size: owlSize);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
+          // 海报占位图铺满整个封面区；失败时叠标题首字，海报墙可辨识。
+          return Stack(
+            fit: StackFit.expand,
             children: [
-              VodOwlMark(size: owlSize),
-              SizedBox(height: (m * 0.06).clamp(6, 12)),
-              Text(
-                initial,
-                style: TextStyle(
-                  fontSize: (m * 0.17).clamp(16, 30),
-                  fontWeight: FontWeight.w700,
-                  color: VodColors.cream.withValues(alpha: 0.9),
+              VodPlaceholderImage(asset: VodPlaceholders.poster, cacheWidth: 400),
+              if (failed && initial != null && m >= 72)
+                Center(
+                  child: Text(
+                    initial,
+                    style: TextStyle(
+                      fontSize: (m * 0.24).clamp(18, 40),
+                      fontWeight: FontWeight.w700,
+                      color: VodColors.cream.withValues(alpha: 0.92),
+                      shadows: const [Shadow(color: Colors.black87, blurRadius: 12)],
+                    ),
+                  ),
                 ),
-              ),
             ],
           );
         },
@@ -1052,7 +1079,7 @@ String vodFriendlyError(Object error) {
   return message.length > 80 ? '${message.substring(0, 80)}…' : message;
 }
 
-/// 统一错误状态（首页/详情/搜索/分类共用）：猫头鹰图 + 断网徽标 + 标题 + 原因 + 重试。
+/// 统一错误状态（首页/详情/搜索/分类共用）：月夜电视占位图 + 断网徽标 + 标题 + 原因 + 重试。
 /// 重试按钮大屏可遥控聚焦（autofocus），竖屏触摸。
 class VodErrorState extends StatelessWidget {
   final String title;
@@ -1072,7 +1099,13 @@ class VodErrorState extends StatelessWidget {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                VodOwlMark(size: form.isTv ? 104 : 84),
+                VodPlaceholderImage(
+                  asset: VodPlaceholders.empty,
+                  width: form.isTv ? 220 : 180,
+                  height: form.isTv ? 220 : 180,
+                  radius: 20,
+                  cacheWidth: 480,
+                ),
                 Positioned(
                   right: -10,
                   bottom: -10,
@@ -1155,7 +1188,13 @@ void showVodToast(BuildContext context, String message) {
       backgroundColor: VodColors.surfaceHigh,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      margin: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.viewPaddingOf(context).bottom),
+      // 横屏沉浸式不留手势条安全区；竖屏避开手势条。
+      margin: EdgeInsets.fromLTRB(
+        24,
+        0,
+        24,
+        24 + (MediaQuery.orientationOf(context) == Orientation.portrait ? MediaQuery.viewPaddingOf(context).bottom : 0),
+      ),
       duration: const Duration(seconds: 2),
     ),
   );
