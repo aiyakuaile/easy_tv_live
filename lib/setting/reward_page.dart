@@ -5,7 +5,9 @@ import '../util/env_util.dart';
 import '../util/http_util.dart';
 
 class RewardPage extends StatefulWidget {
-  const RewardPage({super.key});
+  /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
+  final bool embedded;
+  const RewardPage({super.key, this.embedded = false});
 
   @override
   State<RewardPage> createState() => _RewardPageState();
@@ -32,7 +34,7 @@ class _RewardPageState extends State<RewardPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(S.current.setDonateList)),
+      appBar: AppBar(automaticallyImplyLeading: !widget.embedded, title: Text(S.current.setDonateList)),
       body: SingleChildScrollView(
         padding: const EdgeInsets.only(left: 20, right: 20, bottom: 20),
         child: Column(

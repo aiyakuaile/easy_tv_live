@@ -15,7 +15,10 @@ import '../util/env_util.dart';
 
 class SettingFontPage extends StatefulWidget {
   final bool isTV;
-  const SettingFontPage({super.key, this.isTV = false});
+
+  /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
+  final bool embedded;
+  const SettingFontPage({super.key, this.isTV = false, this.embedded = false});
 
   @override
   State<SettingFontPage> createState() => _SettingFontPageState();
@@ -51,7 +54,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
     return Scaffold(
       backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
       appBar: AppBar(
-        leading: widget.isTV ? const SizedBox.shrink() : null,
+        leading: widget.isTV || widget.embedded ? const SizedBox.shrink() : null,
         title: Text(S.current.setFontSettings),
         backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
       ),

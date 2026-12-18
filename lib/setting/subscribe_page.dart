@@ -32,7 +32,10 @@ class SubScribePage extends StatefulWidget {
   final bool isTV;
   final String? remoteIp;
 
-  const SubScribePage({super.key, this.isTV = false, this.remoteIp});
+  /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头，
+  /// 列表宽度按右栏实际宽度算，不按整屏宽。
+  final bool embedded;
+  const SubScribePage({super.key, this.isTV = false, this.remoteIp, this.embedded = false});
 
   @override
   State<SubScribePage> createState() => _SubScribePageState();
@@ -267,7 +270,7 @@ class _SubScribePageState extends State<SubScribePage> {
         backgroundColor: widget.isTV ? const Color(0xFF1E2022) : null,
         title: Text(S.current.subscribe),
         centerTitle: false,
-        leading: widget.isTV ? const SizedBox.shrink() : null,
+        leading: widget.isTV || widget.embedded ? const SizedBox.shrink() : null,
         actions: [
           TextButton(onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
           TextButton(onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
@@ -288,111 +291,118 @@ class _SubScribePageState extends State<SubScribePage> {
               ),
             ),
           Flexible(
-            child: Row(
-              children: [
-                SizedBox(
-                  width: widget.isTV ? MediaQuery.of(context).size.width * 0.3 : MediaQuery.of(context).size.width,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    controller: _scrollController,
-                    itemBuilder: (context, index) {
-                      if (index >= _m3uList.length) {
-                        return _buildVodCard(_vodSubscriptions[index - _m3uList.length]);
-                      }
-                      final model = _m3uList[index];
-                      return Builder(
-                        builder: (context) {
-                          return FocusCard(
-                            model: model,
-                            active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
-                            onDelete: () async {
-                              _m3uList.removeAt(index);
-                              await M3uUtil.saveLocalData(_m3uList);
-                              await _getData();
-                            },
-                            onUse: () async {
-                              for (var element in _m3uList) {
-                                element.selected = false;
-                              }
-                              model.selected = true;
-                              await SpUtil.remove('m3u_cache');
-                              await M3uUtil.saveLocalData(_m3uList);
-                              await PluginStore.activateLive();
-                              setState(() {});
-                            },
-                            onEdit: (val) async {
-                              model.link = val;
-                              await M3uUtil.saveLocalData(_m3uList);
-                              setState(() {});
+            // 按实际可用宽度分栏（内嵌右栏时不是整屏宽）：够宽且 TV/桌面
+            // 才显示右侧扫码/同步区，列表占 45%；否则列表占满。
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showSidePanel = (widget.isTV || !EnvUtil.isMobile) && constraints.maxWidth >= 640;
+                return Row(
+                  children: [
+                    SizedBox(
+                      width: showSidePanel ? constraints.maxWidth * 0.45 : constraints.maxWidth,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(12),
+                        controller: _scrollController,
+                        itemBuilder: (context, index) {
+                          if (index >= _m3uList.length) {
+                            return _buildVodCard(_vodSubscriptions[index - _m3uList.length]);
+                          }
+                          final model = _m3uList[index];
+                          return Builder(
+                            builder: (context) {
+                              return FocusCard(
+                                model: model,
+                                active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
+                                onDelete: () async {
+                                  _m3uList.removeAt(index);
+                                  await M3uUtil.saveLocalData(_m3uList);
+                                  await _getData();
+                                },
+                                onUse: () async {
+                                  for (var element in _m3uList) {
+                                    element.selected = false;
+                                  }
+                                  model.selected = true;
+                                  await SpUtil.remove('m3u_cache');
+                                  await M3uUtil.saveLocalData(_m3uList);
+                                  await PluginStore.activateLive();
+                                  setState(() {});
+                                },
+                                onEdit: (val) async {
+                                  model.link = val;
+                                  await M3uUtil.saveLocalData(_m3uList);
+                                  setState(() {});
+                                },
+                              );
                             },
                           );
                         },
-                      );
-                    },
-                    separatorBuilder: (context, index) {
-                      return const SizedBox(height: 10);
-                    },
-                    itemCount: _m3uList.length + _vodSubscriptions.length,
-                  ),
-                ),
-                if (widget.isTV || !EnvUtil.isMobile) const VerticalDivider(),
-                if ((widget.isTV || !EnvUtil.isMobile) && (_remoteIP == null || _remoteIP == ''))
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(30.0),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(S.current.tvScanTip, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                          Container(
-                            decoration: const BoxDecoration(color: Colors.white),
-                            margin: const EdgeInsets.all(10),
-                            padding: const EdgeInsets.all(10),
-                            width: 150,
-                            child: _address == null ? null : PrettyQrView.data(data: _address!),
-                          ),
-                          if (_address != null)
-                            Container(margin: const EdgeInsets.only(bottom: 20), child: Text(S.current.pushAddress(_address ?? ''))),
-                          Text(S.current.tvPushContent),
-                        ],
+                        separatorBuilder: (context, index) {
+                          return const SizedBox(height: 10);
+                        },
+                        itemCount: _m3uList.length + _vodSubscriptions.length,
                       ),
                     ),
-                  ),
-                if (widget.isTV && (_remoteIP != null && _remoteIP != ''))
-                  Expanded(
-                    child: ListView(
-                      children: [
-                        Text(S.current.setDeviceConnectedSyncListTip),
-                        const SizedBox(height: 12),
-                        ListTile(
-                          title: Text(S.current.setSyncAllSettings),
-                          onTap: () {
-                            _syncData(0);
-                          },
+                    if (showSidePanel) const VerticalDivider(),
+                    if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(30.0),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Text(S.current.tvScanTip, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                              Container(
+                                decoration: const BoxDecoration(color: Colors.white),
+                                margin: const EdgeInsets.all(10),
+                                padding: const EdgeInsets.all(10),
+                                width: 150,
+                                child: _address == null ? null : PrettyQrView.data(data: _address!),
+                              ),
+                              if (_address != null)
+                                Container(margin: const EdgeInsets.only(bottom: 20), child: Text(S.current.pushAddress(_address ?? ''))),
+                              Text(S.current.tvPushContent),
+                            ],
+                          ),
                         ),
-                        ListTile(
-                          title: Text(S.current.setSyncSubscriptions),
-                          onTap: () {
-                            _syncData(1);
-                          },
+                      ),
+                    if (showSidePanel && widget.isTV && (_remoteIP != null && _remoteIP != ''))
+                      Expanded(
+                        child: ListView(
+                          children: [
+                            Text(S.current.setDeviceConnectedSyncListTip),
+                            const SizedBox(height: 12),
+                            ListTile(
+                              title: Text(S.current.setSyncAllSettings),
+                              onTap: () {
+                                _syncData(0);
+                              },
+                            ),
+                            ListTile(
+                              title: Text(S.current.setSyncSubscriptions),
+                              onTap: () {
+                                _syncData(1);
+                              },
+                            ),
+                            ListTile(
+                              title: Text(S.current.setSyncFontSettings),
+                              onTap: () {
+                                _syncData(2);
+                              },
+                            ),
+                            ListTile(
+                              title: Text(S.current.setSyncBackgroundSettings),
+                              onTap: () {
+                                _syncData(3);
+                              },
+                            ),
+                          ],
                         ),
-                        ListTile(
-                          title: Text(S.current.setSyncFontSettings),
-                          onTap: () {
-                            _syncData(2);
-                          },
-                        ),
-                        ListTile(
-                          title: Text(S.current.setSyncBackgroundSettings),
-                          onTap: () {
-                            _syncData(3);
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
+                      ),
+                  ],
+                );
+              },
             ),
           ),
           if (!widget.isTV)
