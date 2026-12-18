@@ -693,7 +693,7 @@ class _SubScribePageState extends State<SubScribePage> {
 
   /// 源设置：逐个开启/关闭订阅里的源，成人源受成人开关叠加控制。
   Future<void> _showSourceSettings(PluginSubscription subscription) async {
-    await PluginStore.ensureSourceMeta();
+    await PluginStore.ensureSourceMeta(subscriptionUrl: subscription.url);
     if (!mounted) return;
     final fresh = PluginStore.loadSubscriptions().where((e) => e.url == subscription.url).firstOrNull ?? subscription;
     await showModalBottomSheet<void>(

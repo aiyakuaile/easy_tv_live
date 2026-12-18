@@ -133,7 +133,7 @@ class _VodHomePageState extends State<VodHomePage> {
   Future<void> _initSources({bool refresh = false}) async {
     final generation = ++_sourceGeneration;
     // 先补齐成人标记再过滤，避免成人源未确认时漏出
-    await PluginStore.ensureSourceMeta();
+    await PluginStore.ensureSourceMeta(subscriptionUrl: widget.subscriptionUrl);
     if (!mounted || generation != _sourceGeneration) return;
     _sources = PluginStore.allSources(subscriptionUrl: widget.subscriptionUrl);
     // 源被关/删后缓存里对应的会话一并释放，不留已失效源。
