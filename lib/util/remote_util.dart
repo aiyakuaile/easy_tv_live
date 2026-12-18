@@ -46,7 +46,7 @@ class RemoteUtil {
         }
       } on Exception catch (e) {
         LogUtil.v('请求远程配置项失败::::::$e');
-        AppToast.show(e.toString());
+        AppToast.error(S.current.vodLoadFailedRetry);
         return false;
       }
     } else {

@@ -36,7 +36,6 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m13(error) => "插件加载失败：${error}";
   static String m14(address) => "推送地址：${address}";
   static String m15(route) => "线路 ${route} 返回内容无效";
-  static String m16(code) => "相机不可用：${code}\n请检查相机权限后重试";
   static String m17(status) => "jsDelivr ${status}，自动模式下用于版本、字体等小文件";
   static String m18(name) => "${name} · 源设置";
   static String m19(enabled, total, url) => "${enabled}/${total} 个源开启 · ${url}";
@@ -182,7 +181,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setBack": MessageLookupByLibrary.simpleMessage("返回"),
     "setBackground": MessageLookupByLibrary.simpleMessage("背景美化"),
     "setBackgroundSubtitle": MessageLookupByLibrary.simpleMessage("未播放时的屏幕背景,每日更换图片"),
-    "setCameraUnavailable": m16,
+    "setCameraUnavailable": MessageLookupByLibrary.simpleMessage("相机不可用\n请检查相机权限后重试"),
     "setConnectionDisconnected": MessageLookupByLibrary.simpleMessage("连接已断开"),
     "setConnectionFailed": MessageLookupByLibrary.simpleMessage("连接失败"),
     "setDataProxy": MessageLookupByLibrary.simpleMessage("数据代理"),
@@ -277,6 +276,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodAscending": MessageLookupByLibrary.simpleMessage("正序"),
     "vodAutoNextCancelled": MessageLookupByLibrary.simpleMessage("已取消自动连播"),
     "vodBack": MessageLookupByLibrary.simpleMessage("返回"),
+    "vodErrorLoginRequired": MessageLookupByLibrary.simpleMessage("该源需要登录或暂无访问权限"),
+    "vodErrorRateLimited": MessageLookupByLibrary.simpleMessage("请求过于频繁，请稍后再试"),
+    "vodErrorParseFailed": MessageLookupByLibrary.simpleMessage("内容解析失败，该源可能已失效"),
+    "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("暂不支持此内容或格式，请切换线路或源重试"),
+    "vodErrorNoPlayable": MessageLookupByLibrary.simpleMessage("暂无可播放的地址"),
+    "vodErrorInvalidSubscription": MessageLookupByLibrary.simpleMessage("订阅内容无效，请检查链接后重试"),
+    "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage("该源暂时不可用，请稍后重试或切换其他源"),
+    "vodErrorServer": MessageLookupByLibrary.simpleMessage("源服务异常，请稍后重试"),
+    "vodErrorPlaybackRetry": MessageLookupByLibrary.simpleMessage("播放失败，请切换线路或稍后重试"),
     "vodBackToTop": MessageLookupByLibrary.simpleMessage("回到顶部"),
     "vodBrightness": m24,
     "vodBrowseHome": MessageLookupByLibrary.simpleMessage("去首页看看"),

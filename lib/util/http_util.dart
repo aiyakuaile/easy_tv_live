@@ -318,10 +318,10 @@ void formatError(DioException e, bool isShowLoading) {
   } else if (e.type == DioExceptionType.receiveTimeout) {
     AppToast.show(S.current.netReceiveTimeout);
   } else if (e.type == DioExceptionType.badResponse) {
-    AppToast.show(S.current.netBadResponse(e.response?.statusCode ?? ''));
+    AppToast.error(S.current.vodErrorServer);
   } else if (e.type == DioExceptionType.cancel) {
     AppToast.show(S.current.netCancel);
   } else {
-    AppToast.show(e.message.toString());
+    AppToast.error(S.current.vodNetworkError);
   }
 }

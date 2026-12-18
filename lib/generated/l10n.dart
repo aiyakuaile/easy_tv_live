@@ -703,6 +703,42 @@ class S {
   }
 
   /// `回到顶部`
+String get vodErrorLoginRequired {
+    return Intl.message('该源需要登录或暂无访问权限', name: 'vodErrorLoginRequired', desc: '', args: []);
+  }
+
+  String get vodErrorRateLimited {
+    return Intl.message('请求过于频繁，请稍后再试', name: 'vodErrorRateLimited', desc: '', args: []);
+  }
+
+  String get vodErrorParseFailed {
+    return Intl.message('内容解析失败，该源可能已失效', name: 'vodErrorParseFailed', desc: '', args: []);
+  }
+
+  String get vodErrorUnsupported {
+    return Intl.message('暂不支持此内容或格式，请切换线路或源重试', name: 'vodErrorUnsupported', desc: '', args: []);
+  }
+
+  String get vodErrorNoPlayable {
+    return Intl.message('暂无可播放的地址', name: 'vodErrorNoPlayable', desc: '', args: []);
+  }
+
+  String get vodErrorInvalidSubscription {
+    return Intl.message('订阅内容无效，请检查链接后重试', name: 'vodErrorInvalidSubscription', desc: '', args: []);
+  }
+
+  String get vodErrorSourceUnavailable {
+    return Intl.message('该源暂时不可用，请稍后重试或切换其他源', name: 'vodErrorSourceUnavailable', desc: '', args: []);
+  }
+
+  String get vodErrorServer {
+    return Intl.message('源服务异常，请稍后重试', name: 'vodErrorServer', desc: '', args: []);
+  }
+
+  String get vodErrorPlaybackRetry {
+    return Intl.message('播放失败，请切换线路或稍后重试', name: 'vodErrorPlaybackRetry', desc: '', args: []);
+  }
+
   String get vodBackToTop {
     return Intl.message('回到顶部', name: 'vodBackToTop', desc: '', args: []);
   }
@@ -911,9 +947,8 @@ class S {
     return Intl.message('将二维码放入取景框内，即可自动识别', name: 'setScanHint', desc: '', args: []);
   }
 
-  /// `相机不可用：{code} 请检查相机权限后重试`
-  String setCameraUnavailable(Object code) {
-    return Intl.message('相机不可用：${code}\n请检查相机权限后重试', name: 'setCameraUnavailable', desc: '', args: [code]);
+  String get setCameraUnavailable {
+    return Intl.message('相机不可用\n请检查相机权限后重试', name: 'setCameraUnavailable', desc: '', args: []);
   }
 
   /// `赞赏榜`

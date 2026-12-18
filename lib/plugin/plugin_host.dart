@@ -63,7 +63,8 @@ class PluginRuntime {
       final code = '${_transformModule(source)}\n;JSON.stringify(__meta || null);';
       final result = js.evaluate(code);
       if (result.isError) {
-        throw PluginCallException('LOAD_FAILED', S.current.pluginLoadFailed(result.stringResult));
+        LogUtil.v('插件加载失败详情: ${result.stringResult}');
+        throw PluginCallException('LOAD_FAILED', S.current.vodErrorSourceUnavailable);
       }
       final decoded = jsonDecode(result.stringResult);
       if (decoded is! Map) {
@@ -103,7 +104,8 @@ ${_transformModule(source)}
 ''';
       final result = js.evaluate(code);
       if (result.isError) {
-        throw PluginCallException('LOAD_FAILED', S.current.pluginInitFailed(result.stringResult));
+        LogUtil.v('插件初始化失败详情: ${result.stringResult}');
+        throw PluginCallException('LOAD_FAILED', S.current.vodErrorSourceUnavailable);
       }
       final keys = jsonDecode(result.stringResult);
       if (keys is List) {
@@ -123,7 +125,8 @@ ${_transformModule(source)}
     } catch (e) {
       runtime.dispose();
       if (e is PluginCallException) rethrow;
-      throw PluginCallException('LOAD_FAILED', S.current.pluginInitFailed(e));
+      LogUtil.v('插件初始化失败详情: $e');
+      throw PluginCallException('LOAD_FAILED', S.current.vodErrorSourceUnavailable);
     }
   }
 
@@ -176,11 +179,13 @@ ${_transformModule(source)}
       throw PluginCallException('TIMEOUT', S.current.pluginResponseTimeout);
     }
     if (done.isError) {
-      throw PluginCallException('INTERNAL', S.current.pluginExecutionFailed(done.stringResult));
+      LogUtil.v('插件执行失败详情: ${done.stringResult}');
+      throw PluginCallException('INTERNAL', S.current.vodSourceDisconnected);
     }
     final decoded = jsonDecode(done.stringResult);
     if (decoded is Map && decoded['__error'] is Map) {
       final error = (decoded['__error'] as Map).cast<String, dynamic>();
+      LogUtil.v('插件抛错详情: code=${error['code']} message=${error['message']}');
       throw PluginCallException(error['code']?.toString() ?? 'INTERNAL', error['message']?.toString() ?? S.current.pluginCallFailed);
     }
     return decoded is Map ? decoded['__value'] : null;
@@ -403,8 +408,9 @@ class _HostBridge {
           '__hostError': {'code': e.code, 'message': e.message},
         });
       } catch (e) {
+        LogUtil.v('插件宿主调用失败详情: $e');
         return jsonEncode({
-          '__hostError': {'code': 'INTERNAL', 'message': '$e'},
+          '__hostError': {'code': 'INTERNAL', 'message': S.current.vodSourceDisconnected},
         });
       }
     });
@@ -418,8 +424,9 @@ class _HostBridge {
           '__hostError': {'code': e.code, 'message': e.message},
         });
       } catch (e) {
+        LogUtil.v('插件宿主调用失败详情: $e');
         return jsonEncode({
-          '__hostError': {'code': 'INTERNAL', 'message': '$e'},
+          '__hostError': {'code': 'INTERNAL', 'message': S.current.vodSourceDisconnected},
         });
       }
     });
@@ -691,7 +698,8 @@ class _HostBridge {
     if (type == DioExceptionType.connectionTimeout || type == DioExceptionType.receiveTimeout || type == DioExceptionType.sendTimeout) {
       throw PluginCallException('TIMEOUT', S.current.netSendTimeout);
     }
-    throw PluginCallException('NETWORK', S.current.networkRequestFailed(lastError?.message ?? ''));
+    LogUtil.v('插件网络请求失败详情: ${lastError?.message}');
+    throw PluginCallException('NETWORK', S.current.vodNetworkError);
   }
 
   // ---- storage（按插件 id 隔离，sp_util 持久化） ----
@@ -854,7 +862,8 @@ class _HostBridge {
       }
       return Uint8List.fromList(encrypter.decryptBytes(encrypt_pkg.Encrypted(data), iv: iv));
     } catch (e) {
-      throw PluginCallException('INVALID_ARGUMENT', encrypt ? S.current.aesEncryptFailed(e) : S.current.aesDecryptFailed(e));
+      LogUtil.v('插件 AES ${encrypt ? '加密' : '解密'}失败详情: $e');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.vodErrorParseFailed);
     }
   }
 

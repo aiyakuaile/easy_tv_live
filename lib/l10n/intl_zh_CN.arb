@@ -352,12 +352,7 @@
   "setScan": "扫一扫",
   "setFlashlight": "闪光灯",
   "setScanHint": "将二维码放入取景框内，即可自动识别",
-  "setCameraUnavailable": "相机不可用：{code}\n请检查相机权限后重试",
-  "@setCameraUnavailable": {
-    "placeholders": {
-      "code": {}
-    }
-  },
+  "setCameraUnavailable": "相机不可用\n请检查相机权限后重试",
   "setDonateList": "赞赏榜",
   "setDonateWechatTip": "使用微信扫一扫下方赞赏码，支持本软件！",
   "setDonateThanks": "🌈特别鸣谢以下老铁！",
@@ -601,5 +596,14 @@
   "invalidPluginList": "订阅内容不是有效的插件列表",
   "noAvailableSourceInSubscription": "订阅里没有可用源",
   "vodSubscription": "影视订阅",
-  "downloadFailedCheckNetwork": "下载失败，请检查网络或数据代理设置"
+  "downloadFailedCheckNetwork": "下载失败，请检查网络或数据代理设置",
+  "vodErrorLoginRequired": "该源需要登录或暂无访问权限",
+  "vodErrorRateLimited": "请求过于频繁，请稍后再试",
+  "vodErrorParseFailed": "内容解析失败，该源可能已失效",
+  "vodErrorUnsupported": "暂不支持此内容或格式，请切换线路或源重试",
+  "vodErrorNoPlayable": "暂无可播放的地址",
+  "vodErrorInvalidSubscription": "订阅内容无效，请检查链接后重试",
+  "vodErrorSourceUnavailable": "该源暂时不可用，请稍后重试或切换其他源",
+  "vodErrorServer": "源服务异常，请稍后重试",
+  "vodErrorPlaybackRetry": "播放失败，请切换线路或稍后重试"
 }

@@ -1,9 +1,14 @@
+import 'package:easy_tv_live/generated/l10n.dart';
 import 'package:easy_tv_live/plugin/plugin_host.dart' show PluginCallException;
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:easy_tv_live/plugin/plugin_service.dart' show SessionRefCount, callWithRevive;
 import 'package:easy_tv_live/vod/vod_layout.dart' show vodFriendlyError;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  setUpAll(() async {
+    await S.load(const Locale('zh', 'CN'));
+  });
   group('SessionRefCount', () {
     test('借用方保活时打开者释放不归零', () {
       final count = SessionRefCount();
@@ -98,8 +103,25 @@ void main() {
       expect(vodFriendlyError(const PluginCallException('INTERNAL', '插件已卸载')), '源连接已断开，请重试');
     });
 
-    test('Exception 前缀被剥掉', () {
-      expect(vodFriendlyError(Exception('没有可播放的地址')), '没有可播放的地址');
+    test('无可播放地址归类为友好文案', () {
+      expect(vodFriendlyError(Exception('没有可播放的地址')), '暂无可播放的地址');
+    });
+
+    test('原始技术报错不透传到界面', () {
+      final raw = Exception('TypeError: Cannot read properties of undefined at https://example.com/a.m3u8?token=secret');
+      final friendly = vodFriendlyError(raw);
+      expect(friendly, '加载失败，请重试');
+      expect(friendly, isNot(contains('example.com')));
+      expect(friendly, isNot(contains('TypeError')));
+    });
+
+    test('按类别输出统一文案', () {
+      expect(vodFriendlyError(const PluginCallException('NETWORK', 'SocketException: failed host lookup')), '网络异常，请检查网络后重试');
+      expect(vodFriendlyError(const PluginCallException('TIMEOUT', 'connection timeout')), '源响应超时，请稍后重试');
+      expect(vodFriendlyError(const PluginCallException('UPSTREAM_CHANGED', 'response is not valid JSON')), '内容解析失败，该源可能已失效');
+      expect(vodFriendlyError(Exception('PARSING_CONTAINER_UNSUPPORTED')), '暂不支持此内容或格式，请切换线路或源重试');
+      expect(vodFriendlyError(const PluginCallException('AUTH_REQUIRED', '401 unauthorized')), '该源需要登录或暂无访问权限');
+      expect(vodFriendlyError(const PluginCallException('NOT_FOUND', '404')), '该源暂时不可用，请稍后重试或切换其他源');
     });
   });
 }

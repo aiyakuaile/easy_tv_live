@@ -1180,9 +1180,10 @@ class VodEmptyState extends StatelessWidget {
 
 /// 封面/海报图统一组件：占位图 → 加载完成淡入 → 失败兜底图。
 ///
-/// 加载中用胶片播放竖版占位图铺满，失败同图 + 标题首字，
-/// 海报墙不出现破图。头像/频道台标等传了自定义 [fallbackIcon] 的小图
-/// 不用海报占位图，保持图标/首字兜底。
+/// 加载中、失败、无海报时统一用胶片播放竖版占位图铺满，
+/// 海报区不叠标题首字（主流海报墙做法，标题在海报下方展示）。
+/// 头像/频道台标等传了自定义 [fallbackIcon] 的小图不用海报占位图，
+/// 保持图标兜底（人物头像失败时显示姓名首字）。
 /// [cacheWidth] 限制解码尺寸，低端盒子内存更稳（海报 360、
 /// 横版大图 1280、头像 120 左右即可）。
 class VodCoverImage extends StatelessWidget {
@@ -1192,7 +1193,7 @@ class VodCoverImage extends StatelessWidget {
   final double? height;
   final int? cacheWidth;
 
-  /// 兜底图上显示的文字（一般传标题，取首字）；为空只显示图标。
+  /// 仅人物头像等自定义图标小图失败时取首字；海报不显示首字。
   final String fallbackText;
   final IconData fallbackIcon;
   const VodCoverImage({
@@ -1245,25 +1246,8 @@ class VodCoverImage extends StatelessWidget {
                     color: VodColors.cream.withValues(alpha: failed ? 0.75 : 0.45),
                   );
           }
-          // 海报占位图铺满整个封面区；失败时叠标题首字，海报墙可辨识。
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              VodPlaceholderImage(asset: VodPlaceholders.poster, cacheWidth: 400),
-              if (failed && initial != null && m >= 72)
-                Center(
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      fontSize: (m * 0.24).clamp(18, 40),
-                      fontWeight: FontWeight.w700,
-                      color: VodColors.cream.withValues(alpha: 0.92),
-                      shadows: const [Shadow(color: Colors.black87, blurRadius: 12)],
-                    ),
-                  ),
-                ),
-            ],
-          );
+          // 海报统一占位图铺满整个封面区，加载/失败/无图都不叠首字。
+          return const VodPlaceholderImage(asset: VodPlaceholders.poster, cacheWidth: 400);
         },
       ),
     );
@@ -1316,21 +1300,86 @@ abstract final class VodCoverPrecache {
   }
 }
 
-/// 把插件/网络异常翻成用户能看懂的话（统一错误样式共用）。
+/// 把插件/网络/播放异常翻成统一的友好文案（错误页、错误条、Toast 共用）。
+///
+/// 只按错误类别输出本地化文案，绝不透传原始异常：插件内部错误码、
+/// 英文技术报错、URL、堆栈等只进日志，不上界面。分类顺序：
+/// 超时 → 登录 → 限流 → 解析 → 格式不支持 → 无可播放内容 →
+/// 订阅无效 → 源不可用 → 服务异常 → 网络 → 内部断开 → 兜底。
 String vodFriendlyError(Object error) {
   final text = error.toString();
-  // 内部错误不直出：会话被释放/运行时内部异常统一成人话。
-  if (text.contains('插件已卸载') || text.contains('INTERNAL')) return S.current.vodSourceDisconnected;
-  if (text.contains('NETWORK') || text.contains('SocketException') || text.contains('Connection') || text.contains('下载失败')) {
+  final lower = text.toLowerCase();
+  bool has(List<String> keys) => keys.any((k) => lower.contains(k.toLowerCase()));
+
+  // 超时先于网络：Dio 超时文案里也带 connection 字样。
+  if (has(['TIMEOUT', 'timed out', 'timeout', '超时'])) return S.current.vodSourceTimeout;
+  if (has(['AUTH_REQUIRED', 'UNAUTHORIZED', 'FORBIDDEN', '401', '403', 'unauthorized', 'forbidden', '需要登录', '请先登录', '登录失效', '未登录'])) {
+    return S.current.vodErrorLoginRequired;
+  }
+  if (has(['RATE_LIMIT', '429', 'too many requests', '请求过于频繁', '访问频繁'])) return S.current.vodErrorRateLimited;
+  if (has([
+    'UPSTREAM_CHANGED',
+    'PARSE',
+    'FormatException',
+    'formatexception',
+    'json',
+    '解析失败',
+    '无法解析',
+    '数据格式',
+    '响应不是合法',
+    'not valid json',
+    'unexpected character',
+    'unexpected end',
+  ])) {
+    return S.current.vodErrorParseFailed;
+  }
+  if (has([
+    'UNSUPPORTED',
+    'PARSING_CONTAINER',
+    'PARSING_MANIFEST',
+    'DECODING_FORMAT',
+    'DECODER_INIT',
+    'DECODING_FAILED',
+    'unsupported',
+    'not supported',
+    'invalid or unsupported media',
+    '格式不支持',
+    '不支持此功能',
+    '不支持该',
+    '协议版本过高',
+  ])) {
+    return S.current.vodErrorUnsupported;
+  }
+  if (has(['没有可播放', 'no playable', '暂无可播放', '无可播放'])) return S.current.vodErrorNoPlayable;
+  if (has(['订阅内容不是有效', '没有可用源', '请输入 http', 'invalid subscription', 'no available source'])) {
+    return S.current.vodErrorInvalidSubscription;
+  }
+  if (has(['NOT_FOUND', '404', '410', 'not found', '已失效', '不存在', '已被删除', '源加载失败', '插件加载失败', '插件初始化失败', '插件缺少', '插件 meta', 'load_failed'])) {
+    return S.current.vodErrorSourceUnavailable;
+  }
+  if (has(['UPSTREAM_ERROR', '500', '502', '503', '504', 'bad gateway', 'service unavailable', '服务器响应异常', '上游'])) {
+    return S.current.vodErrorServer;
+  }
+  if (has([
+    'NETWORK',
+    'SocketException',
+    'socketexception',
+    'connection',
+    'network',
+    '下载失败',
+    '网络请求失败',
+    '网络异常',
+    'failed host lookup',
+    'connection refused',
+    'connection reset',
+    'handshake',
+    'certificate',
+  ])) {
     return S.current.vodNetworkError;
   }
-  if (text.contains('TIMEOUT') || text.contains('超时')) return S.current.vodSourceTimeout;
-  if (text.contains('UNSUPPORTED') || text.contains('不支持')) return S.current.vodSourceUnsupported;
-  if (text.contains('LOAD_FAILED') || text.contains('插件')) return S.current.vodSourceLoadFailedMaybeInvalid;
-  // 去掉 "CODE: " 前缀，只留人话部分；太长截断，避免把堆栈贴到界面上。
-  final message = text.replaceFirst(RegExp(r'^(Exception|[A-Z_]+):\s*'), '').trim();
-  if (message.isEmpty) return S.current.vodLoadFailedRetry;
-  return message.length > 80 ? '${message.substring(0, 80)}…' : message;
+  if (has(['INTERNAL', '插件已卸载', '插件执行失败', '插件调用失败', 'internal'])) return S.current.vodSourceDisconnected;
+  // 其余一律兜底，不把原文贴到界面上。
+  return S.current.vodLoadFailedRetry;
 }
 
 /// 统一错误状态（首页/详情/搜索/分类共用）：月夜电视占位图 + 断网徽标 + 标题 + 原因 + 重试。

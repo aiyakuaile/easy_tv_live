@@ -352,12 +352,7 @@
   "setScan": "Scan",
   "setFlashlight": "Flashlight",
   "setScanHint": "Place the QR code inside the frame to scan",
-  "setCameraUnavailable": "Camera unavailable: {code}\nPlease check the camera permission and try again",
-  "@setCameraUnavailable": {
-    "placeholders": {
-      "code": {}
-    }
-  },
+  "setCameraUnavailable": "Camera unavailable\nPlease check the camera permission and try again",
   "setDonateList": "Donors",
   "setDonateWechatTip": "Scan the QR code below with WeChat to support this app!",
   "setDonateThanks": "🌈Special thanks to the following supporters!",
@@ -601,5 +596,14 @@
   "invalidPluginList": "Subscription content is not a valid plugin list",
   "noAvailableSourceInSubscription": "No available sources in this subscription",
   "vodSubscription": "VOD Subscription",
-  "downloadFailedCheckNetwork": "Download failed. Please check your network or data proxy settings."
+  "downloadFailedCheckNetwork": "Download failed. Please check your network or data proxy settings.",
+  "vodErrorLoginRequired": "This source requires sign-in or isn't accessible",
+  "vodErrorRateLimited": "Too many requests. Please try again later.",
+  "vodErrorParseFailed": "Couldn't parse the content. This source may no longer be available.",
+  "vodErrorUnsupported": "This content or format isn't supported. Try another line or source.",
+  "vodErrorNoPlayable": "No playable address available",
+  "vodErrorInvalidSubscription": "Invalid subscription. Check the link and try again.",
+  "vodErrorSourceUnavailable": "This source is unavailable right now. Try again later or switch sources.",
+  "vodErrorServer": "The source service returned an error. Please try again later.",
+  "vodErrorPlaybackRetry": "Playback failed. Try another line or try again later."
 }

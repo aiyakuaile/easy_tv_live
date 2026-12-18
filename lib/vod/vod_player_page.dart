@@ -286,9 +286,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         unawaited(_startStream(_currentStream!, _generation, forceFvp: true));
         return;
       }
+      LogUtil.v('影视播放失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} desc=$desc ${_streamInfo()}');
       setState(() {
         _loading = false;
-        _error = S.current.vodPlaybackFailedKernel(_usingFvp ? 'fvp' : S.current.vodNativeKernel, desc, _streamInfo());
+        _error = _playbackFriendlyError(desc);
       });
       return;
     }
@@ -337,13 +338,19 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     setState(() {});
   }
 
+  /// 播放失败只展示分类文案；内核、原始报错、流地址等详情只进日志。
+  /// 分类兜底（加载失败）换成播放语境文案，其余分类（网络/超时/格式等）沿用。
+  String _playbackFriendlyError(Object error) {
+    final friendly = vodFriendlyError(error);
+    return friendly == S.current.vodLoadFailedRetry ? S.current.vodErrorPlaybackRetry : friendly;
+  }
+
+  /// 流信息仅供日志排查，不上界面。
   String _streamInfo() {
     final stream = _currentStream;
     if (stream == null) return '';
     final host = Uri.tryParse(stream.url)?.host ?? '';
-    final upstream = _proxy.lastUpstreamStatus == null ? '' : S.current.vodUpstreamHttp(_proxy.lastUpstreamStatus!);
-    final scene = (widget.isLive || stream.live) ? S.current.vodLive : S.current.vodOnDemand;
-    return S.current.vodStreamFormat(stream.format.isEmpty ? S.current.vodUnknown : stream.format, scene, host, upstream);
+    return 'format=${stream.format} live=${widget.isLive || stream.live} host=$host upstream=${_proxy.lastUpstreamStatus}';
   }
 
   /// 呼出控制条并安排自动隐藏。暂停、加载、出错、面板打开、
@@ -417,7 +424,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       _serverId = serverId;
       final stream = playback.firstStream;
       if (stream == null) {
-        throw Exception(S.current.vodNoPlayableAddress(playback.streams.length));
+        LogUtil.v('影视解析无可播放流: streams=${playback.streams.length}');
+        throw Exception(S.current.vodErrorNoPlayable);
       }
       await _startStream(stream, generation);
     } catch (e) {
@@ -514,9 +522,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         await _startStreamLocked(stream, generation, forceFvp: true);
         return;
       }
+      LogUtil.v('影视播放启动失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} error=$e ${_streamInfo()}');
       setState(() {
         _loading = false;
-        _error = S.current.vodPlaybackFailedKernel(_usingFvp ? 'fvp' : S.current.vodNativeKernel, e, _streamInfo());
+        _error = _playbackFriendlyError(e);
       });
     }
   }

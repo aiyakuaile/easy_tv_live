@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../generated/l10n.dart';
 import '../util/app_theme.dart';
+import '../util/log_util.dart';
 
 /// 扫一扫：沉浸式全屏取景。相机预览铺满，顶部浮动半透明返回 + 标题，
 /// 中央取景框四角主题色 + 扫描线动画，底部浮动提示。横竖屏一致。
@@ -61,6 +62,7 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, Si
           MobileScanner(
             controller: controller,
             errorBuilder: (context, error) {
+              LogUtil.v('相机不可用详情: ${error.errorCode.name} ${error.errorDetails}');
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
@@ -70,7 +72,7 @@ class _QrScanPageState extends State<QrScanPage> with WidgetsBindingObserver, Si
                       const Icon(Icons.no_photography_outlined, size: 48, color: Colors.white54),
                       const SizedBox(height: 16),
                       Text(
-                        S.current.setCameraUnavailable(error.errorCode.name),
+                        S.current.setCameraUnavailable,
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.5),
                       ),

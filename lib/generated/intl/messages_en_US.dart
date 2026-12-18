@@ -36,7 +36,6 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m13(error) => "Failed to load plugin: ${error}";
   static String m14(address) => "Push URL: ${address}";
   static String m15(route) => "Route ${route} returned invalid content";
-  static String m16(code) => "Camera unavailable: ${code}\nPlease check the camera permission and try again";
   static String m17(status) => "jsDelivr ${status}; in Auto mode it is used for small files such as version info and fonts";
   static String m18(name) => "${name} · Source Settings";
   static String m19(enabled, total, url) => "${enabled}/${total} sources enabled · ${url}";
@@ -184,7 +183,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setBack": MessageLookupByLibrary.simpleMessage("Back"),
     "setBackground": MessageLookupByLibrary.simpleMessage("Background"),
     "setBackgroundSubtitle": MessageLookupByLibrary.simpleMessage("Screen background when nothing is playing, changed daily"),
-    "setCameraUnavailable": m16,
+    "setCameraUnavailable": MessageLookupByLibrary.simpleMessage("Camera unavailable\nPlease check the camera permission and try again"),
     "setConnectionDisconnected": MessageLookupByLibrary.simpleMessage("Connection disconnected"),
     "setConnectionFailed": MessageLookupByLibrary.simpleMessage("Connection failed"),
     "setDataProxy": MessageLookupByLibrary.simpleMessage("Data Proxy"),
@@ -289,6 +288,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodAscending": MessageLookupByLibrary.simpleMessage("Ascending"),
     "vodAutoNextCancelled": MessageLookupByLibrary.simpleMessage("Auto-play next episode cancelled"),
     "vodBack": MessageLookupByLibrary.simpleMessage("Back"),
+    "vodErrorLoginRequired": MessageLookupByLibrary.simpleMessage("This source requires sign-in or isn't accessible"),
+    "vodErrorRateLimited": MessageLookupByLibrary.simpleMessage("Too many requests. Please try again later."),
+    "vodErrorParseFailed": MessageLookupByLibrary.simpleMessage("Couldn't parse the content. This source may no longer be available."),
+    "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("This content or format isn't supported. Try another line or source."),
+    "vodErrorNoPlayable": MessageLookupByLibrary.simpleMessage("No playable address available"),
+    "vodErrorInvalidSubscription": MessageLookupByLibrary.simpleMessage("Invalid subscription. Check the link and try again."),
+    "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage("This source is unavailable right now. Try again later or switch sources."),
+    "vodErrorServer": MessageLookupByLibrary.simpleMessage("The source service returned an error. Please try again later."),
+    "vodErrorPlaybackRetry": MessageLookupByLibrary.simpleMessage("Playback failed. Try another line or try again later."),
     "vodBackToTop": MessageLookupByLibrary.simpleMessage("Back to Top"),
     "vodBrightness": m24,
     "vodBrowseHome": MessageLookupByLibrary.simpleMessage("Browse Home"),

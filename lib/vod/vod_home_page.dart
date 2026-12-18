@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../router_keys.dart';
+import '../util/log_util.dart';
 import '../plugin/plugin_service.dart';
 import '../plugin/plugin_store.dart';
 import 'favorites.dart';
@@ -99,7 +100,7 @@ class _VodHomePageState extends State<VodHomePage> {
   int _sourceIndex = 0;
   VodSourceSession? _session;
   bool _loading = true;
-  String? _error;
+  Object? _error;
   bool _settingsOpening = false;
   int _sourceGeneration = 0;
 
@@ -220,7 +221,8 @@ class _VodHomePageState extends State<VodHomePage> {
       if (!mounted || generation != _sourceGeneration) return;
       setState(() {
         _loading = false;
-        _error = S.current.vodSourceLoadFailedWithError(e);
+        LogUtil.v('影视源打开失败: $e');
+        _error = e;
       });
     }
   }
