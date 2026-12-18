@@ -37,7 +37,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m14(address) => "Push URL: ${address}";
   static String m15(route) => "Route ${route} returned invalid content";
   static String m18(name) => "${name} · Source Settings";
-  static String m19(enabled, total, url) => "${enabled}/${total} sources enabled · ${url}";
+  static String m19(enabled, total) => "${enabled}/${total} sources enabled";
   static String m20(name) => "Theme Color ${name}";
   static String m21(channel) => "Now playing: ${channel}";
   static String m22(line) => "Switching to line ${line}…";
@@ -286,6 +286,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "unsupportedDigestAlgorithm": m23,
     "update": MessageLookupByLibrary.simpleMessage("Update Now"),
     "updateContent": MessageLookupByLibrary.simpleMessage("What's New"),
+    "updateTime": MessageLookupByLibrary.simpleMessage("Updated"),
     "vodAscending": MessageLookupByLibrary.simpleMessage("Ascending"),
     "vodAutoNextCancelled": MessageLookupByLibrary.simpleMessage("Auto-play next episode cancelled"),
     "vodBack": MessageLookupByLibrary.simpleMessage("Back"),

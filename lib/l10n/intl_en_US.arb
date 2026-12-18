@@ -52,6 +52,7 @@
   "dialogConfirm": "Confirm",
   "subscribe": "Subscriptions",
   "createTime": "Created",
+  "updateTime": "Updated",
   "dialogDeleteContent": "Delete this subscription?",
   "delete": "Delete",
   "setDefault": "Set as Default",
@@ -417,12 +418,11 @@
   "setSyncSubscriptions": "Sync Subscription Sources",
   "setSyncFontSettings": "Sync Font Settings",
   "setSyncBackgroundSettings": "Sync Background Settings",
-  "setSourcesEnabledCount": "{enabled}/{total} sources enabled · {url}",
+  "setSourcesEnabledCount": "{enabled}/{total} sources enabled",
   "@setSourcesEnabledCount": {
     "placeholders": {
       "enabled": {},
-      "total": {},
-      "url": {}
+      "total": {}
     }
   },
   "setSourceSettings": "Source Settings",

@@ -235,6 +235,7 @@ class PluginStore {
           url: subscription.url,
           name: subscription.name,
           addedAt: subscription.addedAt,
+          updatedAt: subscription.updatedAt,
           sources: [for (final source in sources) source!],
         ),
       );
@@ -325,7 +326,13 @@ class PluginStore {
     final content = await _downloadText(url);
     final parsed = await _parseSubscription(url, content, keepLocalPaths: old.sources);
     final sources = await _refreshChangedSources(url, parsed.sources, old.sources);
-    subscriptions[index] = PluginSubscription(url: url, name: parsed.name, addedAt: old.addedAt, sources: sources);
+    subscriptions[index] = PluginSubscription(
+      url: url,
+      name: parsed.name,
+      addedAt: old.addedAt,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      sources: sources,
+    );
     await saveSubscriptions(subscriptions);
     // 刷新的是当前激活订阅时通知首页重建（key 带代次，会话一并换新）；
     // 非激活订阅只更新本地数据，不打扰当前首页。
@@ -478,7 +485,13 @@ class PluginStore {
         }
         return source;
       }).toList();
-      return PluginSubscription(url: subscription.url, name: subscription.name, addedAt: subscription.addedAt, sources: sources);
+      return PluginSubscription(
+        url: subscription.url,
+        name: subscription.name,
+        addedAt: subscription.addedAt,
+        updatedAt: subscription.updatedAt,
+        sources: sources,
+      );
     }).toList();
     if (changed) await saveSubscriptions(next);
   }

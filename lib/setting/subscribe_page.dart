@@ -602,6 +602,14 @@ class _SubScribePageState extends State<SubScribePage> {
     final active = PluginStore.activeState.isVodActive(subscription.url);
     final refreshing = _refreshingUrls.contains(subscription.url);
     final enabledCount = subscription.sources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
+    // 只显示创建/更新时间 + 源开启个数，不显示链接；刷新过显示更新时间。
+    final refreshed = subscription.updatedAt > subscription.addedAt;
+    final timeMs = refreshed ? subscription.updatedAt : subscription.addedAt;
+    final subtitle = [
+      if (timeMs > 0)
+        '${refreshed ? S.current.updateTime : S.current.createTime}：${DateUtil.formatDateMs(timeMs, format: DateFormats.yMoDHM)}',
+      S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length),
+    ].join(' · ');
     return Container(
       padding: compact
           ? const EdgeInsets.only(top: 12, left: 12, right: 6, bottom: 8)
@@ -634,7 +642,7 @@ class _SubScribePageState extends State<SubScribePage> {
           Padding(
             padding: const EdgeInsets.only(left: 54),
             child: Text(
-              S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length, subscription.url),
+              subtitle,
               style: const TextStyle(color: Colors.white54, fontSize: 13),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

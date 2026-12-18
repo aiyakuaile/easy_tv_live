@@ -52,6 +52,7 @@
   "dialogConfirm": "确定",
   "subscribe": "订阅",
   "createTime": "创建时间",
+  "updateTime": "更新时间",
   "dialogDeleteContent": "确定删除此订阅吗？",
   "delete": "删除",
   "setDefault": "设为默认",
@@ -417,12 +418,11 @@
   "setSyncSubscriptions": "同步订阅源",
   "setSyncFontSettings": "同步字体设置",
   "setSyncBackgroundSettings": "同步美化设置",
-  "setSourcesEnabledCount": "{enabled}/{total} 个源开启 · {url}",
+  "setSourcesEnabledCount": "已开启 {enabled}/{total} 个源",
   "@setSourcesEnabledCount": {
     "placeholders": {
       "enabled": {},
-      "total": {},
-      "url": {}
+      "total": {}
     }
   },
   "setSourceSettings": "源设置",

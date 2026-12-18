@@ -10,14 +10,18 @@ class PluginSubscription {
   final List<PluginSourceInfo> sources;
   final int addedAt;
 
-  const PluginSubscription({required this.url, required this.name, required this.sources, required this.addedAt});
+  /// 最近一次刷新时间，未刷新过为 0。
+  final int updatedAt;
 
-  Map<String, dynamic> toJson() => {'url': url, 'name': name, 'addedAt': addedAt, 'sources': sources.map((e) => e.toJson()).toList()};
+  const PluginSubscription({required this.url, required this.name, required this.sources, required this.addedAt, this.updatedAt = 0});
+
+  Map<String, dynamic> toJson() => {'url': url, 'name': name, 'addedAt': addedAt, 'updatedAt': updatedAt, 'sources': sources.map((e) => e.toJson()).toList()};
 
   factory PluginSubscription.fromJson(Map<String, dynamic> json) => PluginSubscription(
     url: json['url']?.toString() ?? '',
     name: json['name']?.toString() ?? '',
     addedAt: (json['addedAt'] as num?)?.toInt() ?? 0,
+    updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
     sources: ((json['sources'] as List?) ?? const [])
         .whereType<Map>()
         .map((e) => PluginSourceInfo.fromJson(e.cast<String, dynamic>()))

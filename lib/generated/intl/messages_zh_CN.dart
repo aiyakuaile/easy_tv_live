@@ -37,7 +37,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m14(address) => "推送地址：${address}";
   static String m15(route) => "线路 ${route} 返回内容无效";
   static String m18(name) => "${name} · 源设置";
-  static String m19(enabled, total, url) => "${enabled}/${total} 个源开启 · ${url}";
+  static String m19(enabled, total) => "已开启 ${enabled}/${total} 个源";
   static String m20(name) => "主题色 ${name}";
   static String m21(channel) => "开始播放：${channel}";
   static String m22(line) => "正在切换到线路 ${line}…";
@@ -272,6 +272,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "unsupportedDigestAlgorithm": m23,
     "update": MessageLookupByLibrary.simpleMessage("立即更新"),
     "updateContent": MessageLookupByLibrary.simpleMessage("更新内容"),
+    "updateTime": MessageLookupByLibrary.simpleMessage("更新时间"),
     "vodAscending": MessageLookupByLibrary.simpleMessage("正序"),
     "vodAutoNextCancelled": MessageLookupByLibrary.simpleMessage("已取消自动连播"),
     "vodBack": MessageLookupByLibrary.simpleMessage("返回"),

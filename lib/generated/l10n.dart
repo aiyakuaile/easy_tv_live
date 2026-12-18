@@ -182,6 +182,11 @@ class S {
     return Intl.message('创建时间', name: 'createTime', desc: '', args: []);
   }
 
+  /// `更新时间`
+  String get updateTime {
+    return Intl.message('更新时间', name: 'updateTime', desc: '', args: []);
+  }
+
   /// `确定删除此订阅吗？`
   String get dialogDeleteContent {
     return Intl.message('确定删除此订阅吗？', name: 'dialogDeleteContent', desc: '', args: []);
@@ -1247,10 +1252,9 @@ class S {
     return Intl.message('同步美化设置', name: 'setSyncBackgroundSettings', desc: '', args: []);
   }
 
-  /// `影视`
-  /// `{enabled}/{total} 个源开启 · {url}`
-  String setSourcesEnabledCount(Object enabled, Object total, Object url) {
-    return Intl.message('${enabled}/${total} 个源开启 · ${url}', name: 'setSourcesEnabledCount', desc: '', args: [enabled, total, url]);
+  /// `已开启 {enabled}/{total} 个源`
+  String setSourcesEnabledCount(Object enabled, Object total) {
+    return Intl.message('已开启 ${enabled}/${total} 个源', name: 'setSourcesEnabledCount', desc: '', args: [enabled, total]);
   }
 
   /// `源设置`
