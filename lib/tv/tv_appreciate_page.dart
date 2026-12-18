@@ -1,11 +1,12 @@
+import 'dart:async';
+
+import 'package:easy_tv_live/setting/reward_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'dart:async';
-
-import '../generated/l10n.dart';
-
+/// TV 赞赏页：与横屏/竖屏同一张卡片，名单自动滚动，
+/// 遥控聚焦行时暂停自动滚动，停手 3 秒后恢复。
 class TvAppreciatePage extends StatefulWidget {
   const TvAppreciatePage({super.key});
 
@@ -24,9 +25,7 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   void initState() {
     _loadReward();
     Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        _startAutoScroll();
-      }
+      if (mounted) _startAutoScroll();
     });
     super.initState();
   }
@@ -50,27 +49,19 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
 
   void _startAutoScroll() {
     _autoScrollTimer?.cancel();
-    const scrollDuration = Duration(milliseconds: 50);
-    const scrollAmount = 1.0;
-
-    _autoScrollTimer = Timer.periodic(scrollDuration, (timer) {
+    _autoScrollTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
       if (!mounted || rewardText.isEmpty || _isUserScrolling) return;
-
-      if (_scrollController.hasClients) {
-        final maxScroll = _scrollController.position.maxScrollExtent;
-        final currentScroll = _scrollController.offset;
-
-        if (currentScroll >= maxScroll) {
-          _autoScrollTimer?.cancel();
-          _scrollController.jumpTo(0);
-          Future.delayed(const Duration(seconds: 3), () {
-            if (mounted && !_isUserScrolling) {
-              _startAutoScroll();
-            }
-          });
-        } else {
-          _scrollController.jumpTo(currentScroll + scrollAmount);
-        }
+      if (!_scrollController.hasClients) return;
+      final maxScroll = _scrollController.position.maxScrollExtent;
+      final currentScroll = _scrollController.offset;
+      if (currentScroll >= maxScroll) {
+        _autoScrollTimer?.cancel();
+        _scrollController.jumpTo(0);
+        Future.delayed(const Duration(seconds: 3), () {
+          if (mounted && !_isUserScrolling) _startAutoScroll();
+        });
+      } else {
+        _scrollController.jumpTo(currentScroll + 1.0);
       }
     });
   }
@@ -78,11 +69,7 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   void _handleManualScroll() {
     _isUserScrolling = true;
     _autoScrollTimer?.cancel();
-
-    // 取消之前的恢复定时器（如果存在）
     _resumeScrollTimer?.cancel();
-
-    // 设置新的恢复定时器
     _resumeScrollTimer = Timer(const Duration(seconds: 3), () {
       if (mounted) {
         setState(() {
@@ -96,60 +83,13 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF1E2022),
-      appBar: AppBar(leading: const SizedBox.shrink(), title: Text(S.current.wechatRewardTitle), backgroundColor: const Color(0xFF1E2022)),
-      body: Row(
-        children: [
-          Image.asset('assets/images/appreciate.png'),
-          Expanded(
-            child: Container(
-              color: Theme.of(context).cardColor,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10.0),
-                  Text(S.current.rewardList, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                  const Divider(),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      controller: _scrollController,
-                      child: Text(rewardText, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: IconButton(
-                          onPressed: () {
-                            _handleManualScroll();
-                            _scrollController.animateTo(
-                              _scrollController.offset - 100,
-                              duration: const Duration(milliseconds: 300),
-                              curve: Curves.linear,
-                            );
-                          },
-                          icon: const Icon(Icons.keyboard_arrow_up),
-                        ),
-                      ),
-                      Expanded(
-                        child: IconButton(
-                          onPressed: () {
-                            _handleManualScroll();
-                            _scrollController.animateTo(
-                              _scrollController.offset + 100,
-                              duration: const Duration(milliseconds: 300),
-                              curve: Curves.linear,
-                            );
-                          },
-                          icon: const Icon(Icons.keyboard_arrow_down),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+      backgroundColor: Colors.black,
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification is UserScrollNotification) _handleManualScroll();
+          return false;
+        },
+        child: DonateCard(rewardText: rewardText, listController: _scrollController),
       ),
     );
   }
