@@ -17,9 +17,10 @@ import '../provider/theme_provider.dart';
 ///
 /// 布局按形态自适应，不丢任何行：
 /// - 手机竖屏：AppBar + 头部 + 分组卡片单列，纯触摸；
-/// - 横屏 / 安卓 TV / 桌面宽窗口：双栏，左栏 logo、返回与分组导航，
-///   右栏只显示选中组，导航聚焦即预览切换；TV 遥控左右在两栏间移动，
-///   桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点；
+/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏 logo、返回
+///   与分组导航，右栏只显示选中组，导航聚焦即预览切换；TV 遥控左右在
+///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
+///   双栏整体限宽居中，大屏两侧留白，不整屏铺满；
 /// - 桌面窄窗口：单列卡片，行可键盘聚焦、鼠标悬停高亮。
 ///
 /// 原 TV 旧设置页（扫码赞赏/订阅资源/字体/实验设置/远程配置）已并入：
@@ -35,6 +36,10 @@ class SettingPage extends StatefulWidget {
 }
 
 class _SettingPageState extends State<SettingPage> {
+  /// 双栏内容总宽上限：大屏 / TV / 桌面宽窗口居中显示，两侧留白，
+  /// 避免导航与设置行被拉得过宽、视线移动距离过长。
+  static const double _twoPaneMaxWidth = 1180;
+
   VersionEntity? _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
 
   /// 双栏形态当前选中的分组下标（成人内容永远是最后一组）。
@@ -49,8 +54,8 @@ class _SettingPageState extends State<SettingPage> {
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
     final size = MediaQuery.sizeOf(context);
-    // 双栏条件：安卓 TV、横屏、或桌面/平板宽窗口；手机竖屏单列触摸。
-    final twoPane = EnvUtil.isTV() || size.width >= 840 || (size.width > size.height && size.width >= 600);
+    // 双栏条件：安卓 TV、任意横屏、或桌面/平板宽窗口；只有竖屏窄窗口单列。
+    final twoPane = EnvUtil.isTV() || size.width > size.height || size.width >= 840;
     // 扫一扫是手机端操作；订阅资源/添加订阅各端都有。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
@@ -75,7 +80,24 @@ class _SettingPageState extends State<SettingPage> {
       );
     }
 
-    return Scaffold(body: SafeArea(child: _buildTwoPane(groups, size)));
+    return Scaffold(
+      // 与右栏同底色：限宽居中后大屏两侧留白与内容区无色差断层。
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final contentWidth = constraints.maxWidth < _twoPaneMaxWidth ? constraints.maxWidth : _twoPaneMaxWidth;
+            return Center(
+              child: SizedBox(
+                width: contentWidth,
+                height: constraints.maxHeight,
+                child: _buildTwoPane(groups, Size(contentWidth, constraints.maxHeight)),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   /// 全部分组定义（顺序即展示顺序）：扫一扫/添加订阅仅手机显示，
@@ -327,9 +349,21 @@ class _SettingPageState extends State<SettingPage> {
   /// 选中导航（entry），不会因行位置对齐别的导航而误切分组；左栏内
   /// 上下移动聚焦即切换右栏预览。
   Widget _buildTwoPane(List<_SettingGroupDef> groups, Size size) {
-    // 小横屏高度紧凑：左栏头部与导航行都收紧，左栏本身可滚动。
-    final compact = size.height < 500;
-    final leftWidth = (size.width * 0.26).clamp(220.0, 320.0);
+    // size 是限宽后的内容尺寸（不是整屏尺寸）：左栏定宽分档，右栏吃
+    // 剩余宽度；小横屏高度/宽度都紧凑，左栏头部与导航行收紧且可滚动。
+    final compact = size.height < 500 || size.width < 700;
+    final leftWidth = switch (size.width) {
+      >= 1024 => 288.0,
+      >= 800 => 256.0,
+      >= 640 => 224.0,
+      _ => (size.width * 0.38).clamp(164.0, 224.0),
+    };
+    final navPadding = size.width < 640 ? 12.0 : 20.0;
+    final contentPadding = size.width >= 1024
+        ? 40.0
+        : size.width < 640
+        ? 20.0
+        : 32.0;
     final selectedIndex = _selectedGroupIndex.clamp(0, groups.length - 1);
     final selectedGroup = groups[selectedIndex];
 
@@ -350,7 +384,7 @@ class _SettingPageState extends State<SettingPage> {
               rightEdge: DpadEdgeBehavior.leave,
               verticalEdge: DpadEdgeBehavior.stop,
               child: ListView(
-                padding: EdgeInsets.fromLTRB(20, compact ? 16 : 28, 20, 24),
+                padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, 24),
                 children: [
                   _buildBackButton(compact),
                   SizedBox(height: compact ? 14 : 24),
@@ -381,41 +415,36 @@ class _SettingPageState extends State<SettingPage> {
             leftEdge: DpadEdgeBehavior.leave,
             rightEdge: DpadEdgeBehavior.stop,
             verticalEdge: DpadEdgeBehavior.stop,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: ConstrainedBox(
-                // TV 右栏不拉满整屏，内容列封顶更规整。
-                constraints: const BoxConstraints(maxWidth: 920),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  layoutBuilder: (currentChild, previousChildren) =>
-                      Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
-                  transitionBuilder: (child, animation) {
-                    final content = FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(begin: const Offset(0.02, 0), end: Offset.zero).animate(animation),
-                        child: child,
-                      ),
-                    );
-                    // 退场中的旧组不占焦点、不响应点按，避免遥控落到已切换走的行上。
-                    return child.key == ValueKey(selectedIndex) ? content : ExcludeFocus(child: IgnorePointer(child: content));
-                  },
-                  child: ListView(
-                    key: ValueKey(selectedIndex),
-                    padding: EdgeInsets.fromLTRB(size.width >= 1280 ? 48 : 32, compact ? 20 : 36, size.width >= 1280 ? 48 : 32, 36),
-                    children: [
-                      Text(
-                        selectedGroup.title,
-                        style: TextStyle(fontSize: compact ? 24 : 30, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                      SizedBox(height: compact ? 14 : 22),
-                      _SettingGroupCard(group: selectedGroup, remoteFocus: true),
-                    ],
+            // 右栏宽度由双栏总宽上限决定，不再单独封顶左对齐，
+            // 避免大屏上内容贴左、右侧大片空白的不对称布局。
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) =>
+                  Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
+              transitionBuilder: (child, animation) {
+                final content = FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(begin: const Offset(0.02, 0), end: Offset.zero).animate(animation),
+                    child: child,
                   ),
-                ),
+                );
+                // 退场中的旧组不占焦点、不响应点按，避免遥控落到已切换走的行上。
+                return child.key == ValueKey(selectedIndex) ? content : ExcludeFocus(child: IgnorePointer(child: content));
+              },
+              child: ListView(
+                key: ValueKey(selectedIndex),
+                padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
+                children: [
+                  Text(
+                    selectedGroup.title,
+                    style: TextStyle(fontSize: compact ? 24 : 30, fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
+                  SizedBox(height: compact ? 14 : 22),
+                  _SettingGroupCard(group: selectedGroup, remoteFocus: true),
+                ],
               ),
             ),
           ),
@@ -613,7 +642,7 @@ class _GroupNavItem extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           constraints: BoxConstraints(minHeight: compact ? 48 : 56),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 8),
           decoration: BoxDecoration(
             color: focused
                 ? AppTheme.accent.withValues(alpha: 0.22)
@@ -633,9 +662,9 @@ class _GroupNavItem extends StatelessWidget {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(width: 10),
-              Icon(icon, size: 22, color: focused || selected ? AppTheme.accent : Colors.white70),
-              const SizedBox(width: 12),
+              SizedBox(width: compact ? 6 : 10),
+              Icon(icon, size: compact ? 20 : 22, color: focused || selected ? AppTheme.accent : Colors.white70),
+              SizedBox(width: compact ? 8 : 12),
               Expanded(
                 child: Text(
                   title,
@@ -648,7 +677,9 @@ class _GroupNavItem extends StatelessWidget {
                   ),
                 ),
               ),
-              if (selected) Icon(Icons.chevron_right, size: 20, color: AppTheme.accent),
+              // 紧凑左栏不放尾箭头，选中态靠指示条 + 高亮底已足够辨识，
+              // 把宽度留给分组标题，避免小横屏标题被省略。
+              if (selected && !compact) Icon(Icons.chevron_right, size: 20, color: AppTheme.accent),
             ],
           ),
         ),
