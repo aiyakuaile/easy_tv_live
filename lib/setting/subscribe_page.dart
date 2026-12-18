@@ -498,21 +498,14 @@ class _SubScribePageState extends State<SubScribePage> {
                       itemCount: fresh.sources.length,
                       itemBuilder: (context, index) {
                         final source = fresh.sources[index];
-                        final hiddenByMature = !PluginStore.showMature && (source.mature || !source.matureKnown);
+                        // 已确认的成人源标题前拼 🔞，不加文字标签；未确认源不拼。
+                        final isMature = source.mature && source.matureKnown;
+                        // 成人源去掉子标题描述；未确认源在开关关闭时仍保留提示，
+                        // 说明它为何暂时不显示。
+                        final hiddenUnconfirmed = !PluginStore.showMature && !source.matureKnown;
                         return SwitchListTile(
-                          title: Row(
-                            children: [
-                              Expanded(child: Text(source.name, overflow: TextOverflow.ellipsis)),
-                              // 成人徽标是警示语义色，保留红不跟随主题。
-                              if (source.mature)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(4)),
-                                  child: const Text('成人', style: TextStyle(color: Colors.white, fontSize: 11)),
-                                ),
-                            ],
-                          ),
-                          subtitle: hiddenByMature ? const Text('成人内容开关关闭时不显示') : null,
+                          title: Text(isMature ? '🔞 ${source.name}' : source.name, overflow: TextOverflow.ellipsis),
+                          subtitle: hiddenUnconfirmed ? const Text('成人内容开关关闭时不显示') : null,
                           value: PluginStore.isSourceEnabled(fresh.url, source.id),
                           onChanged: (value) async {
                             await PluginStore.setSourceEnabled(fresh.url, source.id, value);

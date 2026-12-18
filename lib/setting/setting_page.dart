@@ -47,11 +47,13 @@ class _SettingPageState extends State<SettingPage> {
             padding: EdgeInsets.fromLTRB(remoteFocus ? 32 : 16, 8, remoteFocus ? 32 : 16, 36),
             children: [
               _buildHeader(),
-              _SettingGroup(
-                title: '订阅与影视',
-                remoteFocus: remoteFocus,
-                rows: [
-                  if (showMobileEntries) ...[
+              // 成人开关已移至页面最后单独成组；本组只剩手机入口，
+              // TV / 桌面没有这些入口时整组不显示，避免空卡片。
+              if (showMobileEntries)
+                _SettingGroup(
+                  title: '订阅与影视',
+                  remoteFocus: remoteFocus,
+                  rows: [
                     _SettingRow(
                       icon: Icons.qr_code_scanner_outlined,
                       title: '扫一扫',
@@ -82,21 +84,7 @@ class _SettingPageState extends State<SettingPage> {
                       },
                     ),
                   ],
-                  _SettingRow(
-                    icon: Icons.movie_outlined,
-                    title: '显示成人内容源',
-                    subtitle: '默认隐藏标记为成人内容的影视源',
-                    // 手机入口不显示时（TV / 桌面），首行落焦到这里，不丢焦点。
-                    autofocus: !showMobileEntries,
-                    trailing: _SettingSwitch(value: PluginStore.showMature),
-                    onTap: () async {
-                      await PluginStore.setShowMature(!PluginStore.showMature);
-                      PluginStore.activeNotifier.value++;
-                      setState(() {});
-                    },
-                  ),
-                ],
-              ),
+                ),
               _SettingGroup(
                 title: '播放',
                 remoteFocus: remoteFocus,
@@ -104,6 +92,8 @@ class _SettingPageState extends State<SettingPage> {
                   _SettingRow(
                     icon: Icons.timer_outlined,
                     title: '超时自动切换线路',
+                    // 手机入口不显示时（TV / 桌面），首行落焦到这里，不丢焦点。
+                    autofocus: !showMobileEntries,
                     subtitle: '超过多少秒未播放则自动切换下一个线路',
                     trailing: _ValueTrailing(label: '${theme.timeoutSwitchLine}s'),
                     onTap: () => _showOptionDialog(
@@ -250,6 +240,24 @@ class _SettingPageState extends State<SettingPage> {
                     title: '赞赏榜',
                     onTap: () {
                       Navigator.pushNamed(context, RouterKeys.settingReward);
+                    },
+                  ),
+                ],
+              ),
+              // 成人内容单独成组，放页面最后。
+              _SettingGroup(
+                title: '成人内容',
+                remoteFocus: remoteFocus,
+                rows: [
+                  _SettingRow(
+                    icon: Icons.no_adult_content_outlined,
+                    title: '显示成人内容源',
+                    subtitle: '默认隐藏标记为成人内容的影视源',
+                    trailing: _SettingSwitch(value: PluginStore.showMature),
+                    onTap: () async {
+                      await PluginStore.setShowMature(!PluginStore.showMature);
+                      PluginStore.activeNotifier.value++;
+                      setState(() {});
                     },
                   ),
                 ],
