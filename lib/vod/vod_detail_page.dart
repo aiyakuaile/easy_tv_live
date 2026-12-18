@@ -221,18 +221,45 @@ class _VodDetailPageState extends State<VodDetailPage> {
       future: _future,
       builder: (context, snapshot) {
         // 已有详情时（重试中/重试失败）保留内容，不闪骨架不白屏。
+        // 骨架→内容只做交叉淡入、不做位移入场：整页上浮动画会让
+        // 加载完成瞬间整屏抖一下（位移量按屏高比例，竖屏尤其明显）。
+        final Widget child;
         if (snapshot.connectionState == ConnectionState.waiting && _cachedDetail == null) {
           // 详情专属骨架（backdrop/标题/播放钮/简介/选集结构），不用列表骨架。
-          return _withPortraitBack(form, _VodDetailSkeleton(item: widget.item, form: form));
+          child = KeyedSubtree(
+            key: const ValueKey('detail-skeleton'),
+            child: _withPortraitBack(form, _VodDetailSkeleton(item: widget.item, form: form)),
+          );
+        } else if (snapshot.hasError && _cachedDetail == null) {
+          child = KeyedSubtree(
+            key: const ValueKey('detail-error'),
+            child: _withPortraitBack(
+              form,
+              VodErrorState(title: S.current.vodDetailLoadFailed, error: snapshot.error, onRetry: () => setState(_loadDetail)),
+            ),
+          );
+        } else {
+          final detail = snapshot.data ?? _cachedDetail!;
+          if (detail.playlists.isEmpty || detail.playlists.every((e) => e.episodes.isEmpty)) {
+            child = KeyedSubtree(
+              key: const ValueKey('detail-empty'),
+              child: _withPortraitBack(form, VodEmptyState(icon: Icons.movie_outlined, message: S.current.vodNoPlayableEpisodes)),
+            );
+          } else {
+            child = KeyedSubtree(
+              key: const ValueKey('detail-content'),
+              child: form.isPortrait ? _buildPortrait(detail) : _buildLarge(detail, form),
+            );
+          }
         }
-        if (snapshot.hasError && _cachedDetail == null) {
-          return _withPortraitBack(form, VodErrorState(title: S.current.vodDetailLoadFailed, error: snapshot.error, onRetry: () => setState(_loadDetail)));
-        }
-        final detail = snapshot.data ?? _cachedDetail!;
-        if (detail.playlists.isEmpty || detail.playlists.every((e) => e.episodes.isEmpty)) {
-          return _withPortraitBack(form, VodEmptyState(icon: Icons.movie_outlined, message: S.current.vodNoPlayableEpisodes));
-        }
-        return VodFadeSlideIn(child: form.isPortrait ? _buildPortrait(detail) : _buildLarge(detail, form));
+        return AnimatedSwitcher(
+          duration: VodMotion.duration(context, VodMotion.normal),
+          switchInCurve: VodMotion.curve,
+          switchOutCurve: Curves.easeInCubic,
+          // 两层都铺满全屏叠放交叉淡入，布局尺寸不变、不跳位。
+          layoutBuilder: (currentChild, previousChildren) => Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
+          child: child,
+        );
       },
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -256,7 +283,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     return Stack(
       children: [
         Positioned.fill(child: child),
-        Positioned(left: 16, top: MediaQuery.paddingOf(context).top + 8, child: _floatingBackButton(0)),
+        Positioned(left: 16, top: MediaQuery.paddingOf(context).top + 4, width: 48, height: 48, child: _floatingBackButton(0)),
       ],
     );
   }
@@ -469,9 +496,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
       fit: StackFit.expand,
       children: [
         if (backdrop.isNotEmpty) ...[
-          VodFadeSlideIn(
-            child: VodCoverImage(url: backdrop, cacheWidth: 1600, fallbackText: detail.title),
-          ),
+          VodCoverImage(url: backdrop, cacheWidth: 1600, fallbackText: detail.title),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -1066,8 +1091,6 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
       if (title.isNotEmpty)
         Text(
           title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: titleSize, fontWeight: FontWeight.w800, height: 1.2, color: VodColors.cream),
         )
       else
@@ -1076,13 +1099,13 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
           widthFactor: 0.62,
           child: _block(height: titleSize, radius: 6),
         ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 10),
       Row(
         children: [
-          // 评分胶囊（主题色描边）+ 年份/地区/类型条
+          // 评分胶囊（主题色描边）+ 年份/地区/类型条，高度与真实行一致。
           _block(
             width: 62,
-            height: 22,
+            height: _form.isPortrait ? 18 : (_form.isTv ? 24 : 22),
             radius: 6,
             phase: 0.1,
             warm: true,
@@ -1096,12 +1119,12 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
           _block(width: 72, height: 14, radius: 4, phase: 0.25),
         ],
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 10),
       Row(
         children: [
           for (var i = 0; i < 3; i++) ...[
             if (i > 0) const SizedBox(width: 8),
-            _block(width: 54.0 + i * 14, height: 20, radius: 10, phase: 0.2 + i * 0.07, warm: true),
+            _block(width: 54.0 + i * 14, height: _form.isTv ? 18 : 16, radius: 10, phase: 0.2 + i * 0.07, warm: true),
           ],
         ],
       ),
@@ -1165,8 +1188,10 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
 
   Widget _buildPortrait() {
     final width = MediaQuery.sizeOf(context).width;
-    // 与真实竖屏详情同一大图高度，加载完布局不跳。
-    final headerHeight = (width * 0.82).clamp(300.0, 340.0);
+    // 与真实竖屏详情同一大图高度，加载完布局不跳。SliverAppBar 的
+    // 总高度 = expandedHeight + 状态栏高，骨架少了状态栏那截的话，
+    // 加载完成时标题以下整块会下移一个状态栏高度（肉眼一抖）。
+    final headerHeight = (width * 0.82).clamp(300.0, 340.0) + MediaQuery.paddingOf(context).top;
     final backdrop = widget.item.backdrop.isNotEmpty ? widget.item.backdrop : widget.item.cover;
     return ListView(
       physics: const NeverScrollableScrollPhysics(),
@@ -1187,7 +1212,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                 children: [
                   Expanded(
                     child: _block(
-                      height: 52,
+                      height: 54,
                       radius: 12,
                       accent: true,
                       child: Row(
@@ -1210,7 +1235,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                   const SizedBox(width: 12),
                   _block(
                     width: 96,
-                    height: 52,
+                    height: 54,
                     radius: 12,
                     phase: 0.12,
                     child: Icon(Icons.favorite_border, size: 22, color: VodColors.textSecondary.withValues(alpha: 0.7)),
@@ -1260,7 +1285,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                 children: [
                   _block(
                     width: 84,
-                    height: _form.isTv ? 44 : 38,
+                    height: _form.isTv ? 44 : 40,
                     radius: 22,
                     child: Icon(Icons.arrow_back, size: 18, color: VodColors.cream.withValues(alpha: 0.75)),
                   ),
@@ -1285,11 +1310,12 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                   ),
                 ],
               ),
-              SizedBox(width: _form.isTv ? 44 : 28),
+              SizedBox(width: _form.isTv ? 32 : 16),
               Expanded(
                 child: ListView(
                   physics: const NeverScrollableScrollPhysics(),
-                  padding: const EdgeInsets.only(bottom: 16),
+                  // 与真实右栏同一内边距，加载完内容不下移。
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
                   children: [
                     ..._titleMeta(titleSize: _form.isTv ? 38 : 28),
                     const SizedBox(height: 20),
@@ -1297,7 +1323,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                       children: [
                         _block(
                           width: _form.isTv ? 196 : 168,
-                          height: _form.isTv ? 52 : 44,
+                          height: _form.isTv ? 44 : 40,
                           radius: 26,
                           accent: true,
                           child: Row(
@@ -1319,7 +1345,7 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
                         const SizedBox(width: 12),
                         _block(
                           width: _form.isTv ? 128 : 112,
-                          height: _form.isTv ? 52 : 44,
+                          height: _form.isTv ? 44 : 40,
                           radius: 26,
                           phase: 0.12,
                           child: Icon(Icons.favorite_border, size: 20, color: VodColors.textSecondary.withValues(alpha: 0.7)),
