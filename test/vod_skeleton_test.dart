@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  Future<void> pumpSkeleton(WidgetTester tester, {required bool sectionRows}) async {
-    tester.view.physicalSize = const Size(1920, 1080);
+  Future<void> pumpSkeleton(WidgetTester tester, {required bool sectionRows, Size size = const Size(1920, 1080)}) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -39,6 +39,14 @@ void main() {
     expect(tester.takeException(), isNull);
     // 骨架块应延伸到画面底部附近，而不是只占上半屏。
     expect(bottommostBlock(tester), greaterThan(1000));
+  });
+
+  // 回归：内容宽约 1602 时旧骨架栏目行用 Row 拼卡片，
+  // 张数向上取整后总宽超出行宽，RenderFlex 溢出 103px。
+  // 现在横向 ListView 露半张，不应再溢出。
+  testWidgets('section skeleton does not overflow at 1602 content width', (tester) async {
+    await pumpSkeleton(tester, sectionRows: true, size: const Size(1691, 950));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('large grid skeleton fills content height', (tester) async {

@@ -2544,6 +2544,9 @@ class _AsyncBody<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 兜底挂 ignore：FutureBuilder 仍收到错误走错误页，但页面在
+    // 错误到达前被卸载时，插件抛错不会变成 Unhandled Exception。
+    future.ignore();
     return FutureBuilder<T>(
       future: future,
       builder: (context, snapshot) {
@@ -2898,7 +2901,15 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
     } catch (e) {
       if (!mounted) return;
       if (_cached == null) {
-        setState(() => _future = widget.session.homeSections());
+        // 不能写 setState(() => _future = ...)：闭包返回 Future 会抛
+        // setState 断言且不排重建，新 Future 的错误无人监听变未捕获异常。
+        setState(() {
+          _future = widget.session.homeSections();
+        });
+        // 重建前先挂 ignore 兜底：FutureBuilder 仍能收到错误走错误页，
+        // 但若页面已卸载/重建被打断，插件抛错（如 stack overflow）
+        // 也不会变成 Unhandled Exception。
+        _future.ignore();
       } else {
         setState(() => _refreshError = e);
       }
@@ -3357,7 +3368,9 @@ class _CatalogViewState extends State<_CatalogView> {
   Widget build(BuildContext context) {
     return _AsyncBody<List<VodCategory>>(
       future: _categoriesFuture,
-      onRetry: () => setState(() => _categoriesFuture = _loadCategories()),
+      onRetry: () => setState(() {
+        _categoriesFuture = _loadCategories();
+      }),
       builder: (categories) {
         if (categories.isEmpty) return VodEmptyState(icon: Icons.grid_view_outlined, message: S.current.vodNoCategories);
         final form = vodFormOf(context);
@@ -4039,7 +4052,9 @@ class _LiveViewState extends State<_LiveView> {
         })
         .catchError((_) {
           if (mounted) {
-            setState(() => _channelsFuture = widget.session.liveChannels());
+            setState(() {
+              _channelsFuture = widget.session.liveChannels();
+            });
           }
           return <VodLiveGroup>[];
         });
@@ -4071,7 +4086,9 @@ class _LiveViewState extends State<_LiveView> {
     final form = vodFormOf(context);
     return _AsyncBody<List<VodLiveGroup>>(
       future: _groupsFuture,
-      onRetry: () => setState(() => _groupsFuture = widget.session.liveGroups()),
+      onRetry: () => setState(() {
+        _groupsFuture = widget.session.liveGroups();
+      }),
       builder: (groups) {
         return Column(
           children: [
@@ -4108,7 +4125,9 @@ class _LiveViewState extends State<_LiveView> {
                   ? const SizedBox.shrink()
                   : _AsyncBody<VodPage<VodLiveChannel>>(
                       future: _channelsFuture!,
-                      onRetry: () => setState(() => _channelsFuture = widget.session.liveChannels(groupId: _group?.id)),
+                      onRetry: () => setState(() {
+                        _channelsFuture = widget.session.liveChannels(groupId: _group?.id);
+                      }),
                       builder: (page) {
                         if (page.items.isEmpty) {
                           return VodEmptyState(icon: Icons.live_tv_outlined, message: S.current.vodNoChannels);
