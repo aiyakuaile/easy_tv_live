@@ -301,6 +301,7 @@ class _SubScribePageState extends State<SubScribePage> {
               ],
             ),
           ),
+          const SizedBox(height: 6),
           Expanded(child: body),
         ],
       );
@@ -326,7 +327,8 @@ class _SubScribePageState extends State<SubScribePage> {
       children: [
         if ((Platform.isAndroid || Platform.isIOS) && !widget.isTV && _remoteIP != null)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(13)),
             child: Row(
               children: [
@@ -355,7 +357,7 @@ class _SubScribePageState extends State<SubScribePage> {
               // 内嵌且扫码栏显示时，列表右侧留间距不贴分割线。
               final listRightGap = showSidePanel && widget.embedded ? 16.0 : 0.0;
               // 列表内边距占掉的宽度不算可用宽度（内嵌时边距由设置页给）。
-              final columns = landscape ? _subscriptionColumns(listWidth - listRightGap - (widget.embedded ? 0 : 24)) : 1;
+              final columns = landscape ? _subscriptionColumns(listWidth - listRightGap - (widget.embedded ? 0 : 32)) : 1;
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -386,7 +388,7 @@ class _SubScribePageState extends State<SubScribePage> {
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         children: [
                                           const SettingIconBadge(icon: Icons.qr_code_2_outlined),
-                                          const SizedBox(width: 12),
+                                          const SizedBox(width: 16),
                                           Flexible(
                                             child: Text(
                                               S.current.tvScanTip,
@@ -400,20 +402,20 @@ class _SubScribePageState extends State<SubScribePage> {
                                       Center(
                                         child: Container(
                                           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                                          padding: const EdgeInsets.all(14),
+                                          padding: const EdgeInsets.all(16),
                                           width: 178,
                                           child: _address == null ? const SizedBox(height: 150) : PrettyQrView.data(data: _address!),
                                         ),
                                       ),
                                       if (_address != null) ...[
-                                        const SizedBox(height: 14),
+                                        const SizedBox(height: 16),
                                         Text(
                                           S.current.pushAddress(_address ?? ''),
                                           style: const TextStyle(fontSize: 12.5, color: Colors.white38),
                                           textAlign: TextAlign.center,
                                         ),
                                       ],
-                                      const SizedBox(height: 12),
+                                      const SizedBox(height: 16),
                                       Text(
                                         S.current.tvPushContent,
                                         style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54),
@@ -462,10 +464,10 @@ class _SubScribePageState extends State<SubScribePage> {
         ),
         if (!widget.isTV)
           Padding(
-            padding: EdgeInsets.fromLTRB(widget.embedded ? 8 : 12, 12, 12, 0),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
             child: Text(S.current.pasterContent, style: const TextStyle(fontSize: 13, color: Colors.white38)),
           ),
-        if (!widget.embedded) SizedBox(height: MediaQuery.of(context).padding.bottom + 10),
+        if (!widget.embedded) SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
       ],
     );
   }
@@ -497,10 +499,10 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   /// 横屏列数按列表实际可用宽度适配：卡片最小宽度约 232（图标徽标 +
-  /// 标题 + 按钮区再窄就挤，按钮可换行兜底），列间距 10。
+  /// 标题 + 按钮区再窄就挤，按钮可换行兜底），列间距 16。
   /// 小屏（<474）1 列、其余 2 列（最多 2 列，3 列太拥挤）。
   static int _subscriptionColumns(double availableWidth) {
-    return ((availableWidth + 10) ~/ 242).clamp(1, 2);
+    return ((availableWidth + 16) ~/ 248).clamp(1, 2);
   }
 
   /// 订阅条目列表：竖屏一行一条；横屏按可用宽度 1/2 列（多列时
@@ -510,15 +512,15 @@ class _SubScribePageState extends State<SubScribePage> {
     final itemCount = _m3uList.length + _vodSubscriptions.length;
     if (columns <= 1) {
       return ListView.separated(
-        padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.all(12),
+        padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.fromLTRB(16, 16, 16, 16),
         controller: _scrollController,
         itemBuilder: (context, index) => _buildSubscriptionItem(index, compact: false),
-        separatorBuilder: (context, index) => const SizedBox(height: 10),
+        separatorBuilder: (context, index) => const SizedBox(height: 16),
         itemCount: itemCount,
       );
     }
     return ListView.separated(
-      padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.all(12),
+      padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.fromLTRB(16, 16, 16, 16),
       controller: _scrollController,
       itemBuilder: (context, row) {
         return IntrinsicHeight(
@@ -526,7 +528,7 @@ class _SubScribePageState extends State<SubScribePage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var column = 0; column < columns; column++) ...[
-                if (column > 0) const SizedBox(width: 10),
+                if (column > 0) const SizedBox(width: 16),
                 Expanded(
                   child: row * columns + column < itemCount
                       ? _buildSubscriptionItem(row * columns + column, compact: true)
@@ -537,7 +539,7 @@ class _SubScribePageState extends State<SubScribePage> {
           ),
         );
       },
-      separatorBuilder: (context, index) => const SizedBox(height: 10),
+      separatorBuilder: (context, index) => const SizedBox(height: 16),
       itemCount: (itemCount + columns - 1) ~/ columns,
     );
   }
@@ -613,9 +615,7 @@ class _SubScribePageState extends State<SubScribePage> {
       S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length),
     ].join(' · ');
     return Container(
-      padding: compact
-          ? const EdgeInsets.only(top: 12, left: 12, right: 6, bottom: 8)
-          : const EdgeInsets.only(top: 12, left: 12, right: 10, bottom: 8),
+      padding: const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 16),
       decoration: BoxDecoration(
         // 与分组卡片同底色；使用中用主题色淡底 + 细描边，不再整卡高饱和。
         color: active ? AppTheme.accent.withValues(alpha: 0.14) : SettingPaneStyle.panelColor,
@@ -629,7 +629,7 @@ class _SubScribePageState extends State<SubScribePage> {
           Row(
             children: [
               SettingIconBadge(icon: Icons.movie_outlined),
-              const SizedBox(width: 14),
+              const SizedBox(width: 16),
               Expanded(
                 child: Text(
                   subscription.name,
@@ -640,9 +640,9 @@ class _SubScribePageState extends State<SubScribePage> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 15),
           Padding(
-            padding: const EdgeInsets.only(left: 54),
+            padding: const EdgeInsets.only(left: 56),
             child: Text(
               subtitle,
               style: const TextStyle(color: Colors.white54, fontSize: 13),
@@ -650,8 +650,8 @@ class _SubScribePageState extends State<SubScribePage> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (compact) const Spacer() else const SizedBox(height: 12),
-          if (compact) const SizedBox(height: 6),
+          if (compact) const Spacer() else const SizedBox(height: 15),
+          if (compact) const SizedBox(height: 15),
           // 按钮右对齐排布；窄卡片/长文案（英文）放不下时自动换行，
           // 不溢出。刷新中转圈并禁用，防重复点击。
           Align(

@@ -79,9 +79,7 @@ class _FocusCardState extends State<FocusCard> {
   Widget build(BuildContext context) {
     final compact = widget.compact;
     return Container(
-      padding: compact
-          ? const EdgeInsets.only(top: 12, left: 12, right: 6, bottom: 8)
-          : const EdgeInsets.only(top: 12, left: 12, right: 10, bottom: 8),
+      padding: const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 16),
       decoration: BoxDecoration(
         // 与设置分组卡片同底色；使用中主题色淡底 + 细描边，不整卡高饱和。
         color: widget.active ? AppTheme.accent.withValues(alpha: 0.14) : SettingPaneStyle.panelColor,
@@ -96,7 +94,7 @@ class _FocusCardState extends State<FocusCard> {
           Row(
             children: [
               SettingIconBadge(icon: widget.model.local == true ? Icons.folder_outlined : Icons.live_tv_outlined),
-              const SizedBox(width: 14),
+              const SizedBox(width: 16),
               Expanded(
                 child: Text(
                   _calcLinkName(),
@@ -107,9 +105,9 @@ class _FocusCardState extends State<FocusCard> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 15),
           Padding(
-            padding: const EdgeInsets.only(left: 54),
+            padding: const EdgeInsets.only(left: 56),
             child: Text(
               '${S.current.createTime}：${widget.model.time}',
               style: const TextStyle(color: Colors.white54, fontSize: 13),
@@ -117,8 +115,8 @@ class _FocusCardState extends State<FocusCard> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (compact) const Spacer() else const SizedBox(height: 12),
-          if (compact) const SizedBox(height: 6),
+          if (compact) const Spacer() else const SizedBox(height: 15),
+          if (compact) const SizedBox(height: 15),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
