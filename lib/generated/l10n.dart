@@ -976,11 +976,6 @@ class S {
     return Intl.message('管理直播与影视订阅、开启或关闭源', name: 'setSubscriptionManagementSubtitle', desc: '', args: []);
   }
 
-  /// `播放`
-  String get setPlayback {
-    return Intl.message('播放', name: 'setPlayback', desc: '', args: []);
-  }
-
   /// `超时自动切换线路`
   String get setTimeoutSwitchLine {
     return Intl.message('超时自动切换线路', name: 'setTimeoutSwitchLine', desc: '', args: []);
@@ -1011,9 +1006,9 @@ class S {
     return Intl.message('未播放时的屏幕背景,每日更换图片', name: 'setBackgroundSubtitle', desc: '', args: []);
   }
 
-  /// `网络与高级`
-  String get setNetworkAdvanced {
-    return Intl.message('网络与高级', name: 'setNetworkAdvanced', desc: '', args: []);
+  /// `播放与网络`
+  String get setPlaybackNetwork {
+    return Intl.message('播放与网络', name: 'setPlaybackNetwork', desc: '', args: []);
   }
 
   /// `远程配置`

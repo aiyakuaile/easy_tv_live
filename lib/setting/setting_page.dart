@@ -20,16 +20,18 @@ import '../provider/theme_provider.dart';
 ///
 /// 布局按形态自适应，不丢任何行：
 /// - 手机竖屏：沉浸式可伸缩头部（logo 打底 + 主题色渐变）+ 分组卡片
-///   单列，纯触摸；主页入口在头部右上角 GitHub 图标；
-/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏 logo、返回
-///   与分组导航，右栏只显示选中组，导航聚焦即预览切换；TV 遥控左右在
+///   单列，纯触摸；主页入口在头部右上角 GitHub 图标，赞赏与订阅管理
+///   在首组「关于应用」；
+/// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏 logo（右侧
+///   GitHub 主页图标）、返回、赞赏与订阅管理固定入口与分组导航，右栏只
+///   显示选中组，导航聚焦即预览切换；TV 遥控左右在
 ///   两栏间移动，桌面鼠标悬停高亮 + 点按、键盘方向键走同一套焦点。
 ///   双栏整体限宽居中，大屏两侧留白，不整屏铺满；
 /// - 桌面窄窗口：单列卡片，行可键盘聚焦、鼠标悬停高亮。
 ///
 /// 原 TV 旧设置页（扫码赞赏/订阅资源/字体/实验设置/远程配置）已并入：
-/// 订阅只有一个入口「订阅管理」（首组、赞赏之下），扫一扫在页面右上角
-/// （仅手机），实验设置各项本就与各组重复，不再单设。
+/// 订阅只有一个入口「订阅管理」，扫一扫紧挨返回按钮（仅手机），实验
+/// 设置各项本就与各组重复，不再单设。播放与网络合并为一组。
 ///
 /// 统一规范：图标全部 Material `*_outlined` 一套，放在同尺寸圆角底衬里；
 /// 行尾统一 chevron / 开关 / 当前值 + chevron。
@@ -75,9 +77,9 @@ class _SettingPageState extends State<SettingPage> {
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
     final focusable = twoPane || !EnvUtil.isMobile;
-    // 竖屏主页入口已移到头部右上角 GitHub 图标，分组里不再重复；
-    // 横屏双栏保持原样，主页行仍在首组。
-    final groups = _buildGroups(context, theme, remoteFocus: focusable, showHomeRow: twoPane);
+    // 双栏时赞赏/订阅管理抽到左栏固定入口、主页抽到 logo 右侧 GitHub
+    // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
+    final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
 
     if (!twoPane) {
       return Scaffold(
@@ -151,83 +153,59 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
+  /// 赞赏入口：TV 打开扫码赞赏页，其余打开赞赏榜。
+  /// 单列在「关于应用」组内，双栏抽到左栏固定入口，共用此动作。
+  void _openDonate(BuildContext context) {
+    if (EnvUtil.isTV()) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AdaptiveSubPage(
+            child: Scaffold(
+              appBar: AppBar(title: Text(S.current.setScanToDonate)),
+              body: const TvAppreciatePage(),
+            ),
+          ),
+        ),
+      );
+    } else {
+      Navigator.pushNamed(context, RouterKeys.settingReward);
+    }
+  }
+
+  /// 订阅管理入口：单列在「关于应用」组内，双栏抽到左栏固定入口。
+  void _openSubscriptionManagement(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AdaptiveSubPage(child: SubScribePage(isTV: EnvUtil.isTV())),
+      ),
+    );
+  }
+
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
   /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
-  List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool showHomeRow}) {
+  List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool twoPane}) {
     return [
-      _SettingGroupDef(
-        title: S.current.setAboutApp,
-        icon: Icons.info_outlined,
-        rows: [
-          _SettingRow(
-            icon: Icons.card_giftcard_outlined,
-            title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
-            onTap: () {
-              if (EnvUtil.isTV()) {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => AdaptiveSubPage(
-                      child: Scaffold(
-                        appBar: AppBar(title: Text(S.current.setScanToDonate)),
-                        body: const TvAppreciatePage(),
-                      ),
-                    ),
-                  ),
-                );
-              } else {
-                Navigator.pushNamed(context, RouterKeys.settingReward);
-              }
-            },
-          ),
-          _SettingRow(
-            icon: Icons.subscriptions_outlined,
-            title: S.current.setSubscriptionManagement,
-            subtitle: S.current.setSubscriptionManagementSubtitle,
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => AdaptiveSubPage(child: SubScribePage(isTV: EnvUtil.isTV())),
-                ),
-              );
-            },
-          ),
-          if (showHomeRow)
+      // 双栏时赞赏/订阅管理在左栏固定入口、主页在 logo 右侧 GitHub
+      // 图标，本组只在单列（竖屏/桌面窄窗口）出现，入口不丢。
+      if (!twoPane)
+        _SettingGroupDef(
+          title: S.current.setAboutApp,
+          icon: Icons.info_outlined,
+          rows: [
             _SettingRow(
-              icon: Icons.home_outlined,
-              title: S.current.homePage,
-              onTap: () {
-                CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
-              },
+              icon: Icons.card_giftcard_outlined,
+              title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
+              onTap: () => _openDonate(context),
             ),
-        ],
-      ),
-      _SettingGroupDef(
-        title: S.current.setPlayback,
-        icon: Icons.play_circle_outlined,
-        rows: [
-          _SettingRow(
-            icon: Icons.timer_outlined,
-            title: S.current.setTimeoutSwitchLine,
-            subtitle: S.current.setTimeoutSwitchLineSubtitle,
-            trailing: _ValueTrailing(label: '${theme.timeoutSwitchLine}s'),
-            onTap: () => _showOptionDialog(
-              context,
-              title: S.current.setTimeoutSwitchLine,
-              currentValue: theme.timeoutSwitchLine,
-              options: const [
-                (value: 5, label: '5s'),
-                (value: 10, label: '10s'),
-                (value: 15, label: '15s'),
-                (value: 20, label: '20s'),
-                (value: 30, label: '30s'),
-                (value: 60, label: '60s'),
-              ],
-              onChanged: (value) => context.read<ThemeProvider>().setTimeoutSwitchLine(value),
+            _SettingRow(
+              icon: Icons.subscriptions_outlined,
+              title: S.current.setSubscriptionManagement,
+              subtitle: S.current.setSubscriptionManagementSubtitle,
+              onTap: () => _openSubscriptionManagement(context),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       _SettingGroupDef(
         title: S.current.setAppearance,
         icon: Icons.palette_outlined,
@@ -255,10 +233,31 @@ class _SettingPageState extends State<SettingPage> {
           ),
         ],
       ),
+      // 播放（超时切线）并入网络组，一组看完播放与网络相关项。
       _SettingGroupDef(
-        title: S.current.setNetworkAdvanced,
-        icon: Icons.lan_outlined,
+        title: S.current.setPlaybackNetwork,
+        icon: Icons.connected_tv_outlined,
         rows: [
+          _SettingRow(
+            icon: Icons.timer_outlined,
+            title: S.current.setTimeoutSwitchLine,
+            subtitle: S.current.setTimeoutSwitchLineSubtitle,
+            trailing: _ValueTrailing(label: '${theme.timeoutSwitchLine}s'),
+            onTap: () => _showOptionDialog(
+              context,
+              title: S.current.setTimeoutSwitchLine,
+              currentValue: theme.timeoutSwitchLine,
+              options: const [
+                (value: 5, label: '5s'),
+                (value: 10, label: '10s'),
+                (value: 15, label: '15s'),
+                (value: 20, label: '20s'),
+                (value: 30, label: '30s'),
+                (value: 60, label: '60s'),
+              ],
+              onChanged: (value) => context.read<ThemeProvider>().setTimeoutSwitchLine(value),
+            ),
+          ),
           _SettingRow(
             icon: Icons.settings_remote_outlined,
             title: S.current.setRemoteConfig,
@@ -479,8 +478,24 @@ class _SettingPageState extends State<SettingPage> {
                     if (showScan) ...[const SizedBox(width: 8), _buildScanButton(compact)],
                   ],
                 ),
-                SizedBox(height: compact ? 14 : 24),
+                SizedBox(height: compact ? 12 : 24),
                 _buildSideHeader(compact),
+                // 赞赏与订阅管理从分组抽到左栏固定入口，不随导航滚动，
+                // 可遥控聚焦；确认即打开对应页面，不切换右栏分组。
+                SizedBox(height: compact ? 12 : 20),
+                _SideActionItem(
+                  icon: Icons.card_giftcard_outlined,
+                  title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
+                  compact: compact,
+                  onSelect: () => _openDonate(context),
+                ),
+                const SizedBox(height: 6),
+                _SideActionItem(
+                  icon: Icons.subscriptions_outlined,
+                  title: S.current.setSubscriptionManagement,
+                  compact: compact,
+                  onSelect: () => _openSubscriptionManagement(context),
+                ),
               ],
             ),
           ),
@@ -589,14 +604,16 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 双栏左栏头部：logo + 应用名 / 版本，横向排布。
+  /// 双栏左栏头部：logo + 右侧 GitHub 主页图标 + 应用名 / 版本。
   Widget _buildSideHeader(bool compact) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
           Image.asset('assets/images/logo.png', width: compact ? 40 : 52),
-          const SizedBox(width: 12),
+          const SizedBox(width: 6),
+          _buildGithubButton(compact),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -616,6 +633,39 @@ class _SettingPageState extends State<SettingPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 左栏 logo 右侧的 GitHub 主页图标：可遥控聚焦，确认打开项目主页。
+  Widget _buildGithubButton(bool compact) {
+    Widget content(bool focused, bool pressed) {
+      return AnimatedScale(
+        scale: pressed ? 0.94 : (focused ? 1.05 : 1.0),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          width: compact ? 40 : 44,
+          height: compact ? 40 : 44,
+          decoration: BoxDecoration(
+            color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+          ),
+          child: Center(child: _GithubIcon(size: 22, color: focused ? AppTheme.accent : Colors.white)),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: S.current.homePage,
+      child: DpadFocusable(
+        semanticLabel: S.current.homePage,
+        onSelect: () => CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink),
+        builder: (context, state, child) => content(state.focused, state.pressed),
+        child: content(false, false),
       ),
     );
   }
@@ -945,6 +995,65 @@ class _SettingPageState extends State<SettingPage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// 双栏左栏固定入口（赞赏 / 订阅管理）：卡片底与分组导航区分，
+/// 聚焦主题色高亮，确认打开对应页面，不切换右栏分组。
+class _SideActionItem extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final bool compact;
+  final VoidCallback onSelect;
+
+  const _SideActionItem({required this.icon, required this.title, required this.compact, required this.onSelect});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content(bool focused, bool pressed) {
+      return AnimatedScale(
+        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          constraints: BoxConstraints(minHeight: compact ? 44 : 50),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: focused ? AppTheme.accent.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: compact ? 20 : 22, color: focused ? AppTheme.accent : Colors.white70),
+              SizedBox(width: compact ? 8 : 12),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: focused ? Colors.white : Colors.white70,
+                    fontWeight: focused ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: focused ? AppTheme.accent : Colors.white38),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return DpadFocusable(
+      semanticLabel: title,
+      onSelect: onSelect,
+      builder: (context, state, child) => content(state.focused, state.pressed),
+      child: content(false, false),
     );
   }
 }
