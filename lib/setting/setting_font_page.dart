@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/font_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
@@ -168,7 +169,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
                                   value: model.progress,
                                   minHeight: 2,
                                   backgroundColor: Colors.transparent,
-                                  color: Colors.redAccent,
+                                  color: AppTheme.accent,
                                 ),
                               ),
                           ],

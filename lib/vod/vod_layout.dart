@@ -1,6 +1,7 @@
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../util/app_theme.dart';
 import '../util/env_util.dart';
 
 /// 影视界面的三种形态，和直播源同一套分工：
@@ -45,7 +46,16 @@ abstract final class VodColors {
   static const background = Color(0xFF0B0D10);
   static const surface = Color(0xFF161A20);
   static const surfaceHigh = Color(0xFF1F242D);
-  static const accent = Color(0xFFFF3B47);
+
+  /// 强调色跟随用户主题色（设置-外观-主题色），不再写死红。
+  /// accent 深底文字/图标/下划线，brandRed 深档徽标/骨架，
+  /// brandRedBright 实心填充档（白字可读）；名字保留兼容既有调用。
+  static Color get accent => AppTheme.accent;
+  static Color get brandRed => AppTheme.deep;
+  static Color get brandRedBright => AppTheme.bright;
+
+  /// 猫头鹰奶白色，占位首字/徽标图标用。
+  static const cream = Color(0xFFF6E7CE);
   static const score = Color(0xFFFFB020);
   static const textPrimary = Colors.white;
   static const textSecondary = Color(0xFFA9B3C0);
@@ -182,6 +192,32 @@ class VodPageRoute<T> extends PageRouteBuilder<T> {
       );
 }
 
+/// 猫头鹰标志小图（复用应用内 logo 资产）：占位/空状态/错误状态统一品牌元素。
+/// 全站固定 cacheWidth 192，图片缓存只解码一份，海报墙再多占位也不重复解码；
+/// [opacity] 走颜色调制压暗，不加 Opacity 图层，低端盒子更省。
+class VodOwlMark extends StatelessWidget {
+  final double size;
+  final double opacity;
+  const VodOwlMark({super.key, required this.size, this.opacity = 1});
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.24),
+      child: Image.asset(
+        'assets/images/logo.png',
+        width: size,
+        height: size,
+        cacheWidth: 192,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        color: opacity >= 1 ? null : Color.fromRGBO(255, 255, 255, opacity),
+        colorBlendMode: opacity >= 1 ? null : BlendMode.modulate,
+      ),
+    );
+  }
+}
+
 /// 骨架屏：海报形状的占位块呼吸式明暗，不用模糊扫光，低端机也流畅。
 class VodSkeleton extends StatefulWidget {
   /// 竖屏首页栏目行骨架（标题条 + 一行海报），false 为海报网格骨架。
@@ -202,14 +238,20 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
     super.dispose();
   }
 
-  Widget _block({double? width, double? height, double radius = 8}) {
+  Widget _block({double? width, double? height, double radius = 8, Widget? child}) {
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) => Opacity(opacity: 0.45 + _controller.value * 0.4, child: child),
       child: Container(
         width: width,
         height: height,
-        decoration: BoxDecoration(color: VodColors.surfaceHigh, borderRadius: BorderRadius.circular(radius)),
+        // 带一点主题色暖意的深色块，和海报占位渐变同调。
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.16), VodColors.surface),
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        alignment: Alignment.center,
+        child: child,
       ),
     );
   }
@@ -218,7 +260,7 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     if (VodMotion.reduced(context)) {
-      return const Center(child: CircularProgressIndicator(color: VodColors.accent));
+      return Center(child: CircularProgressIndicator(color: VodColors.brandRedBright));
     }
     // 海报占位要和真实卡片同形：用 Stack 把色块铺满 2:3 区域。
     Widget card() => Column(
@@ -226,7 +268,8 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
       children: [
         AspectRatio(
           aspectRatio: 2 / 3,
-          child: _block(radius: form.isPortrait ? 8 : 12),
+          // 海报块中央淡猫头鹰水印，和加载占位同元素，不抢内容。
+          child: _block(radius: form.isPortrait ? 8 : 12, child: const VodOwlMark(size: 40, opacity: 0.16)),
         ),
         const SizedBox(height: 8),
         _block(height: 13, radius: 4),
@@ -339,7 +382,7 @@ class VodChip extends StatelessWidget {
       final bg = !enabled
           ? VodColors.surface
           : selected
-          ? VodColors.accent
+          ? VodColors.brandRedBright
           : focused
           ? VodColors.surfaceHigh
           : VodColors.surface;
@@ -492,7 +535,7 @@ class VodSectionHeader extends StatelessWidget {
   }
 }
 
-/// 空状态 / 错误状态统一呈现，带可选操作按钮。
+/// 空状态统一呈现：猫头鹰图 + 语义图标小徽标 + 文案，带可选操作按钮。
 class VodEmptyState extends StatelessWidget {
   final IconData icon;
   final String message;
@@ -502,14 +545,34 @@ class VodEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    final owlSize = form.isTv ? 96.0 : 76.0;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 40),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 56, color: VodColors.textSecondary.withValues(alpha: 0.8)),
-            const SizedBox(height: 16),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                VodOwlMark(size: owlSize),
+                Positioned(
+                  right: -10,
+                  bottom: -10,
+                  child: Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: VodColors.surfaceHigh,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: VodColors.divider),
+                    ),
+                    child: Icon(icon, size: 18, color: VodColors.cream),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
             Text(
               message,
               textAlign: TextAlign.center,
@@ -528,8 +591,10 @@ class VodEmptyState extends StatelessWidget {
 
 /// 封面/海报图统一组件：渐变占位 → 加载完成淡入 → 失败兜底图。
 ///
-/// 占位是深色渐变 + 淡图标（不是纯色块），加载中不闪白；
-/// 失败时显示同款渐变兜底 + 标题首字，海报墙不出现破图。
+/// 占位是带主题色暖意的深色渐变 + 小猫头鹰图（不是纯色块），加载中不闪白；
+/// 失败时同款渐变 + 猫头鹰 + 标题首字，海报墙不出现破图。
+/// 头像/频道台标等传了自定义 [fallbackIcon] 的小图不放猫头鹰，
+/// 保持图标/首字兜底，只换同调配色。
 /// [cacheWidth] 限制解码尺寸，低端盒子内存更稳（海报 360、
 /// 横版大图 1280、头像 120 左右即可）。
 class VodCoverImage extends StatelessWidget {
@@ -558,21 +623,60 @@ class VodCoverImage extends StatelessWidget {
     return Container(
       width: width,
       height: height,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF2A3038), Color(0xFF161A20), Color(0xFF232830)],
-          stops: [0, 0.55, 1],
+          colors: [
+            Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.22), VodColors.surface),
+            VodColors.surface,
+            Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.14), VodColors.background),
+          ],
+          stops: const [0, 0.55, 1],
         ),
       ),
       alignment: Alignment.center,
-      child: failed && initial != null
-          ? Text(
-              initial,
-              style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700, color: VodColors.textSecondary),
-            )
-          : Icon(fallbackIcon, size: 40, color: VodColors.textSecondary.withValues(alpha: failed ? 0.9 : 0.55)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final shortest = constraints.biggest.shortestSide;
+          final m = shortest.isFinite && shortest > 0 ? shortest : 120.0;
+          // 头像/台标等自定义图标的小图：保持图标/首字，只换主题配色。
+          if (fallbackIcon != Icons.movie_outlined) {
+            return failed && initial != null
+                ? Text(
+                    initial,
+                    style: TextStyle(
+                      fontSize: (m * 0.42).clamp(14, 34),
+                      fontWeight: FontWeight.w700,
+                      color: VodColors.cream.withValues(alpha: 0.85),
+                    ),
+                  )
+                : Icon(
+                    fallbackIcon,
+                    size: (m * 0.5).clamp(16, 40),
+                    color: VodColors.cream.withValues(alpha: failed ? 0.75 : 0.45),
+                  );
+          }
+          final owlSize = (m * 0.32).clamp(28, 72).toDouble();
+          if (!failed) return VodOwlMark(size: owlSize, opacity: 0.72);
+          if (initial == null || m < 72) return VodOwlMark(size: owlSize);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VodOwlMark(size: owlSize),
+              SizedBox(height: (m * 0.06).clamp(6, 12)),
+              Text(
+                initial,
+                style: TextStyle(
+                  fontSize: (m * 0.17).clamp(16, 30),
+                  fontWeight: FontWeight.w700,
+                  color: VodColors.cream.withValues(alpha: 0.9),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -638,7 +742,7 @@ String vodFriendlyError(Object error) {
   return message.length > 80 ? '${message.substring(0, 80)}…' : message;
 }
 
-/// 统一错误状态（首页/详情/搜索/分类共用）：图标 + 标题 + 原因 + 重试。
+/// 统一错误状态（首页/详情/搜索/分类共用）：猫头鹰图 + 断网徽标 + 标题 + 原因 + 重试。
 /// 重试按钮大屏可遥控聚焦（autofocus），竖屏触摸。
 class VodErrorState extends StatelessWidget {
   final String title;
@@ -655,8 +759,22 @@ class VodErrorState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.cloud_off_outlined, size: form.isTv ? 72 : 56, color: VodColors.textSecondary.withValues(alpha: 0.85)),
-            const SizedBox(height: 16),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                VodOwlMark(size: form.isTv ? 104 : 84),
+                Positioned(
+                  right: -10,
+                  bottom: -10,
+                  child: Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(color: VodColors.brandRed, shape: BoxShape.circle),
+                    child: const Icon(Icons.cloud_off_outlined, size: 18, color: VodColors.cream),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
             Text(
               title,
               textAlign: TextAlign.center,
@@ -694,13 +812,13 @@ class VodInlineError extends StatelessWidget {
       margin: EdgeInsets.fromLTRB(form.isPortrait ? 12 : form.pagePadding, 10, form.isPortrait ? 12 : form.pagePadding, 4),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: VodColors.accent.withValues(alpha: 0.14),
+        color: VodColors.brandRedBright.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: VodColors.accent.withValues(alpha: 0.45)),
+        border: Border.all(color: VodColors.brandRedBright.withValues(alpha: 0.45)),
       ),
       child: Row(
         children: [
-          const Icon(Icons.cloud_off_outlined, size: 20, color: VodColors.accent),
+          Icon(Icons.cloud_off_outlined, size: 20, color: VodColors.brandRedBright),
           const SizedBox(width: 10),
           Expanded(
             child: Text(

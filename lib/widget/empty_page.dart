@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
+import '../util/app_theme.dart';
 import '../util/env_util.dart';
 
+/// 空状态页（无源/无频道等）：猫头鹰图 + 刷新按钮，和新 logo 同风格。
 class EmptyPage extends StatelessWidget {
   final GestureTapCallback onRefresh;
   final GestureTapCallback? onEnterSetting;
@@ -16,14 +18,21 @@ class EmptyPage extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('⚠️', style: TextStyle(fontSize: 50)),
-          const Text(
-            '╮(╯▽╰)╭',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 20, color: Colors.white),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Image.asset(
+              'assets/images/logo.png',
+              width: 96,
+              height: 96,
+              // 与影视占位同一解码尺寸，全站只缓存一份。
+              cacheWidth: 192,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
           ),
+          const SizedBox(height: 20),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.bright),
             onPressed: onRefresh,
             child: Text(
               '      ${EnvUtil.isTV() ? S.current.okRefresh : S.current.refresh}      ',

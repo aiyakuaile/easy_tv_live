@@ -7,6 +7,7 @@ import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../generated/l10n.dart';
+import 'app_theme.dart';
 import 'env_util.dart';
 import 'http_util.dart';
 import 'log_util.dart';
@@ -81,11 +82,7 @@ class CheckVersionUtil {
             decoration: BoxDecoration(
               color: const Color(0xFF2B2D30),
               borderRadius: BorderRadius.circular(8),
-              gradient: const LinearGradient(
-                colors: [Color(0xff6D6875), Color(0xffB4838D), Color(0xffE5989B)],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
+              gradient: LinearGradient(colors: [AppTheme.deep, AppTheme.bright], begin: Alignment.topCenter, end: Alignment.bottomCenter),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

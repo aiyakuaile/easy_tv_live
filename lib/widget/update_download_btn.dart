@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/provider/download_provider.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,8 +38,8 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
                       Positioned.fill(
                         child: LinearProgressIndicator(
                           value: provider.progress,
-                          backgroundColor: Colors.redAccent.withValues(alpha: 0.2),
-                          color: Colors.redAccent,
+                          backgroundColor: AppTheme.accent.withValues(alpha: 0.2),
+                          color: AppTheme.accent,
                         ),
                       ),
                       Text('下载中...${(provider.progress * 100).toStringAsFixed(1)}%', style: const TextStyle(color: Colors.white)),
@@ -51,7 +52,7 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
           fixedSize: Size(btnWidth, 44),
-          backgroundColor: _isFocusDownload ? Colors.redAccent : Colors.redAccent.withValues(alpha: 0.3),
+          backgroundColor: _isFocusDownload ? AppTheme.bright : AppTheme.bright.withValues(alpha: 0.3),
           elevation: _isFocusDownload ? 10 : 0,
           overlayColor: Colors.transparent,
         ),

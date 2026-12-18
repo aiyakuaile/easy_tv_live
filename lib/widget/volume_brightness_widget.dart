@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../util/app_theme.dart';
+
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 
@@ -90,7 +93,7 @@ class _VolumeBrightnessWidgetState extends State<VolumeBrightnessWidget> {
                         child: LinearProgressIndicator(
                           value: _controlType == 1 ? _brightness : _volume,
                           backgroundColor: Colors.white.withValues(alpha: 0.5),
-                          color: Colors.redAccent,
+                          color: AppTheme.accent,
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),

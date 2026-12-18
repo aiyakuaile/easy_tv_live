@@ -15,10 +15,12 @@ import 'vod_detail_page.dart';
 import 'vod_layout.dart';
 import 'vod_player_page.dart';
 
-/// 竖屏首页专用配色（深炭黑 + 红色主色），不影响横屏/TV 的全局配色。
+/// 竖屏首页专用配色（深炭黑底 + 主题色主色），底色不影响横屏/TV 的全局配色。
 abstract final class _PortraitColors {
   static const background = Color(0xFF121212);
-  static const accent = Color(0xFFE50914);
+
+  /// 主色跟随主题色实心档（Tab 下划线/选中态，白字可读）。
+  static Color get accent => VodColors.brandRedBright;
   static const divider = Color(0xFF262626);
   static const textSecondary = Color(0xFFACACAC);
 }
@@ -66,6 +68,17 @@ double _centeredTabOffset({
   return _finiteOr(target).clamp(0.0, cap);
 }
 
+/// 固定在源 Tab 列最前面的收藏 Tab 标题（竖屏第 0 页 / 大屏第 0 个胶囊）。
+const String _favoritesTabTitle = '我的收藏';
+
+/// 源能力对应的左侧栏入口（大屏收藏页与源页共用同一份判定）。
+List<_VodEntry> _entriesForSession(VodSourceSession session) => [
+  if (session.hasHome) _VodEntry.home,
+  if (session.hasCatalog) _VodEntry.catalog,
+  if (session.hasSearch) _VodEntry.search,
+  if (session.hasLive) _VodEntry.live,
+];
+
 /// 影视首页：激活影视订阅后显示。三种形态两套规则（见 [VodForm]）：
 /// 手机竖屏触摸优先（文字源 Tab 即标题栏、搜索/设置固定在右侧、
 /// 栏目横向滑动行、下拉刷新）；
@@ -88,6 +101,14 @@ class _VodHomePageState extends State<VodHomePage> {
   String? _error;
   bool _settingsOpening = false;
   int _sourceGeneration = 0;
+
+  /// 大屏（含加载/失败/无源占位）是否停在「我的收藏」Tab。
+  /// 竖屏分页容器自己管理第 0 页收藏页，不用这个标记；
+  /// 默认 false，进入影视首页仍停在第一个源，不默认停收藏页。
+  bool _showFavorites = false;
+
+  /// 大屏收藏页左侧栏点入口后，回到源页时要落到的入口。
+  _VodEntry? _pendingEntry;
 
   @override
   void initState() {
@@ -125,12 +146,16 @@ class _VodHomePageState extends State<VodHomePage> {
     super.dispose();
   }
 
-  Future<void> _openSource(int index) async {
+  Future<void> _openSource(int index, {bool keepFavorites = false}) async {
     final generation = ++_sourceGeneration;
     setState(() {
       _sourceIndex = index;
       _loading = true;
       _error = null;
+      // 点源 Tab 即离开收藏页；待落入口也一并清掉。
+      // 旋转补开会话时保留收藏标记，回来仍停收藏页。
+      if (!keepFavorites) _showFavorites = false;
+      _pendingEntry = null;
     });
     final old = _session;
     _session = null;
@@ -164,10 +189,13 @@ class _VodHomePageState extends State<VodHomePage> {
     }
     if (!mounted) return;
     // 设置里可能改了源开关、成人开关或激活订阅，回来后刷新源列表。
+    final wasFavorites = _showFavorites;
     await _initSources();
+    // 大屏停在收藏页进设置，回来仍停收藏页，不被刷新拽回源首页。
+    if (mounted && wasFavorites && _sources.isNotEmpty && !vodFormOf(context).isPortrait) {
+      setState(() => _showFavorites = true);
+    }
   }
-
-  String get _currentSourceName => _sources.isEmpty ? '' : _sources[_sourceIndex.clamp(0, _sources.length - 1)].name;
 
   @override
   Widget build(BuildContext context) {
@@ -176,7 +204,9 @@ class _VodHomePageState extends State<VodHomePage> {
     // 竖屏转横屏后分页容器已卸载，大屏需要自己的会话，补开当前源。
     if (!form.isPortrait && _sources.isNotEmpty && session == null && !_loading && _error == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _session == null && !_loading) _openSource(_sourceIndex.clamp(0, _sources.length - 1));
+        if (mounted && _session == null && !_loading) {
+          _openSource(_sourceIndex.clamp(0, _sources.length - 1), keepFavorites: _showFavorites);
+        }
       });
     }
     return Scaffold(
@@ -192,51 +222,90 @@ class _VodHomePageState extends State<VodHomePage> {
                 key: ValueKey('pager-${widget.subscriptionUrl}-${_sources.map((e) => e.id).join(',')}'),
                 sources: _sources,
                 initialIndex: _sourceIndex.clamp(0, _sources.length - 1),
+                // 旋转/设置返回重建分页时，停在收藏页就仍落收藏页；
+                // 正常进入（标记为 false）仍落第一个源。
+                initialFavorites: _showFavorites,
                 onSourceChanged: (index) => _sourceIndex = index,
+                onFavoritesChanged: (value) => _showFavorites = value,
                 onOpenSettings: _openSettings,
               )
             : VodFadeSlideIn(
                 key: ValueKey(
                   session != null && !_loading && _error == null
-                      ? 'src-${session.info.id}-${session.info.url}'
+                      ? 'src-${session.info.id}-${session.info.url}-$_showFavorites'
                       : 'placeholder-$_loading-$_error',
                 ),
                 child: session != null && !_loading && _error == null
-                    ? _VodSourceView(
-                        key: ValueKey(session.info.id + session.info.url),
-                        session: session,
-                        sources: _sources,
-                        sourceIndex: _sourceIndex,
-                        onSelectSource: _openSource,
-                        sourceBar: _buildSourceBar(form),
-                        onOpenSettings: _openSettings,
-                      )
+                    ? _showFavorites && !form.isPortrait
+                          ? _buildLargeFavorites(session)
+                          : _VodSourceView(
+                              key: ValueKey(session.info.id + session.info.url),
+                              session: session,
+                              sources: _sources,
+                              sourceIndex: _sourceIndex,
+                              onSelectSource: _openSource,
+                              sourceBar: _buildSourceBar(form),
+                              onOpenSettings: _openSettings,
+                              initialEntry: _pendingEntry,
+                              onInitialEntryConsumed: () {
+                                if (_pendingEntry != null) setState(() => _pendingEntry = null);
+                              },
+                            )
                     : _buildPlaceholder(form),
               ),
       ),
     );
   }
 
-  /// 大屏源 Tab：多仓横滑切换；单仓只显示源名。
-  /// 竖屏不用这里，源 Tab 在 [_PortraitTopBar] 里和搜索/设置同一行。
+  /// 大屏「我的收藏」页：左侧栏保留（首页/分类/搜索/直播点选即
+  /// 回到当前源的对应入口），右侧源 Tab 列第一个是收藏、已选中，
+  /// 内容区是收藏+观看历史分区。当前源会话保留不释放，回来不重拉。
+  Widget _buildLargeFavorites(VodSourceSession session) {
+    return Row(
+      children: [
+        _VodRail(
+          entries: _entriesForSession(session),
+          current: null,
+          onSelect: (entry) => setState(() {
+            _showFavorites = false;
+            _pendingEntry = entry;
+          }),
+          onOpenSettings: _openSettings,
+        ),
+        Expanded(
+          child: Column(
+            children: [
+              _buildSourceBar(vodFormOf(context)),
+              Expanded(
+                child: _FavoritesView(session: session, onBrowseHome: () => setState(() => _showFavorites = false)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 大屏源 Tab：第一个固定「我的收藏」，其后是各源（单仓也一样，
+  /// 收藏与唯一源并列两个 Tab）。竖屏不用这里，源 Tab 在
+  /// [_PortraitTopBar] 里和搜索/设置同一行。
   Widget _buildSourceBar(VodForm form) {
     if (form.isPortrait) return const SizedBox.shrink();
-    if (_sources.length <= 1) {
-      return Padding(
-        padding: EdgeInsets.fromLTRB(form.pagePadding, 20, form.pagePadding, 4),
-        child: Row(
-          children: [
-            const Icon(Icons.movie_creation_outlined, color: VodColors.accent, size: 26),
-            const SizedBox(width: 10),
-            Text(
-              _currentSourceName,
-              style: TextStyle(fontSize: form.isTv ? 26 : 20, fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-      );
-    }
-    return _LargeSourceBar(sources: _sources, sourceIndex: _sourceIndex, form: form, onSelectSource: _openSource);
+    return _LargeSourceBar(
+      titles: [_favoritesTabTitle, for (final source in _sources) source.name],
+      selectedIndex: _showFavorites ? 0 : _sourceIndex + 1,
+      form: form,
+      onSelectTab: (index) {
+        if (index == 0) {
+          setState(() => _showFavorites = true);
+        } else if (_showFavorites && index - 1 == _sourceIndex && _session != null && !_loading && _error == null) {
+          // 回当前源：会话保留着，直接切回，不重拉。
+          setState(() => _showFavorites = false);
+        } else if (_showFavorites || index - 1 != _sourceIndex) {
+          _openSource(index - 1);
+        }
+      },
+    );
   }
 
   /// 无源 / 加载中 / 加载失败：设置入口在任何状态下都必须可达，
@@ -257,18 +326,58 @@ class _VodHomePageState extends State<VodHomePage> {
       content = VodSkeleton(sectionRows: form.isPortrait);
     }
     if (form.isPortrait) {
-      // 加载/失败/无源时也保留源 Tab 行，设置始终可达；搜索此时不可用置灰。
+      // 加载/失败/无源时也保留 Tab 行（第一个仍是收藏），设置始终可达；
+      // 此时没有可用源会话，搜索/直播图标隐藏，只留设置。
       return Column(
         children: [
-          _PortraitTopBar(sources: _sources, sourceIndex: _sourceIndex, onSelectSource: _openSource, onOpenSettings: _openSettings),
-          Expanded(child: content),
+          _PortraitTopBar(
+            titles: [_favoritesTabTitle, for (final source in _sources) source.name],
+            // 无源且没停收藏页时不选中任何 Tab（下标越界即无下划线）。
+            selectedIndex: _showFavorites ? 0 : _sourceIndex + 1,
+            onSelectTab: (index) {
+              if (index == 0) {
+                setState(() => _showFavorites = true);
+              } else {
+                _openSource(index - 1);
+              }
+            },
+            onOpenSettings: _openSettings,
+            showSearch: false,
+          ),
+          Expanded(
+            child: _showFavorites
+                ? _FavoritesView(session: _session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
+                : content,
+          ),
         ],
       );
     }
+    // 大屏占位同样保留源 Tab 列（含收藏）与左侧栏设置；
+    // 加载中/失败时也能进收藏页看本地记录，不被源状态困住。
+    final session = _session;
     return Row(
       children: [
-        _VodRail(entries: const [], current: null, onSelect: (_) {}, onOpenSettings: _openSettings),
-        Expanded(child: content),
+        _VodRail(
+          entries: _showFavorites && session != null ? _entriesForSession(session) : const [],
+          current: null,
+          onSelect: (entry) => setState(() {
+            _showFavorites = false;
+            _pendingEntry = entry;
+          }),
+          onOpenSettings: _openSettings,
+        ),
+        Expanded(
+          child: Column(
+            children: [
+              _buildSourceBar(form),
+              Expanded(
+                child: _showFavorites
+                    ? _FavoritesView(session: session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
+                    : content,
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -294,11 +403,12 @@ extension on _VodEntry {
 /// 大屏源 Tab：横滑胶囊，选中/聚焦的 Tab 自动滚动居中，
 /// 遥控左右移动焦点时 Tab 始终在可视区中间附近，不会跑出屏幕。
 class _LargeSourceBar extends StatefulWidget {
-  final List<PluginSourceInfo> sources;
-  final int sourceIndex;
+  /// Tab 标题列：第一个固定「我的收藏」，其后是各源名。
+  final List<String> titles;
+  final int selectedIndex;
   final VodForm form;
-  final ValueChanged<int> onSelectSource;
-  const _LargeSourceBar({required this.sources, required this.sourceIndex, required this.form, required this.onSelectSource});
+  final ValueChanged<int> onSelectTab;
+  const _LargeSourceBar({required this.titles, required this.selectedIndex, required this.form, required this.onSelectTab});
 
   @override
   State<_LargeSourceBar> createState() => _LargeSourceBarState();
@@ -318,14 +428,14 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
     _scroll.addListener(() {
       if (_scroll.hasClients && _scroll.offset.isFinite) _savedOffset = _scroll.offset;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: false));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.selectedIndex, animate: false));
   }
 
   @override
   void didUpdateWidget(_LargeSourceBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sourceIndex != widget.sourceIndex || oldWidget.sources.length != widget.sources.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: true));
+    if (oldWidget.selectedIndex != widget.selectedIndex || oldWidget.titles.length != widget.titles.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.selectedIndex, animate: true));
     }
   }
 
@@ -337,13 +447,13 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
 
   void _center(int index, {required bool animate}) {
     if (!mounted || !_scroll.hasClients || !_viewportWidth.isFinite || _viewportWidth <= 0) return;
-    if (index < 0 || index >= widget.sources.length) return;
+    if (index < 0 || index >= widget.titles.length) return;
     final form = widget.form;
     final widths = [
-      for (var i = 0; i < widget.sources.length; i++)
+      for (var i = 0; i < widget.titles.length; i++)
         _measureTextWidth(
               context,
-              widget.sources[i].name,
+              widget.titles[i],
               TextStyle(fontSize: form.isTv ? 17 : 14, fontWeight: i == index ? FontWeight.w600 : FontWeight.normal),
             ) +
             (form.isTv ? 22 : 16) * 2 +
@@ -377,18 +487,18 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
             controller: _scroll,
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.fromLTRB(form.pagePadding, 16, form.pagePadding, 8),
-            itemCount: widget.sources.length,
+            itemCount: widget.titles.length,
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) => VodChip(
-              title: widget.sources[index].name,
-              selected: index == widget.sourceIndex,
-              autofocus: index == widget.sourceIndex,
+              title: widget.titles[index],
+              selected: index == widget.selectedIndex,
+              autofocus: index == widget.selectedIndex,
               onFocusChange: (focused) {
                 if (focused) _center(index, animate: true);
               },
               onTap: () {
                 _center(index, animate: true);
-                if (index != widget.sourceIndex) widget.onSelectSource(index);
+                if (index != widget.selectedIndex) widget.onSelectTab(index);
               },
             ),
           );
@@ -471,7 +581,7 @@ class _RailItem extends StatelessWidget {
               curve: VodMotion.curve,
               padding: EdgeInsets.symmetric(vertical: form.isTv ? 14 : 10),
               decoration: BoxDecoration(
-                color: selected ? VodColors.accent : (state.focused ? VodColors.surfaceHigh : Colors.transparent),
+                color: selected ? VodColors.brandRedBright : (state.focused ? VodColors.surfaceHigh : Colors.transparent),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
               ),
@@ -509,9 +619,12 @@ class _RailItem extends StatelessWidget {
 /// 不随 Tab 横滑。源有直播能力时，搜索左侧多一个直播图标入口，
 /// 不占用设计稿的 Tab 区，也不会把直播功能藏没。
 class _PortraitTopBar extends StatefulWidget {
-  final List<PluginSourceInfo> sources;
-  final int sourceIndex;
-  final ValueChanged<int> onSelectSource;
+  /// Tab 标题列：第一个固定「我的收藏」，其后是各源名。
+  final List<String> titles;
+
+  /// 选中 Tab 下标（0=收藏，1 起为源）；越界表示不选中任何 Tab。
+  final int selectedIndex;
+  final ValueChanged<int> onSelectTab;
   final VoidCallback onOpenSettings;
   final VoidCallback? onSearch;
   final bool searchSelected;
@@ -519,21 +632,25 @@ class _PortraitTopBar extends StatefulWidget {
   final bool liveSelected;
   final bool showLive;
 
+  /// 搜索图标显隐：收藏页/占位时无源能力，隐藏（设置始终保留）。
+  final bool showSearch;
+
   /// 首页纵向滚动偏移：Tab 栏据此渐变背景/分隔线，滚动时有层次感。
   final ValueNotifier<double>? scrollOffset;
 
   /// 内容区左右滑切源的分页进度（可为小数）：下划线与文字按进度插值。
   final ValueNotifier<double>? tabProgress;
   const _PortraitTopBar({
-    required this.sources,
-    required this.sourceIndex,
-    required this.onSelectSource,
+    required this.titles,
+    required this.selectedIndex,
+    required this.onSelectTab,
     required this.onOpenSettings,
     this.onSearch,
     this.searchSelected = false,
     this.onLive,
     this.liveSelected = false,
     this.showLive = false,
+    this.showSearch = true,
     this.scrollOffset,
     this.tabProgress,
   });
@@ -559,7 +676,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
       if (_scroll.hasClients && _scroll.offset.isFinite) _savedOffset = _scroll.offset;
     });
     // 初始选中（或重建后）直接定位到选中 Tab 居中，不播动画。
-    WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: false));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.selectedIndex, animate: false));
     widget.tabProgress?.addListener(_onTabProgress);
   }
 
@@ -571,8 +688,8 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
       widget.tabProgress?.addListener(_onTabProgress);
     }
     // 程序化切换源（设置返回刷新、外部改选中）也要滚到选中项。
-    if (oldWidget.sourceIndex != widget.sourceIndex || oldWidget.sources.length != widget.sources.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.sourceIndex, animate: true));
+    if (oldWidget.selectedIndex != widget.selectedIndex || oldWidget.titles.length != widget.titles.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _center(widget.selectedIndex, animate: true));
     }
   }
 
@@ -581,8 +698,8 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
     final progress = widget.tabProgress?.value;
     // progress 可能是 NaN（分页未布局时 page=0/0），floor 前必须守卫。
     if (progress == null || !progress.isFinite || !mounted || !_scroll.hasClients) return;
-    if (!_viewportWidth.isFinite || _viewportWidth <= 0 || widget.sources.isEmpty) return;
-    final clamped = progress.clamp(0.0, (widget.sources.length - 1).toDouble());
+    if (!_viewportWidth.isFinite || _viewportWidth <= 0 || widget.titles.isEmpty) return;
+    final clamped = progress.clamp(0.0, (widget.titles.length - 1).toDouble());
     final lower = clamped.floor();
     final upper = clamped.ceil();
     final fraction = clamped - lower;
@@ -608,17 +725,17 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
 
   /// 按选中态字号量每个 Tab 的文字宽度（居中滚动与下划线定位共用）。
   List<double> _tabWidths(int selectedIndex) => [
-    for (var i = 0; i < widget.sources.length; i++)
+    for (var i = 0; i < widget.titles.length; i++)
       _measureTextWidth(
         context,
-        widget.sources[i].name,
+        widget.titles[i],
         TextStyle(fontSize: i == selectedIndex ? 20 : 16, height: 1.1, fontWeight: i == selectedIndex ? FontWeight.w700 : FontWeight.w400),
       ),
   ];
 
   void _center(int index, {required bool animate}) {
     if (!mounted || !_scroll.hasClients || !_viewportWidth.isFinite || _viewportWidth <= 0) return;
-    if (index < 0 || index >= widget.sources.length) return;
+    if (index < 0 || index >= widget.titles.length) return;
     // 选中 Tab 字号更大，按切换后的字号算宽度，居中才准。
     final widths = _tabWidths(index);
     final target = _centeredTabOffset(
@@ -640,30 +757,30 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
   void _tapTab(int index) {
     // 主流频道栏交互：点哪个 Tab，哪个就平滑滚到中间。
     _center(index, animate: true);
-    if (index != widget.sourceIndex) widget.onSelectSource(index);
+    if (index != widget.selectedIndex) widget.onSelectTab(index);
   }
 
   @override
   Widget build(BuildContext context) {
-    final sources = widget.sources;
+    final titles = widget.titles;
     // 每个 Tab 未选中/选中两种字号下的文字宽度，滑切源时按权重插值，
     // 下划线位置/宽度与文字大小同步连续变化（头条式联动）。
     final smallWidths = [
-      for (final source in sources)
-        _measureTextWidth(context, source.name, const TextStyle(fontSize: 16, height: 1.1, fontWeight: FontWeight.w400)),
+      for (final title in titles)
+        _measureTextWidth(context, title, const TextStyle(fontSize: 16, height: 1.1, fontWeight: FontWeight.w400)),
     ];
     final largeWidths = [
-      for (final source in sources)
-        _measureTextWidth(context, source.name, const TextStyle(fontSize: 20, height: 1.1, fontWeight: FontWeight.w700)),
+      for (final title in titles)
+        _measureTextWidth(context, title, const TextStyle(fontSize: 20, height: 1.1, fontWeight: FontWeight.w700)),
     ];
     double weightFor(int index, double? progress) {
-      if (progress == null || !progress.isFinite) return index == widget.sourceIndex ? 1 : 0;
+      if (progress == null || !progress.isFinite) return index == widget.selectedIndex ? 1 : 0;
       return (1 - (progress - index).abs()).clamp(0.0, 1.0);
     }
 
     ({double left, double width}) underlineFor(double? progress) {
       var left = 12.0;
-      for (var i = 0; i < sources.length; i++) {
+      for (var i = 0; i < titles.length; i++) {
         final w = weightFor(i, progress);
         final tabWidth = smallWidths[i] + (largeWidths[i] - smallWidths[i]) * w;
         if (w > 0) {
@@ -673,7 +790,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
           if (progress == null || w == 1) return (left: underlineLeft, width: underlineWidth);
           // 混合当前与下一个有重量的 Tab
           var nextLeft = left + tabWidth + 22;
-          for (var j = i + 1; j < sources.length; j++) {
+          for (var j = i + 1; j < titles.length; j++) {
             final wj = weightFor(j, progress);
             final tabWidthJ = smallWidths[j] + (largeWidths[j] - smallWidths[j]) * wj;
             if (wj > 0) {
@@ -717,7 +834,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
           child: Row(
             children: [
               Expanded(
-                child: sources.isEmpty
+                child: titles.isEmpty
                     ? const SizedBox.shrink()
                     : LayoutBuilder(
                         builder: (context, constraints) {
@@ -741,11 +858,11 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
                                       padding: const EdgeInsets.only(left: 12, right: 12, top: 9),
                                       child: Row(
                                         children: [
-                                          for (var index = 0; index < sources.length; index++) ...[
+                                          for (var index = 0; index < titles.length; index++) ...[
                                             if (index > 0) const SizedBox(width: 22),
                                             _PortraitSourceTab(
-                                              title: sources[index].name,
-                                              selected: index == widget.sourceIndex,
+                                              title: titles[index],
+                                              selected: index == widget.selectedIndex,
                                               selectionWeight: progress == null ? null : weightFor(index, progress),
                                               onTap: () => _tapTab(index),
                                             ),
@@ -804,16 +921,17 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
                   icon: Icons.live_tv_outlined,
                   color: widget.liveSelected ? _PortraitColors.accent : Colors.white,
                 ),
-              VodIconButton(
-                tooltip: '搜索',
-                onPressed: widget.onSearch,
-                icon: Icons.search,
-                color: widget.onSearch == null
-                    ? _PortraitColors.textSecondary.withValues(alpha: 0.68)
-                    : widget.searchSelected
-                    ? _PortraitColors.accent
-                    : Colors.white,
-              ),
+              if (widget.showSearch)
+                VodIconButton(
+                  tooltip: '搜索',
+                  onPressed: widget.onSearch,
+                  icon: Icons.search,
+                  color: widget.onSearch == null
+                      ? _PortraitColors.textSecondary.withValues(alpha: 0.68)
+                      : widget.searchSelected
+                      ? _PortraitColors.accent
+                      : Colors.white,
+                ),
               VodIconButton(tooltip: '设置', onPressed: widget.onOpenSettings, icon: Icons.settings_outlined, color: Colors.white),
             ],
           ),
@@ -905,19 +1023,28 @@ class _PortraitPagerScope extends InheritedWidget {
   bool updateShouldNotify(_PortraitPagerScope oldWidget) => false;
 }
 
-/// 竖屏内容区左右滑切源（头条式 ViewPager 联动）：
-/// 每页一个源，Tab 下划线/文字按滑动进度插值，Tab 栏同步滚动；
-/// 源会话缓存住，滑回去不重拉，相邻页预加载避免滑过去才转圈。
+/// 竖屏内容区左右滑切页（头条式 ViewPager 联动）：
+/// 第 0 页固定「我的收藏」，其后每页一个源；Tab 下划线/文字按
+/// 滑动进度插值，Tab 栏同步滚动；源会话缓存住，滑回去不重拉，
+/// 相邻页预加载避免滑过去才转圈。默认停在初始源页，不停收藏页。
 class _PortraitPager extends StatefulWidget {
   final List<PluginSourceInfo> sources;
   final int initialIndex;
+
+  /// 重建时是否落在收藏页（旋转保留）；正常进入为 false，落初始源。
+  final bool initialFavorites;
   final ValueChanged<int> onSourceChanged;
+
+  /// 停在收藏页与否回同步父级（不触发重建），旋转到大屏时保留。
+  final ValueChanged<bool> onFavoritesChanged;
   final VoidCallback onOpenSettings;
   const _PortraitPager({
     super.key,
     required this.sources,
     required this.initialIndex,
+    this.initialFavorites = false,
     required this.onSourceChanged,
+    required this.onFavoritesChanged,
     required this.onOpenSettings,
   });
 
@@ -926,10 +1053,17 @@ class _PortraitPager extends StatefulWidget {
 }
 
 class _PortraitPagerState extends State<_PortraitPager> {
-  late final PageController _pageController = PageController(initialPage: widget.initialIndex);
-  late final ValueNotifier<double> _progress = ValueNotifier(widget.initialIndex.toDouble());
+  // 页码：0=收藏，1 起为源（源下标 = 页码 - 1）。
+  late final int _initialPage = widget.initialFavorites ? 0 : widget.initialIndex + 1;
+  late final PageController _pageController = PageController(initialPage: _initialPage);
+  late final ValueNotifier<double> _progress = ValueNotifier(_initialPage.toDouble());
   final ValueNotifier<double> _scrollOffset = ValueNotifier(0);
-  late int _currentIndex = widget.initialIndex;
+  late int _currentPage = _initialPage;
+
+  /// 最近停留的源下标：停在收藏页时父级默认源/转横屏仍回到它。
+  late int _lastSourceIndex = widget.initialIndex;
+
+  bool get _onFavoritesPage => _currentPage == 0;
 
   /// 源会话缓存：加载过的源不重复请求，滑回去直接显示。
   final Map<int, Future<VodSourceSession>> _sessionFutures = {};
@@ -952,10 +1086,11 @@ class _PortraitPagerState extends State<_PortraitPager> {
       // 未布局时 page 可能是 NaN（0/0），绝不能写进进度通知，
       // 否则 Tab 下划线插值 floor() 红屏。只接受有限值并钳制范围。
       if (page == null || !page.isFinite || widget.sources.isEmpty) return;
-      _progress.value = page.clamp(0.0, (widget.sources.length - 1).toDouble());
+      // 页数 = 源数 + 1（收藏页），进度上限即源数。
+      _progress.value = page.clamp(0.0, widget.sources.length.toDouble());
     });
-    _loadSession(_currentIndex);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _preloadAdjacent(_currentIndex));
+    _loadSession(_lastSourceIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _preloadAdjacent(_currentPage));
   }
 
   @override
@@ -973,36 +1108,44 @@ class _PortraitPagerState extends State<_PortraitPager> {
     return _sessionFutures.putIfAbsent(index, () async {
       final session = await VodSourceSession.open(widget.sources[index]);
       _sessions[index] = session;
-      if (mounted && index == _currentIndex) setState(() {});
+      // 当前源页要用它渲染；收藏页也要（打开收藏条目时作当前会话捷径）。
+      if (mounted && (index == _currentPage - 1 || _onFavoritesPage)) setState(() {});
       return session;
     });
   }
 
-  void _preloadAdjacent(int index) {
-    for (final neighbor in [index - 1, index + 1]) {
-      if (neighbor >= 0 && neighbor < widget.sources.length) {
-        _loadSession(neighbor).then((_) {}, onError: (_) {});
+  /// 预加载相邻页的源会话（收藏页本身无会话，跳过）。
+  void _preloadAdjacent(int page) {
+    for (final neighborPage in [page - 1, page + 1]) {
+      final sourceIndex = neighborPage - 1;
+      if (sourceIndex >= 0 && sourceIndex < widget.sources.length) {
+        _loadSession(sourceIndex).then((_) {}, onError: (_) {});
       }
     }
   }
 
   bool get _swipeEnabled => _currentEntry == null || _currentEntry == _VodEntry.home || _currentEntry == _VodEntry.catalog;
 
-  void _goToPage(int index) {
-    if (index == _currentIndex || index < 0 || index >= widget.sources.length) return;
+  void _goToPage(int page) {
+    if (page == _currentPage || page < 0 || page > widget.sources.length) return;
     if (!_pageController.hasClients) return;
-    _pageController.animateToPage(index, duration: VodMotion.duration(context, const Duration(milliseconds: 340)), curve: VodMotion.curve);
+    _pageController.animateToPage(page, duration: VodMotion.duration(context, const Duration(milliseconds: 340)), curve: VodMotion.curve);
   }
 
-  void _onPageChanged(int index) {
+  void _onPageChanged(int page) {
     setState(() {
-      _currentIndex = index;
+      _currentPage = page;
       _currentEntry = null;
+      if (page > 0) _lastSourceIndex = page - 1;
     });
     _scrollOffset.value = 0;
-    widget.onSourceChanged(index);
-    _loadSession(index);
-    _preloadAdjacent(index);
+    widget.onFavoritesChanged(page == 0);
+    if (page > 0) {
+      // 停收藏页不改父级默认源，滑回/转横屏仍是最近的源。
+      widget.onSourceChanged(page - 1);
+      _loadSession(page - 1);
+    }
+    _preloadAdjacent(page);
   }
 
   /// 栏目行滑到头继续滑：把 overscroll 喂给 PageView 的拖拽，
@@ -1027,7 +1170,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
     drag.end(DragEndDetails(velocity: notification.dragDetails?.velocity ?? Velocity.zero));
   }
 
-  VodSourceSession? get _currentSession => _sessions[_currentIndex];
+  VodSourceSession? get _currentSession => _onFavoritesPage ? null : _sessions[_currentPage - 1];
 
   @override
   Widget build(BuildContext context) {
@@ -1035,15 +1178,20 @@ class _PortraitPagerState extends State<_PortraitPager> {
     return Column(
       children: [
         _PortraitTopBar(
-          sources: widget.sources,
-          sourceIndex: _currentIndex,
-          onSelectSource: _goToPage,
+          titles: [_favoritesTabTitle, for (final source in widget.sources) source.name],
+          selectedIndex: _currentPage,
+          onSelectTab: _goToPage,
           onOpenSettings: widget.onOpenSettings,
-          onSearch: session?.hasSearch == true ? () => _pageKeys[_currentIndex]?.currentState?.togglePortraitEntry(_VodEntry.search) : null,
+          // 收藏页无源能力：搜索/直播图标隐藏，只留设置；
+          // 源页保持原样（搜索按源能力、直播有才显示）。
+          showSearch: !_onFavoritesPage,
+          onSearch: session?.hasSearch == true
+              ? () => _pageKeys[_currentPage - 1]?.currentState?.togglePortraitEntry(_VodEntry.search)
+              : null,
           searchSelected: _currentEntry == _VodEntry.search,
-          onLive: session?.hasLive == true ? () => _pageKeys[_currentIndex]?.currentState?.togglePortraitEntry(_VodEntry.live) : null,
+          onLive: session?.hasLive == true ? () => _pageKeys[_currentPage - 1]?.currentState?.togglePortraitEntry(_VodEntry.live) : null,
           liveSelected: _currentEntry == _VodEntry.live,
-          showLive: session?.hasLive ?? false,
+          showLive: !_onFavoritesPage && (session?.hasLive ?? false),
           scrollOffset: _scrollOffset,
           tabProgress: _progress,
         ),
@@ -1072,9 +1220,10 @@ class _PortraitPagerState extends State<_PortraitPager> {
                 // 相邻页提前构建：滑过去先看到骨架/内容，不白屏等待。
                 allowImplicitScrolling: true,
                 physics: _swipeEnabled ? _pagePhysics : const NeverScrollableScrollPhysics(),
-                itemCount: widget.sources.length,
+                // 收藏页 + 各源页，滑切手势把收藏也算一页。
+                itemCount: widget.sources.length + 1,
                 onPageChanged: _onPageChanged,
-                itemBuilder: (context, index) => _buildPage(index),
+                itemBuilder: (context, page) => _buildPage(page),
               ),
             ),
           ),
@@ -1083,7 +1232,13 @@ class _PortraitPagerState extends State<_PortraitPager> {
     );
   }
 
-  Widget _buildPage(int index) {
+  Widget _buildPage(int page) {
+    if (page == 0) {
+      return _KeepAlivePage(
+        child: _FavoritesView(session: _sessions[_lastSourceIndex], onBrowseHome: () => _goToPage(_lastSourceIndex + 1)),
+      );
+    }
+    final index = page - 1;
     return FutureBuilder<VodSourceSession>(
       future: _loadSession(index),
       builder: (context, snapshot) {
@@ -1109,13 +1264,13 @@ class _PortraitPagerState extends State<_PortraitPager> {
             session: session,
             sources: widget.sources,
             sourceIndex: index,
-            onSelectSource: _goToPage,
+            onSelectSource: (sourceIndex) => _goToPage(sourceIndex + 1),
             sourceBar: const SizedBox.shrink(),
             onOpenSettings: widget.onOpenSettings,
             showPortraitTopBar: false,
-            isCurrentPage: index == _currentIndex,
+            isCurrentPage: page == _currentPage,
             onEntryChanged: (entry) {
-              if (index == _currentIndex) setState(() => _currentEntry = entry);
+              if (page == _currentPage) setState(() => _currentEntry = entry);
             },
           ),
         );
@@ -1160,6 +1315,12 @@ class _VodSourceView extends StatefulWidget {
   /// 竖屏分页里是否为当前页：相邻页会提前构建，
   /// 只有当前页的搜索框可以自动聚焦，避免邻页抢键盘。
   final bool isCurrentPage;
+
+  /// 大屏从收藏页左侧栏回来时要落到的入口（为空走默认第一个）。
+  final _VodEntry? initialEntry;
+
+  /// [initialEntry] 已落位通知父级清掉，避免旋转重建时残留旧入口。
+  final VoidCallback? onInitialEntryConsumed;
   const _VodSourceView({
     super.key,
     required this.session,
@@ -1171,6 +1332,8 @@ class _VodSourceView extends StatefulWidget {
     this.showPortraitTopBar = true,
     this.onEntryChanged,
     this.isCurrentPage = true,
+    this.initialEntry,
+    this.onInitialEntryConsumed,
   });
 
   @override
@@ -1180,6 +1343,9 @@ class _VodSourceView extends StatefulWidget {
 class _VodSourceViewState extends State<_VodSourceView> {
   late final List<_VodEntry> _entries;
   _VodEntry? _entry;
+
+  /// 竖屏自带 Tab 行时（非分页容器）是否停在收藏 Tab。
+  bool _showPortraitFavorites = false;
 
   /// 竖屏内容纵向滚动偏移，驱动 Tab 栏背景渐变。
   final ValueNotifier<double> _scrollOffset = ValueNotifier(0);
@@ -1193,14 +1359,14 @@ class _VodSourceViewState extends State<_VodSourceView> {
   @override
   void initState() {
     super.initState();
-    final session = widget.session;
-    _entries = [
-      if (session.hasHome) _VodEntry.home,
-      if (session.hasCatalog) _VodEntry.catalog,
-      if (session.hasSearch) _VodEntry.search,
-      if (session.hasLive) _VodEntry.live,
-    ];
-    _entry = _entries.firstOrNull;
+    _entries = _entriesForSession(widget.session);
+    final initial = widget.initialEntry;
+    _entry = initial != null && _entries.contains(initial) ? initial : _entries.firstOrNull;
+    if (initial != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onInitialEntryConsumed?.call();
+      });
+    }
   }
 
   Widget _content([_VodEntry? entry]) {
@@ -1249,15 +1415,24 @@ class _VodSourceViewState extends State<_VodSourceView> {
       return Column(
         children: [
           _PortraitTopBar(
-            sources: widget.sources,
-            sourceIndex: widget.sourceIndex,
-            onSelectSource: widget.onSelectSource,
+            titles: [_favoritesTabTitle, for (final source in widget.sources) source.name],
+            selectedIndex: _showPortraitFavorites ? 0 : widget.sourceIndex + 1,
+            onSelectTab: (index) {
+              if (index == 0) {
+                setState(() => _showPortraitFavorites = true);
+              } else {
+                setState(() => _showPortraitFavorites = false);
+                if (index - 1 != widget.sourceIndex) widget.onSelectSource(index - 1);
+              }
+            },
             onOpenSettings: widget.onOpenSettings,
+            // 收藏页无源能力：搜索/直播隐藏，只留设置。
+            showSearch: !_showPortraitFavorites,
             onSearch: widget.session.hasSearch ? () => _togglePortraitEntry(_VodEntry.search) : null,
             searchSelected: effectiveEntry == _VodEntry.search,
             onLive: widget.session.hasLive ? () => _togglePortraitEntry(_VodEntry.live) : null,
             liveSelected: effectiveEntry == _VodEntry.live,
-            showLive: widget.session.hasLive,
+            showLive: !_showPortraitFavorites && widget.session.hasLive,
             scrollOffset: _scrollOffset,
           ),
           Expanded(
@@ -1269,7 +1444,9 @@ class _VodSourceViewState extends State<_VodSourceView> {
                 }
                 return false;
               },
-              child: _content(effectiveEntry),
+              child: _showPortraitFavorites
+                  ? _FavoritesView(session: widget.session, onBrowseHome: () => setState(() => _showPortraitFavorites = false))
+                  : _content(effectiveEntry),
             ),
           ),
         ],
@@ -1470,12 +1647,12 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
 /// 源被关闭/隐藏/删除时提示原因，不崩溃。
 Future<void> _withSavedSession(
   BuildContext context, {
-  required VodSourceSession currentSession,
+  required VodSourceSession? currentSession,
   required String sourceId,
   String subscriptionUrl = '',
   required Future<void> Function(VodSourceSession session) action,
 }) async {
-  if (currentSession.info.id == sourceId) {
+  if (currentSession != null && currentSession.info.id == sourceId) {
     await action(currentSession);
     return;
   }
@@ -1513,7 +1690,7 @@ Future<void> _withSavedSession(
 /// 打开收藏/观看历史里的作品详情（切换到对应源会话）。
 Future<void> openSavedVodItem(
   BuildContext context, {
-  required VodSourceSession currentSession,
+  required VodSourceSession? currentSession,
   required String sourceId,
   required String mediaId,
   required String title,
@@ -1533,7 +1710,7 @@ Future<void> openSavedVodItem(
 /// 立即播放收藏/观看历史里的作品（切换到对应源会话后直达播放页）。
 Future<void> playSavedVodItem(
   BuildContext context, {
-  required VodSourceSession currentSession,
+  required VodSourceSession? currentSession,
   required String sourceId,
   required String mediaId,
   required String title,
@@ -1555,7 +1732,7 @@ Future<void> playSavedVodItem(
 /// 竖屏底部抽屉；横屏/TV 居中对话框，选项可遥控聚焦。
 Future<void> showVodPosterMenu(
   BuildContext context, {
-  required VodSourceSession session,
+  required VodSourceSession? session,
   required VodItem item,
   List<({IconData icon, String label, VoidCallback action})> extraActions = const [],
 
@@ -1564,18 +1741,20 @@ Future<void> showVodPosterMenu(
   List<({IconData icon, String label, VoidCallback action})>? actionsOverride,
 }) async {
   final form = vodFormOf(context);
-  final favorite = VodFavorites.isFavorite(session.info.id, item.id);
+  final favorite = session != null && VodFavorites.isFavorite(session.info.id, item.id);
+  // 默认三项依赖当前源会话；收藏页等跨源场景传 actionsOverride，
+  // 此时 session 可为空，默认动作不会被构建/执行。
   final actions =
       actionsOverride ??
       <({IconData icon, String label, VoidCallback action})>[
-        (icon: Icons.play_arrow, label: '立即播放', action: () => playVodItemQuickly(context, session, item)),
-        (icon: Icons.info_outline, label: '查看详情', action: () => openVodDetail(context, session, item)),
+        (icon: Icons.play_arrow, label: '立即播放', action: () => playVodItemQuickly(context, session!, item)),
+        (icon: Icons.info_outline, label: '查看详情', action: () => openVodDetail(context, session!, item)),
         (
           icon: favorite ? Icons.favorite : Icons.favorite_border,
           label: favorite ? '取消收藏' : '收藏',
           action: () async {
             final now = await VodFavorites.toggle(
-              FavoriteEntry(sourceId: session.info.id, sourceName: session.name, mediaId: item.id, title: item.title, cover: item.cover),
+              FavoriteEntry(sourceId: session!.info.id, sourceName: session.name, mediaId: item.id, title: item.title, cover: item.cover),
             );
             if (context.mounted) showVodToast(context, now ? '已收藏' : '已取消收藏');
           },
@@ -1798,7 +1977,7 @@ class VodPosterCard extends StatelessWidget {
                             value: progress.clamp(0.0, 1.0),
                             minHeight: 3,
                             backgroundColor: Colors.black54,
-                            valueColor: const AlwaysStoppedAnimation(_PortraitColors.accent),
+                            valueColor: AlwaysStoppedAnimation(_PortraitColors.accent),
                           ),
                         ),
                       if (_portraitBadge.isNotEmpty)
@@ -1905,7 +2084,7 @@ class VodPosterCard extends StatelessWidget {
                         value: progress.clamp(0.0, 1.0),
                         minHeight: 3,
                         backgroundColor: Colors.black54,
-                        valueColor: const AlwaysStoppedAnimation(VodColors.accent),
+                        valueColor: AlwaysStoppedAnimation(VodColors.accent),
                       ),
                     ),
                 ],
@@ -2052,7 +2231,7 @@ class _PosterGridState extends State<_PosterGrid> {
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
           child: widget.loadingMore
-              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent))
+              ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent))
               : widget.loadMoreError != null
               ? Row(
                   mainAxisSize: MainAxisSize.min,
@@ -2098,6 +2277,287 @@ class _AsyncBody<T> extends StatelessWidget {
           switchOutCurve: Curves.easeInCubic,
           transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
           child: child,
+        );
+      },
+    );
+  }
+}
+
+/// 「我的收藏」+「观看历史」本地分区数据（有才显示）。
+/// 只出现在收藏 Tab 页内，源首页栏目里不再重复展示。
+List<VodSection> _savedSections() {
+  final favorites = VodFavorites.all();
+  final history = PlaybackHistory.all();
+  return [
+    if (favorites.isNotEmpty)
+      VodSection(
+        id: '__favorites__',
+        title: '我的收藏',
+        items: [for (final e in favorites) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: e.sourceName)],
+      ),
+    if (history.isNotEmpty)
+      VodSection(
+        id: '__history__',
+        title: '观看历史',
+        items: [for (final e in history) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: _historySubtitle(e))],
+      ),
+  ];
+}
+
+String _historySubtitle(PlaybackHistoryEntry entry) {
+  final episode = entry.episodeLabel.isEmpty ? '' : '第 ${entry.episodeLabel} 集';
+  if (entry.finished) return [episode, '已看完'].where((e) => e.isNotEmpty).join(' · ');
+  if (entry.positionSec > 0) {
+    final at = '${entry.positionSec ~/ 60}:${(entry.positionSec % 60).toString().padLeft(2, '0')}';
+    return [episode, '看到 $at'].where((e) => e.isNotEmpty).join(' · ');
+  }
+  return episode.isEmpty ? entry.sourceName : episode;
+}
+
+/// 收藏/历史条目的原始记录（打开时要按源切换会话）。
+({String sourceId, String subscriptionUrl, double progress})? _savedMeta(VodSection section, int index) {
+  if (section.id == '__favorites__') {
+    final all = VodFavorites.all();
+    if (index >= all.length) return null;
+    return (sourceId: all[index].sourceId, subscriptionUrl: all[index].subscriptionUrl, progress: 0.0);
+  }
+  if (section.id == '__history__') {
+    final all = PlaybackHistory.all();
+    if (index >= all.length) return null;
+    return (sourceId: all[index].sourceId, subscriptionUrl: '', progress: all[index].progress);
+  }
+  return null;
+}
+
+/// 「我的收藏」Tab 内容页：收藏区 + 观看历史区分区展示，
+/// 复用现有卡片、跨源打开详情/立即播放、长按移除逻辑。
+/// [session] 只是同源打开时的捷径，可为空（条目按记录的源临时开会话）。
+/// 竖屏是分页第 0 页（栏目行滑到头继续滑可切到源页）；
+/// 横屏/TV 卡片可遥控聚焦，但不抢焦点——焦点留在收藏 Tab 上，
+/// 按下方向键即可达卡片/空状态按钮，不困焦点。
+class _FavoritesView extends StatelessWidget {
+  final VodSourceSession? session;
+
+  /// 空状态「去首页看看」动作；无可用源时为空（只留文字引导）。
+  final VoidCallback? onBrowseHome;
+  const _FavoritesView({required this.session, this.onBrowseHome});
+
+  void _openItem(BuildContext context, VodSection section, int index) {
+    final item = section.items[index];
+    final meta = _savedMeta(section, index);
+    if (meta == null) return;
+    openSavedVodItem(
+      context,
+      currentSession: session,
+      sourceId: meta.sourceId,
+      mediaId: item.id,
+      title: item.title,
+      cover: item.cover,
+      subscriptionUrl: meta.subscriptionUrl,
+    );
+  }
+
+  void _longPressItem(BuildContext context, VodSection section, int index) {
+    final item = section.items[index];
+    final meta = _savedMeta(section, index);
+    if (meta == null) return;
+    // 动作自带切源逻辑（条目可能属于其它源）。
+    final isFavorite = section.id == '__favorites__';
+    showVodPosterMenu(
+      context,
+      session: session,
+      item: item,
+      actionsOverride: [
+        (
+          icon: Icons.play_arrow,
+          label: '立即播放',
+          action: () => playSavedVodItem(
+            context,
+            currentSession: session,
+            sourceId: meta.sourceId,
+            mediaId: item.id,
+            title: item.title,
+            cover: item.cover,
+            subscriptionUrl: meta.subscriptionUrl,
+          ),
+        ),
+        (icon: Icons.info_outline, label: '查看详情', action: () => _openItem(context, section, index)),
+        (
+          icon: isFavorite ? Icons.favorite_border : Icons.delete_outline,
+          label: isFavorite ? '移除收藏' : '删除记录',
+          action: () async {
+            if (isFavorite) {
+              await VodFavorites.remove(meta.sourceId, item.id);
+            } else {
+              await PlaybackHistory.remove(meta.sourceId, item.id);
+            }
+            if (context.mounted) showVodToast(context, isFavorite ? '已移除收藏' : '已删除记录');
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _card(BuildContext context, VodSection section, int index, {required bool portrait}) {
+    final item = section.items[index];
+    final meta = _savedMeta(section, index);
+    return VodFadeSlideIn(
+      index: index,
+      id: 'saved-${section.id}-${meta?.sourceId}-${item.id}',
+      child: VodPosterCard(
+        item: item,
+        portraitHome: portrait,
+        progress: meta?.progress ?? 0,
+        onTap: () => _openItem(context, section, index),
+        onLongPress: () => _longPressItem(context, section, index),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 收藏/历史变化即时刷新（详情页收藏、播放返回、长按移除）。
+    return ListenableBuilder(
+      listenable: Listenable.merge([VodFavorites.changes, PlaybackHistory.changes]),
+      builder: (context, _) {
+        final sections = _savedSections();
+        if (sections.isEmpty) return _buildEmpty(context);
+        return vodFormOf(context).isPortrait ? _buildPortrait(context, sections) : _buildLarge(context, sections);
+      },
+    );
+  }
+
+  Widget _buildEmpty(BuildContext context) {
+    // 不用带 autofocus 的通用空状态：焦点留在收藏 Tab/左侧栏，
+    // 按钮靠方向键可达，不抢不困。
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.favorite_border, size: 56, color: VodColors.textSecondary.withValues(alpha: 0.8)),
+            const SizedBox(height: 16),
+            const Text(
+              '还没有收藏和观看记录\n在首页长按海报即可收藏，播放过的作品会出现在这里',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: VodColors.textSecondary, height: 1.5),
+            ),
+            if (onBrowseHome != null) ...[const SizedBox(height: 20), VodChip(title: '去首页看看', selected: true, onTap: onBrowseHome)],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 竖屏：与源首页同款栏目行（标题 + 一行横滑海报）。
+  Widget _buildPortrait(BuildContext context, List<VodSection> sections) {
+    return ListView.builder(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
+      itemCount: sections.length,
+      itemBuilder: (context, index) {
+        final section = sections[index];
+        return VodFadeSlideIn(
+          index: index,
+          id: 'saved-section-${section.id}',
+          child: Padding(
+            padding: EdgeInsets.only(bottom: index == sections.length - 1 ? 0 : 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 4,
+                      height: 18,
+                      decoration: BoxDecoration(color: _PortraitColors.accent, borderRadius: BorderRadius.circular(2)),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        section.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 18, height: 1.2, fontWeight: FontWeight.w700, color: Colors.white),
+                      ),
+                    ),
+                    Text('${section.items.length}', style: const TextStyle(fontSize: 13, color: _PortraitColors.textSecondary)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cardWidth = (constraints.maxWidth - 16) / 3.15;
+                    return SizedBox(
+                      height: cardWidth * 1.5 + 40,
+                      // 栏目横滑优先；滑到头继续滑时 overscroll 交接给分页切源。
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          final scope = _PortraitPagerScope.of(context);
+                          if (scope != null && notification.depth == 0) {
+                            if (notification is OverscrollNotification) scope.onRowOverscroll(notification);
+                            if (notification is ScrollEndNotification) scope.onRowScrollEnd(notification);
+                          }
+                          return false;
+                        },
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: section.items.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, itemIndex) =>
+                              SizedBox(width: cardWidth, child: _card(context, section, itemIndex, portrait: true)),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 横屏/TV：与源首页同款大屏栏目行，卡片遥控可达。
+  Widget _buildLarge(BuildContext context, List<VodSection> sections) {
+    final form = vodFormOf(context);
+    final railHeight = form.isTv ? 316.0 : 248.0;
+    final cardWidth = form.isTv ? 172.0 : 140.0;
+    return ListView.builder(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      padding: const EdgeInsets.only(bottom: 24),
+      itemCount: sections.length,
+      itemBuilder: (context, index) {
+        final section = sections[index];
+        return VodFadeSlideIn(
+          index: index,
+          id: 'saved-section-${section.id}',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(form.pagePadding, 18, form.pagePadding, 12),
+                child: VodSectionHeader(title: section.title, count: section.items.length),
+              ),
+              SizedBox(
+                height: railHeight,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                  padding: EdgeInsets.symmetric(horizontal: form.pagePadding),
+                  itemCount: section.items.length,
+                  separatorBuilder: (_, _) => SizedBox(width: form.isTv ? 18 : 12),
+                  itemBuilder: (context, itemIndex) {
+                    VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.cover), cacheWidth: 420);
+                    return SizedBox(width: cardWidth, child: _card(context, section, itemIndex, portrait: false));
+                  },
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -2154,136 +2614,18 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
     }
   }
 
-  /// 「我的收藏」+「观看历史」本地栏目（有才显示，排在源栏目之前）。
-  ///
-  /// 位置设计：竖屏每页一个源、横屏/TV 切源重建，这里每个源的首页
-  /// 都在最前显示同一份本地栏目——数据一致、任何源下都够得着，
-  /// 不必先滑回第一个源；收藏/历史变化经 notifier 即时刷新各页。
-  List<VodSection> _localSections() {
-    final favorites = VodFavorites.all();
-    final history = PlaybackHistory.all();
-    return [
-      if (favorites.isNotEmpty)
-        VodSection(
-          id: '__favorites__',
-          title: '我的收藏',
-          items: [for (final e in favorites) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: e.sourceName)],
-        ),
-      if (history.isNotEmpty)
-        VodSection(
-          id: '__history__',
-          title: '观看历史',
-          items: [for (final e in history) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: _historySubtitle(e))],
-        ),
-    ];
-  }
-
-  String _historySubtitle(PlaybackHistoryEntry entry) {
-    final episode = entry.episodeLabel.isEmpty ? '' : '第 ${entry.episodeLabel} 集';
-    if (entry.finished) return [episode, '已看完'].where((e) => e.isNotEmpty).join(' · ');
-    if (entry.positionSec > 0) {
-      final at = '${entry.positionSec ~/ 60}:${(entry.positionSec % 60).toString().padLeft(2, '0')}';
-      return [episode, '看到 $at'].where((e) => e.isNotEmpty).join(' · ');
-    }
-    return episode.isEmpty ? entry.sourceName : episode;
-  }
-
-  bool _isLocalSection(VodSection section) => section.id == '__favorites__' || section.id == '__history__';
-
-  /// 本地栏目条目的原始记录（打开时要按源切换会话）。
-  ({String sourceId, String subscriptionUrl, double progress})? _localMeta(VodSection section, int index) {
-    if (section.id == '__favorites__') {
-      final all = VodFavorites.all();
-      if (index >= all.length) return null;
-      return (sourceId: all[index].sourceId, subscriptionUrl: all[index].subscriptionUrl, progress: 0.0);
-    }
-    if (section.id == '__history__') {
-      final all = PlaybackHistory.all();
-      if (index >= all.length) return null;
-      return (sourceId: all[index].sourceId, subscriptionUrl: '', progress: all[index].progress);
-    }
-    return null;
-  }
-
-  void _openItem(VodSection section, int index) {
-    final item = section.items[index];
-    final meta = _localMeta(section, index);
-    if (meta == null) {
-      openVodDetail(context, widget.session, item);
-    } else {
-      openSavedVodItem(
-        context,
-        currentSession: widget.session,
-        sourceId: meta.sourceId,
-        mediaId: item.id,
-        title: item.title,
-        cover: item.cover,
-        subscriptionUrl: meta.subscriptionUrl,
-      );
-    }
-  }
-
-  void _longPressItem(VodSection section, int index) {
-    final item = section.items[index];
-    final meta = _localMeta(section, index);
-    if (meta == null) {
-      showVodPosterMenu(context, session: widget.session, item: item);
-      return;
-    }
-    // 本地栏目长按：动作自带切源逻辑（条目可能属于其它源）。
-    final isFavorite = section.id == '__favorites__';
-    showVodPosterMenu(
-      context,
-      session: widget.session,
-      item: item,
-      actionsOverride: [
-        (
-          icon: Icons.play_arrow,
-          label: '立即播放',
-          action: () => playSavedVodItem(
-            context,
-            currentSession: widget.session,
-            sourceId: meta.sourceId,
-            mediaId: item.id,
-            title: item.title,
-            cover: item.cover,
-            subscriptionUrl: meta.subscriptionUrl,
-          ),
-        ),
-        (icon: Icons.info_outline, label: '查看详情', action: () => _openItem(section, index)),
-        (
-          icon: isFavorite ? Icons.favorite_border : Icons.delete_outline,
-          label: isFavorite ? '移除收藏' : '删除记录',
-          action: () async {
-            if (isFavorite) {
-              await VodFavorites.remove(meta.sourceId, item.id);
-            } else {
-              await PlaybackHistory.remove(meta.sourceId, item.id);
-            }
-            if (mounted) showVodToast(context, isFavorite ? '已移除收藏' : '已删除记录');
-          },
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    // 收藏/历史变化时重建本地栏目（详情页收藏、播放返回都即时反映）。
-    return ListenableBuilder(
-      listenable: Listenable.merge([VodFavorites.changes, PlaybackHistory.changes]),
-      builder: (context, _) {
-        final cached = _cached;
-        if (cached != null) return _withErrorBanner(_buildSections(cached));
-        return _AsyncBody<List<VodSection>>(
-          future: _future,
-          onRetry: _refresh,
-          skeletonRows: true,
-          builder: (sections) {
-            _cached = sections;
-            return _withErrorBanner(_buildSections(sections));
-          },
-        );
+    // 收藏/历史已移到收藏 Tab 页，源首页只展示源自己的栏目。
+    final cached = _cached;
+    if (cached != null) return _withErrorBanner(_buildSections(cached));
+    return _AsyncBody<List<VodSection>>(
+      future: _future,
+      onRetry: _refresh,
+      skeletonRows: true,
+      builder: (sections) {
+        _cached = sections;
+        return _withErrorBanner(_buildSections(sections));
       },
     );
   }
@@ -2301,16 +2643,15 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
 
   Widget _buildSections(List<VodSection> sections) {
     final form = vodFormOf(context);
-    final local = _localSections();
-    final visibleSections = [...local, ...sections.where((section) => section.items.isNotEmpty)];
+    final visibleSections = sections.where((section) => section.items.isNotEmpty).toList();
     if (visibleSections.isEmpty) {
       return VodEmptyState(icon: Icons.inbox_outlined, message: '暂无内容', actionLabel: '刷新', onAction: _refresh);
     }
     if (form.isPortrait) {
       return _buildPortraitSections(visibleSections);
     }
-    // 大屏单栏目（且无本地栏目）用海报网格铺满。
-    if (visibleSections.length == 1 && !_isLocalSection(visibleSections.first)) {
+    // 大屏单栏目用海报网格铺满。
+    if (visibleSections.length == 1) {
       return _PosterGrid(items: visibleSections.first.items, session: widget.session, onRefresh: _refresh);
     }
     final railHeight = form.isTv ? 316.0 : 248.0;
@@ -2349,9 +2690,8 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                         child: VodPosterCard(
                           item: section.items[itemIndex],
                           autofocus: form.usesRemoteFocus && index == 0 && itemIndex == 0,
-                          progress: _localMeta(section, itemIndex)?.progress ?? 0,
-                          onTap: () => _openItem(section, itemIndex),
-                          onLongPress: () => _longPressItem(section, itemIndex),
+                          onTap: () => openVodDetail(context, widget.session, section.items[itemIndex]),
+                          onLongPress: () => showVodPosterMenu(context, session: widget.session, item: section.items[itemIndex]),
                         ),
                       ),
                     );
@@ -2448,9 +2788,9 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                                     child: VodPosterCard(
                                       item: section.items[itemIndex],
                                       portraitHome: true,
-                                      progress: _localMeta(section, itemIndex)?.progress ?? 0,
-                                      onTap: () => _openItem(section, itemIndex),
-                                      onLongPress: () => _longPressItem(section, itemIndex),
+                                      onTap: () => openVodDetail(context, widget.session, section.items[itemIndex]),
+                                      onLongPress: () =>
+                                          showVodPosterMenu(context, session: widget.session, item: section.items[itemIndex]),
                                     ),
                                   ),
                                 );
@@ -2874,7 +3214,7 @@ class _SearchViewState extends State<_SearchView> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(999),
-                      borderSide: const BorderSide(color: VodColors.accent, width: 1.5),
+                      borderSide: BorderSide(color: VodColors.accent, width: 1.5),
                     ),
                   ),
                   textInputAction: TextInputAction.search,
@@ -3042,7 +3382,7 @@ class _LiveViewState extends State<_LiveView> {
                                   _channelLogo(page.items[index], 56, 40),
                                   const SizedBox(width: 14),
                                   Expanded(child: _channelTexts(page.items[index], form)),
-                                  const Icon(Icons.play_circle_outline, color: VodColors.accent),
+                                  Icon(Icons.play_circle_outline, color: VodColors.accent),
                                 ],
                               ),
                             ),
@@ -3058,7 +3398,7 @@ class _LiveViewState extends State<_LiveView> {
   }
 
   Widget _channelLogo(VodLiveChannel channel, double width, double height) {
-    if (channel.logo.isEmpty) return Icon(Icons.live_tv_outlined, size: height * 0.8, color: VodColors.textSecondary);
+    if (channel.logo.isEmpty) return VodOwlMark(size: height * 0.8, opacity: 0.85);
     return VodCoverImage(
       url: channel.logo,
       width: width,
@@ -3103,7 +3443,7 @@ class _LiveViewState extends State<_LiveView> {
               _channelLogo(channel, 52, 36),
               const SizedBox(width: 14),
               Expanded(child: _channelTexts(channel, VodForm.phonePortrait)),
-              const Icon(Icons.play_circle_outline, color: VodColors.accent),
+              Icon(Icons.play_circle_outline, color: VodColors.accent),
             ],
           ),
         ),

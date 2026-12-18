@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../entity/sub_scribe_model.dart';
+import '../util/app_theme.dart';
 import '../generated/l10n.dart';
 
 class FocusCard extends StatefulWidget {
@@ -48,7 +49,7 @@ class _FocusCardState extends State<FocusCard> {
     return Container(
       padding: const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
       decoration: BoxDecoration(
-        color: widget.active ? Colors.redAccent.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
+        color: widget.active ? AppTheme.bright.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(

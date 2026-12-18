@@ -3,6 +3,7 @@ import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../util/app_theme.dart';
 import '../util/font_util.dart';
 
 class ThemeProvider extends ChangeNotifier {
@@ -17,6 +18,7 @@ class ThemeProvider extends ChangeNotifier {
   int _prePlaySerialNum = 1;
   int _timeoutSwitchLine = 15;
   String? _remoteControlLink = '';
+  String _themeColorId = AppTheme.colors.first.id;
 
   bool get useLeftRightSelect => _useLeftRightSelect;
   bool get useAutoUpdate => _useAutoUpdate;
@@ -30,6 +32,8 @@ class ThemeProvider extends ChangeNotifier {
   int get timeoutSwitchLine => _timeoutSwitchLine;
   bool get isOpenRemoteControl => _remoteControlLink != null && _remoteControlLink!.isNotEmpty;
   String? get remoteControlLink => _remoteControlLink;
+  String get themeColorId => _themeColorId;
+  AppThemeColor get themeColor => AppTheme.byId(_themeColorId);
 
   ThemeProvider() {
     _useAutoUpdate = SpUtil.getBool('autoUpdate', defValue: false)!;
@@ -42,11 +46,22 @@ class ThemeProvider extends ChangeNotifier {
     _prePlaySerialNum = SpUtil.getInt('prePlaySerialNum', defValue: 1)!;
     _timeoutSwitchLine = SpUtil.getInt('timeoutSwitchLine', defValue: 15)!;
     _remoteControlLink = SpUtil.getString('remoteControlLink', defValue: '');
+    // 主题色构造即载入并同步静态色板，首帧就是用户选的颜色。
+    _themeColorId = AppTheme.byId(SpUtil.getString('themeColor', defValue: AppTheme.colors.first.id)).id;
+    AppTheme.apply(_themeColorId);
     if (_fontFamily != 'system') {
       FontUtil().loadFont(_fontUrl, _fontFamily);
     }
   }
 
+  void setThemeColor(String id) {
+    final color = AppTheme.byId(id);
+    if (color.id == _themeColorId) return;
+    SpUtil.putString('themeColor', color.id);
+    _themeColorId = color.id;
+    AppTheme.apply(color.id);
+    notifyListeners();
+  }
 
   void setFontFamily(String fontFamilyName, [String fontFullUrl = '']) {
     SpUtil.putString('appFontFamily', fontFamilyName);

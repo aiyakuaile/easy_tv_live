@@ -102,6 +102,73 @@ void main() {
     });
   });
 
+  group('选集网格布局估算', () {
+    // 竖屏详情：内容宽约 352（390 屏宽扣页面边距与角标留白），首选 5 列。
+    EpisodeGridLayout portrait(List<String> labels) =>
+        EpisodeGrid.resolve(labels: labels, availableWidth: 352, preferredColumns: 5, fontSize: 14, minCellHeight: 42);
+
+    test('短集名保持首选列数、单行、最小高度', () {
+      final layout = portrait([for (var i = 1; i <= 25; i++) '第$i集']);
+      expect(layout.columns, 5);
+      expect(layout.lines, 1);
+      expect(layout.cellHeight, 42);
+    });
+
+    test('第100集竖屏单行放得下（图标为角标不占文字宽度）', () {
+      final layout = portrait([for (var i = 1; i <= 120; i++) '第$i集']);
+      expect(layout.columns, 5);
+      expect(layout.lines, 1);
+    });
+
+    test('日期长集名竖屏换行 3 行完整显示，行高统一加高', () {
+      final layout = portrait([for (var i = 1; i <= 25; i++) '2026年12月${i.toString().padLeft(2, '0')}日']);
+      expect(layout.columns, 5);
+      expect(layout.lines, 3);
+      expect(layout.cellHeight, 64.5);
+    });
+
+    test('超长集名 3 行放不下时减少列数加宽按钮', () {
+      final layout = portrait(['2026年12月18日第25期特别节目完整版']);
+      expect(layout.columns, 3);
+      expect(layout.lines, 3);
+    });
+
+    test('极端超长集名最少列数 + 3 行封顶省略', () {
+      final layout = portrait(['这是一个极端超长的集名用来验证三行封顶省略不会无限加高网格']);
+      expect(layout.columns, 3);
+      expect(layout.lines, EpisodeGrid.maxLines);
+      expect(layout.cellHeight, 64.5);
+    });
+
+    test('安卓 TV 详情宽格日期集名单行、更长集名 2 行', () {
+      EpisodeGridLayout tv(List<String> labels) => EpisodeGrid.resolve(
+        labels: labels,
+        availableWidth: 1554,
+        preferredColumns: 10,
+        fontSize: 17,
+        minCellHeight: 60,
+        verticalPadding: 16,
+      );
+      expect(tv(['2026年12月18日']).lines, 1);
+      expect(tv(['2026年12月18日']).columns, 10);
+      final twoLines = tv(['2026年12月18日星期五']);
+      expect(twoLines.lines, 2);
+      expect(twoLines.cellHeight, 60);
+    });
+
+    test('空集名列表回退首选列数与最小高度', () {
+      final layout = portrait(const []);
+      expect(layout.columns, 5);
+      expect(layout.lines, 1);
+      expect(layout.cellHeight, 42);
+    });
+
+    test('集名宽度估算：中文 1em、数字 0.6em', () {
+      expect(EpisodeGrid.estimateLabelWidth('第1集', 14), closeTo(36.4, 0.001));
+      expect(EpisodeGrid.estimateLabelWidth('2026', 10), closeTo(24, 0.001));
+    });
+  });
+
   group('搜索历史纯逻辑', () {
     test('merge 去重、置顶、去空白、截断', () {
       var history = VodSearchHistory.merge(const [], ' 庆余年 ');

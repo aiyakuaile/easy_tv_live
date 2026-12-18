@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/tv/html_string.dart';
 import 'package:easy_tv_live/util/date_util.dart';
 import 'package:easy_tv_live/util/device_sync_util.dart';
@@ -410,7 +411,7 @@ class _SubScribePageState extends State<SubScribePage> {
     return Container(
       padding: const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
       decoration: BoxDecoration(
-        color: active ? Colors.redAccent.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
+        color: active ? AppTheme.bright.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -422,7 +423,7 @@ class _SubScribePageState extends State<SubScribePage> {
               Container(
                 margin: const EdgeInsets.only(right: 10),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(4)),
+                decoration: BoxDecoration(color: AppTheme.bright, borderRadius: BorderRadius.circular(4)),
                 child: const Text('影视', style: TextStyle(color: Colors.white, fontSize: 12)),
               ),
               Expanded(
@@ -502,6 +503,7 @@ class _SubScribePageState extends State<SubScribePage> {
                           title: Row(
                             children: [
                               Expanded(child: Text(source.name, overflow: TextOverflow.ellipsis)),
+                              // 成人徽标是警示语义色，保留红不跟随主题。
                               if (source.mature)
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

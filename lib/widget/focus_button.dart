@@ -1,6 +1,8 @@
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../util/app_theme.dart';
+
 /// 基于 dpad 的胶囊按钮：遥控确认键 / 回车 / 空格 / 手柄 A / 点击都能触发，
 /// 焦点由 dpad 统一导航（beam 遍历 + 区域记忆），不再手写按键监听。
 class FocusButton extends StatelessWidget {
@@ -35,7 +37,7 @@ class FocusButton extends StatelessWidget {
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOutCubic,
           child: PhysicalModel(
-            shadowColor: focused ? Colors.redAccent : Colors.transparent,
+            shadowColor: focused ? AppTheme.accent : Colors.transparent,
             elevation: focused ? 30 : 0,
             color: Colors.transparent,
             shape: BoxShape.rectangle,
@@ -64,17 +66,17 @@ class FocusButton extends StatelessWidget {
 
   Color _backgroundColor(bool focused) {
     if (selected) return Colors.transparent;
-    if (focused) return Colors.redAccent;
+    if (focused) return AppTheme.bright;
     return const Color(0xFF393B40);
   }
 
   Color _borderColor() {
-    if (selected) return Colors.redAccent;
+    if (selected) return AppTheme.accent;
     return const Color(0xFF393B40);
   }
 
   Color _textColor(bool focused) {
-    if (selected) return Colors.redAccent;
+    if (selected) return AppTheme.accent;
     if (focused) return Colors.white;
     return Colors.white54;
   }

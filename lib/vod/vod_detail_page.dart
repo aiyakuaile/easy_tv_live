@@ -214,7 +214,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
       builder: (context, snapshot) {
         // 已有详情时（重试中/重试失败）保留内容，不闪骨架不白屏。
         if (snapshot.connectionState == ConnectionState.waiting && _cachedDetail == null) {
-          return _withPortraitBack(form, const VodSkeleton(sectionRows: true));
+          // 详情专属骨架（backdrop/标题/播放钮/简介/选集结构），不用列表骨架。
+          return _withPortraitBack(form, _VodDetailSkeleton(item: widget.item, form: form));
         }
         if (snapshot.hasError && _cachedDetail == null) {
           return _withPortraitBack(form, VodErrorState(title: '详情加载失败', error: snapshot.error, onRetry: () => setState(_loadDetail)));
@@ -340,7 +341,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
                           child: FilledButton.icon(
                             onPressed: () => _play(detail, _currentEpisodeIndex),
                             style: FilledButton.styleFrom(
-                              backgroundColor: VodColors.accent,
+                              backgroundColor: VodColors.brandRedBright,
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(vertical: 15),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -441,7 +442,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
           Wrap(
             spacing: 8,
             runSpacing: 6,
-            children: [for (final tag in detail.tags.take(8)) Text('#$tag', style: const TextStyle(fontSize: 13, color: VodColors.accent))],
+            children: [for (final tag in detail.tags.take(8)) Text('#$tag', style: TextStyle(fontSize: 13, color: VodColors.accent))],
           ),
         ],
       ],
@@ -688,7 +689,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
         if (form.isPortrait && detail.description.length > 90)
           TextButton(
             onPressed: () => setState(() => _descriptionExpanded = !_descriptionExpanded),
-            child: Text(_descriptionExpanded ? '收起' : '展开全部', style: const TextStyle(color: VodColors.accent)),
+            child: Text(_descriptionExpanded ? '收起' : '展开全部', style: TextStyle(color: VodColors.accent)),
           ),
       ],
       if (detail.people.isNotEmpty) ...[
@@ -809,6 +810,32 @@ class _VodDetailPageState extends State<VodDetailPage> {
     ];
   }
 
+  /// 选集按钮右上角标：当前集白底红播放图标，锁定集深底锁图标。
+  /// 角标探出按钮边角，不占文字宽度，长集名换行不受挤压；
+  /// 安卓 TV 焦点框仍贴合按钮本体，角标骑在框角上不影响焦点移动。
+  Widget _episodeBadge({required bool locked, required bool isTv}) {
+    final size = isTv ? 20.0 : 18.0;
+    return Positioned(
+      top: -5,
+      right: -5,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: locked ? const Color(0xFF2A3038) : Colors.white,
+          shape: BoxShape.circle,
+          border: locked ? Border.all(color: VodColors.divider) : null,
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4, offset: const Offset(0, 1))],
+        ),
+        child: Icon(
+          locked ? Icons.lock_outline : Icons.play_arrow,
+          size: isTv ? 13 : 12,
+          color: locked ? VodColors.textSecondary : VodColors.accent,
+        ),
+      ),
+    );
+  }
+
   /// 选集网格；分集带季号时按季分组显示。
   List<Widget> _episodeGroups(VodDetail detail, VodPlaylist playlist, VodForm form) {
     final columns = switch (form) {
@@ -817,62 +844,77 @@ class _VodDetailPageState extends State<VodDetailPage> {
       VodForm.tv => 10,
     };
     Widget grid(List<(int, VodEpisode)> entries) {
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          childAspectRatio: 1.7,
-        ),
-        itemCount: entries.length,
-        itemBuilder: (context, i) {
-          final (index, episode) = entries[i];
-          final current = index == _currentEpisodeIndex;
-          return VodFocusShell(
-            radius: 10,
-            onTap: episode.locked ? null : () => _play(detail, index),
-            child: AnimatedScale(
-              scale: current ? 1.04 : 1.0,
-              duration: VodMotion.duration(context, VodMotion.normal),
-              curve: VodMotion.curve,
-              child: AnimatedContainer(
-                duration: VodMotion.duration(context, VodMotion.normal),
-                curve: VodMotion.curve,
-                alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: BoxDecoration(
-                  color: current ? VodColors.accent : VodColors.surfaceHigh,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.transparent),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
+      final fontSize = form.isTv ? 17.0 : 14.0;
+      // 按本组最长集名定列数/行数/统一行高：长集名（如日期命名）
+      // 换行完整显示，不再单行省略成一排「2026…」分不清；
+      // 短集名保持首选列数与最小高度，居中不显得空。
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final layout = EpisodeGrid.resolve(
+            labels: [for (final (_, episode) in entries) episode.label],
+            // 扣掉网格右内边距（给当前/锁定角标留出不被裁切的空间）。
+            availableWidth: constraints.maxWidth - 6,
+            preferredColumns: columns,
+            fontSize: MediaQuery.textScalerOf(context).scale(fontSize),
+            minCellHeight: form.isTv ? 60 : 42,
+            verticalPadding: form.isTv ? 16 : 12,
+          );
+          return GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            // 角标探出按钮右上角，顶部/右侧留边距避免被网格裁切。
+            padding: const EdgeInsets.only(top: 6, right: 6),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: layout.columns,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              mainAxisExtent: layout.cellHeight,
+            ),
+            itemCount: entries.length,
+            itemBuilder: (context, i) {
+              final (index, episode) = entries[i];
+              final current = index == _currentEpisodeIndex;
+              return VodFocusShell(
+                radius: 10,
+                onTap: episode.locked ? null : () => _play(detail, index),
+                child: Stack(
+                  clipBehavior: Clip.none,
                   children: [
-                    if (episode.locked) const Icon(Icons.lock_outline, size: 14, color: VodColors.textSecondary),
-                    if (current && !episode.locked) const Icon(Icons.play_arrow, size: 16, color: Colors.white),
-                    Flexible(
-                      child: Text(
-                        episode.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: form.isTv ? 17 : 14,
-                          fontWeight: current ? FontWeight.w700 : FontWeight.normal,
-                          color: episode.locked
-                              ? VodColors.textSecondary.withValues(alpha: 0.8)
-                              : current
-                              ? Colors.white
-                              : VodColors.textPrimary,
+                    Positioned.fill(
+                      child: AnimatedContainer(
+                        duration: VodMotion.duration(context, VodMotion.normal),
+                        curve: VodMotion.curve,
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: current ? VodColors.brandRedBright : VodColors.surfaceHigh,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.transparent),
+                        ),
+                        child: Text(
+                          episode.label,
+                          maxLines: layout.lines,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: fontSize,
+                            height: EpisodeGrid.lineHeightFactor,
+                            fontWeight: current ? FontWeight.w700 : FontWeight.normal,
+                            color: episode.locked
+                                ? VodColors.textSecondary.withValues(alpha: 0.8)
+                                : current
+                                ? Colors.white
+                                : VodColors.textPrimary,
+                          ),
                         ),
                       ),
                     ),
+                    // 播放/锁定图标做右上角标，不占文字宽度、不挤压集名。
+                    if (episode.locked || current) _episodeBadge(locked: episode.locked, isTv: form.isTv),
                   ],
                 ),
-              ),
-            ),
+              );
+            },
           );
         },
       );
@@ -932,5 +974,449 @@ class _VodDetailPageState extends State<VodDetailPage> {
       const SizedBox(height: 12),
       grid(entriesOf(EpisodeGroups.indicesInGroup(ranges[selectedGroup], descending: _episodeDescending))),
     ];
+  }
+}
+
+/// 详情页专属加载骨架：按详情真实结构占位，与影视列表骨架明显区分。
+/// 竖屏沉浸式——backdrop 大图区（用条目已知的横版图/封面打底，
+/// 没有图时品牌暖色渐变 + 猫头鹰水印）、标题/元信息行、播放按钮、
+/// 简介行、选集网格；横屏/安卓 TV——左海报右信息，backdrop 全幅打底。
+/// 占位块呼吸明暗（相位错开成波浪）+ 大图区微光扫过；
+/// 系统「减少动画」时静态呈现，不转圈、不闪烁。
+/// 配色走品牌深色 + 主题色（brandRed/brandRedBright 跟随设置，cream 不变）。
+class _VodDetailSkeleton extends StatefulWidget {
+  final VodItem item;
+  final VodForm form;
+  const _VodDetailSkeleton({required this.item, required this.form});
+
+  @override
+  State<_VodDetailSkeleton> createState() => _VodDetailSkeletonState();
+}
+
+class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (VodMotion.reduced(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  bool get _reduced => VodMotion.reduced(context);
+  VodForm get _form => widget.form;
+
+  /// 呼吸占位块：透明度随相位错开起伏；[warm] 为带主题色暖意的块，
+  /// [accent] 为播放钮/当前集这类主题色块。
+  Widget _block({
+    double? width,
+    double? height,
+    double radius = 6,
+    double phase = 0,
+    bool warm = false,
+    bool accent = false,
+    Widget? child,
+  }) {
+    final base = accent
+        ? VodColors.brandRed
+        : warm
+        ? Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.18), VodColors.surface)
+        : VodColors.surfaceHigh;
+    final block = Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: base,
+        borderRadius: BorderRadius.circular(radius),
+        border: accent ? Border.all(color: VodColors.brandRedBright.withValues(alpha: 0.45)) : null,
+      ),
+      alignment: Alignment.center,
+      child: child,
+    );
+    if (_reduced) return Opacity(opacity: 0.75, child: block);
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        // 三角波呼吸，相位错开让相邻块依次明暗，不整片同闪。
+        final t = (_controller.value + phase) % 1.0;
+        final wave = t < 0.5 ? t * 2 : (1 - t) * 2;
+        return Opacity(opacity: 0.5 + wave * 0.45, child: child);
+      },
+      child: block,
+    );
+  }
+
+  /// 大图区微光：一道奶白斜光缓慢扫过 backdrop/海报。
+  Widget _shimmer() {
+    if (_reduced) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final s = _controller.value * 1.7 - 0.35;
+        final a = s.clamp(0.0, 1.0);
+        final b = (s + 0.18).clamp(a, 1.0);
+        final c = (s + 0.36).clamp(b, 1.0);
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Colors.transparent, VodColors.cream.withValues(alpha: 0.07), Colors.transparent],
+              stops: [a, b, c],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// backdrop 大图：条目已知图打底 + 底部渐变融入背景；
+  /// 无图时品牌暖色渐变 + 猫头鹰水印居中。
+  Widget _backdrop({required String url, int cacheWidth = 1080}) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (url.isNotEmpty)
+          VodCoverImage(url: url, cacheWidth: cacheWidth, fallbackText: widget.item.title)
+        else ...[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.28), VodColors.background),
+                  Color.alphaBlend(VodColors.brandRed.withValues(alpha: 0.12), VodColors.background),
+                  VodColors.background,
+                ],
+              ),
+            ),
+          ),
+          Center(child: VodOwlMark(size: _form.isTv ? 96 : 72, opacity: 0.2)),
+        ],
+        Positioned.fill(child: _shimmer()),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x66000000), Colors.transparent, VodColors.background],
+              stops: [0, 0.4, 1],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 分区标题骨架：主题色竖条 + 标题条（与真实 VodSectionHeader 同形）。
+  Widget _sectionHeader(double phase) {
+    return Row(
+      children: [
+        Container(
+          width: 4,
+          height: _form.isTv ? 24 : 18,
+          decoration: BoxDecoration(color: VodColors.brandRedBright, borderRadius: BorderRadius.circular(2)),
+        ),
+        const SizedBox(width: 10),
+        _block(width: _form.isTv ? 92 : 72, height: _form.isTv ? 20 : 16, radius: 4, phase: phase),
+      ],
+    );
+  }
+
+  /// 标题（条目已知则直接显示真实标题，加载完不跳变）+ 元信息/标签行。
+  List<Widget> _titleMeta({required double titleSize}) {
+    final title = widget.item.title.trim();
+    return [
+      if (title.isNotEmpty)
+        Text(
+          title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: titleSize, fontWeight: FontWeight.w800, height: 1.2, color: VodColors.cream),
+        )
+      else
+        FractionallySizedBox(
+          alignment: Alignment.centerLeft,
+          widthFactor: 0.62,
+          child: _block(height: titleSize, radius: 6),
+        ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          // 评分胶囊（主题色描边）+ 年份/地区/类型条
+          _block(
+            width: 62,
+            height: 22,
+            radius: 6,
+            phase: 0.1,
+            warm: true,
+            child: Icon(Icons.star, size: 13, color: VodColors.brandRedBright.withValues(alpha: 0.8)),
+          ),
+          const SizedBox(width: 10),
+          _block(width: 44, height: 14, radius: 4, phase: 0.15),
+          const SizedBox(width: 10),
+          _block(width: 56, height: 14, radius: 4, phase: 0.2),
+          const SizedBox(width: 10),
+          _block(width: 72, height: 14, radius: 4, phase: 0.25),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            _block(width: 54.0 + i * 14, height: 20, radius: 10, phase: 0.2 + i * 0.07, warm: true),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  /// 简介行骨架：三行长短不一的文字条。
+  List<Widget> _description() {
+    return [
+      _sectionHeader(0.3),
+      const SizedBox(height: 12),
+      for (final (i, factor) in const [(0, 1.0), (1, 0.94), (2, 0.58)]) ...[
+        if (i > 0) const SizedBox(height: 8),
+        FractionallySizedBox(
+          alignment: Alignment.centerLeft,
+          widthFactor: factor,
+          child: _block(height: _form.isTv ? 16 : 14, radius: 4, phase: 0.35 + i * 0.07),
+        ),
+      ],
+    ];
+  }
+
+  /// 选集网格骨架：列数/格高与真实选集一致（短集名最小高度），
+  /// 第一格红色提示当前集位置，其余深色块带居中集名条。
+  List<Widget> _episodes() {
+    final columns = switch (_form) {
+      VodForm.phonePortrait => 5,
+      VodForm.phoneLandscape => 8,
+      VodForm.tv => 10,
+    };
+    return [
+      _sectionHeader(0.5),
+      const SizedBox(height: 12),
+      GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          mainAxisExtent: _form.isTv ? 60 : 42,
+        ),
+        itemCount: columns * 2,
+        itemBuilder: (context, index) => _block(
+          radius: 10,
+          phase: 0.55 + (index % columns) * 0.05,
+          accent: index == 0,
+          warm: index != 0,
+          child: FractionallySizedBox(
+            widthFactor: 0.42,
+            child: Container(
+              height: 10,
+              decoration: BoxDecoration(
+                color: (index == 0 ? VodColors.cream : VodColors.textSecondary).withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(5),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildPortrait() {
+    final width = MediaQuery.sizeOf(context).width;
+    // 与真实竖屏详情同一大图高度，加载完布局不跳。
+    final headerHeight = (width * 0.98).clamp(300.0, 440.0);
+    final backdrop = widget.item.backdrop.isNotEmpty ? widget.item.backdrop : widget.item.cover;
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.only(bottom: 32 + MediaQuery.viewPaddingOf(context).bottom),
+      children: [
+        SizedBox(
+          height: headerHeight,
+          child: _backdrop(url: backdrop),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ..._titleMeta(titleSize: 30),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: _block(
+                      height: 52,
+                      radius: 12,
+                      accent: true,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.play_arrow, size: 24, color: VodColors.cream.withValues(alpha: 0.9)),
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 76,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: VodColors.cream.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  _block(
+                    width: 96,
+                    height: 52,
+                    radius: 12,
+                    phase: 0.12,
+                    child: Icon(Icons.favorite_border, size: 22, color: VodColors.textSecondary.withValues(alpha: 0.7)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              ..._description(),
+              const SizedBox(height: 24),
+              ..._episodes(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLarge() {
+    final backdrop = widget.item.backdrop.isNotEmpty ? widget.item.backdrop : widget.item.cover;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // backdrop 全幅打底 + 左深右浅渐变，与真实横屏/TV 详情一致。
+        _backdrop(url: backdrop, cacheWidth: 1600),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Color(0xE60B0D10), Color(0x800B0D10)],
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            _form.pagePadding + MediaQuery.viewPaddingOf(context).left,
+            (_form.isTv ? 36 : 20) + MediaQuery.viewPaddingOf(context).top,
+            _form.pagePadding + MediaQuery.viewPaddingOf(context).right,
+            24 + MediaQuery.viewPaddingOf(context).bottom,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _block(
+                    width: 84,
+                    height: _form.isTv ? 44 : 38,
+                    radius: 22,
+                    child: Icon(Icons.arrow_back, size: 18, color: VodColors.cream.withValues(alpha: 0.75)),
+                  ),
+                  const SizedBox(height: 20),
+                  // 左海报：条目封面打底，无图时猫头鹰水印块。
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: SizedBox(
+                      width: _form.isTv ? 220 : 160,
+                      height: _form.isTv ? 312 : 227,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (widget.item.cover.isNotEmpty)
+                            VodCoverImage(url: widget.item.cover, cacheWidth: 480, fallbackText: widget.item.title)
+                          else
+                            _block(radius: 14, warm: true, child: const VodOwlMark(size: 64, opacity: 0.22)),
+                          Positioned.fill(child: _shimmer()),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(width: _form.isTv ? 44 : 28),
+              Expanded(
+                child: ListView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 16),
+                  children: [
+                    ..._titleMeta(titleSize: _form.isTv ? 38 : 28),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        _block(
+                          width: _form.isTv ? 196 : 168,
+                          height: _form.isTv ? 52 : 44,
+                          radius: 26,
+                          accent: true,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.play_arrow, size: 22, color: VodColors.cream.withValues(alpha: 0.9)),
+                              const SizedBox(width: 8),
+                              Container(
+                                width: 72,
+                                height: 14,
+                                decoration: BoxDecoration(
+                                  color: VodColors.cream.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        _block(
+                          width: _form.isTv ? 128 : 112,
+                          height: _form.isTv ? 52 : 44,
+                          radius: 26,
+                          phase: 0.12,
+                          child: Icon(Icons.favorite_border, size: 20, color: VodColors.textSecondary.withValues(alpha: 0.7)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    ..._description(),
+                    const SizedBox(height: 24),
+                    ..._episodes(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(label: '详情加载中', child: _form.isPortrait ? _buildPortrait() : _buildLarge());
   }
 }

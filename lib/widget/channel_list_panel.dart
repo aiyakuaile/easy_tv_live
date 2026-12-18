@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dpad/dpad.dart';
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
+import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/date_util.dart';
 import 'package:easy_tv_live/util/epg_util.dart';
 import 'package:flutter/services.dart';
@@ -236,9 +237,9 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           gradient: state.focused
-                              ? LinearGradient(colors: [Colors.green.withValues(alpha: 0.7), Colors.green.withValues(alpha: 0.25)])
+                              ? LinearGradient(colors: [AppTheme.bright.withValues(alpha: 0.7), AppTheme.bright.withValues(alpha: 0.25)])
                               : isPlayingGroup
-                              ? LinearGradient(colors: [Colors.red.withValues(alpha: 0.6), Colors.red.withValues(alpha: 0.3)])
+                              ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.6), AppTheme.accent.withValues(alpha: 0.3)])
                               : null,
                         ),
                         child: Text(
@@ -246,7 +247,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: state.focused ? Colors.white : (isPlayingGroup ? Colors.red : Colors.white),
+                            color: state.focused ? Colors.white : (isPlayingGroup ? AppTheme.accent : Colors.white),
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -292,9 +293,11 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                               padding: const EdgeInsets.symmetric(horizontal: 20),
                               decoration: BoxDecoration(
                                 gradient: state.focused
-                                    ? LinearGradient(colors: [Colors.green.withValues(alpha: 0.7), Colors.green.withValues(alpha: 0.15)])
+                                    ? LinearGradient(
+                                        colors: [AppTheme.bright.withValues(alpha: 0.7), AppTheme.bright.withValues(alpha: 0.15)],
+                                      )
                                     : isPlaying
-                                    ? LinearGradient(colors: [Colors.red.withValues(alpha: 0.3), Colors.transparent])
+                                    ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.3), Colors.transparent])
                                     : null,
                               ),
                               child: Row(
@@ -305,12 +308,12 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        color: state.focused ? Colors.white : (isPlaying ? Colors.red : Colors.white),
+                                        color: state.focused ? Colors.white : (isPlaying ? AppTheme.accent : Colors.white),
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
                                   ),
-                                  if (isPlaying) SpinKitWave(size: 20, color: Colors.red.withValues(alpha: 0.8)),
+                                  if (isPlaying) SpinKitWave(size: 20, color: AppTheme.accent.withValues(alpha: 0.8)),
                                 ],
                               ),
                             );
@@ -351,17 +354,13 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                               highlight: DpadHighlight.none,
                               onSelect: null,
                               builder: (context, state, child) {
-                                final color = state.focused
-                                    ? Colors.greenAccent
-                                    : isCurrent
-                                    ? Colors.redAccent
-                                    : Colors.white;
+                                final color = state.focused || isCurrent ? AppTheme.accent : Colors.white;
                                 return Container(
                                   key: isCurrent ? _epgCurrentKey : null,
                                   constraints: const BoxConstraints(minHeight: 40),
                                   padding: const EdgeInsets.all(10),
                                   alignment: Alignment.centerLeft,
-                                  color: state.focused ? Colors.green.withValues(alpha: 0.25) : null,
+                                  color: state.focused ? AppTheme.accent.withValues(alpha: 0.25) : null,
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     crossAxisAlignment: CrossAxisAlignment.start,

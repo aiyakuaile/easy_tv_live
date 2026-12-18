@@ -8,6 +8,7 @@ import 'package:easy_tv_live/setting/reward_page.dart';
 import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
+import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
@@ -68,9 +69,11 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<ThemeProvider, ({String fontFamily, double textScaleFactor})>(
+    // 主题色 id 进 Selector：切换时 MaterialApp + dpad 主题重建，
+    // 整棵树重绘，所有读 AppTheme/VodColors 的地方即时跟随。
+    return Selector<ThemeProvider, ({String fontFamily, double textScaleFactor, String themeColorId})>(
       selector: (_, provider) =>
-          (fontFamily: provider.fontFamily, textScaleFactor: provider.textScaleFactor),
+          (fontFamily: provider.fontFamily, textScaleFactor: provider.textScaleFactor, themeColorId: provider.themeColorId),
       builder: (context, data, child) {
         String? fontFamily = data.fontFamily;
         if (fontFamily == 'system') {
@@ -81,7 +84,7 @@ class MyApp extends StatelessWidget {
           theme: ThemeData(
             brightness: Brightness.dark,
             fontFamily: fontFamily,
-            colorScheme: ColorScheme.fromSeed(seedColor: Colors.redAccent, brightness: Brightness.dark),
+            colorScheme: ColorScheme.fromSeed(seedColor: AppTheme.accent, brightness: Brightness.dark),
             scaffoldBackgroundColor: Colors.black,
             appBarTheme: const AppBarTheme(
               backgroundColor: Colors.black,
@@ -118,22 +121,20 @@ class MyApp extends StatelessWidget {
             return const Locale('en', 'US');
           },
           debugShowCheckedModeBanner: false,
-          home: Platform.isWindows || Platform.isLinux
-              ? DragToResizeArea(child: DragToMoveArea(child: HomePage()))
-              : const HomePage(),
+          home: Platform.isWindows || Platform.isLinux ? DragToResizeArea(child: DragToMoveArea(child: HomePage())) : const HomePage(),
           builder: (context, child) {
             // dpad 全局遥控焦点导航：包住 Navigator，路由/dialog/sheet 都覆盖。
-            // 效果色显式给红（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
+            // 效果色显式给主题色（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
             return Dpad(
               keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
-              theme: const DpadThemeData(
+              theme: DpadThemeData(
                 effects: [
-                  DpadScaleEffect(scale: 1.05),
-                  DpadBorderEffect(color: Colors.redAccent, width: 2.5, borderRadius: BorderRadius.all(Radius.circular(8))),
+                  const DpadScaleEffect(scale: 1.05),
+                  DpadBorderEffect(color: AppTheme.accent, width: 2.5, borderRadius: const BorderRadius.all(Radius.circular(8))),
                 ],
                 scrollPadding: 24,
                 // 遥控焦点滚动平滑跟随，不瞬间跳过去。
-                scrollDuration: Duration(milliseconds: 300),
+                scrollDuration: const Duration(milliseconds: 300),
                 scrollCurve: Curves.easeOutCubic,
               ),
               debugOverlay: kDebugMode,
