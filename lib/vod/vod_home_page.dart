@@ -1326,12 +1326,17 @@ class _PortraitPagerState extends State<_PortraitPager> {
 
   bool get _swipeEnabled => _currentEntry != _VodEntry.live;
 
-  /// 点 Tab 跨页直接切过去，不播滚动动画（跨多页时滚过中间页很晃）；
+  /// 点 Tab：只有跨 Tab（跳过至少一个，距离>1）才直接切，不播滚动动画
+  /// （跨多页时滚过中间页很晃）；相邻 Tab 保留滑动动画。
   /// 手指滑动切源的跟手/吸附动画、Tab 栏居中滚动动画都保留。
   void _goToPage(int page) {
     if (page == _currentPage || page < 0 || page > widget.sources.length) return;
     if (!_pageController.hasClients) return;
-    _pageController.jumpToPage(page);
+    if ((page - _currentPage).abs() > 1) {
+      _pageController.jumpToPage(page);
+    } else {
+      _pageController.animateToPage(page, duration: VodMotion.duration(context, VodMotion.normal), curve: VodMotion.curve);
+    }
   }
 
   void _onPageChanged(int page) {
