@@ -326,8 +326,9 @@ class _SubScribePageState extends State<SubScribePage> {
           ),
         Flexible(
           // 按实际可用宽度分栏（内嵌右栏时不是整屏宽）：够宽且 TV/桌面
-          // 才显示右侧扫码/同步区；否则列表占满。横屏订阅条目一行两条，
-          // 右侧区收窄定宽给列表留两列宽度；竖屏一行一条、原 45% 分栏。
+          // 才显示右侧扫码/同步区；否则列表占满。横屏订阅条目按列表
+          // 实际可用宽度适配 1/2/3 列（见 _subscriptionColumns），
+          // 右侧区收窄定宽给列表留宽度；竖屏一行一条、原 45% 分栏。
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = MediaQuery.sizeOf(context);
@@ -338,11 +339,13 @@ class _SubScribePageState extends State<SubScribePage> {
                   : landscape
                   ? constraints.maxWidth - (constraints.maxWidth * 0.36).clamp(240.0, 320.0) - 1
                   : constraints.maxWidth * 0.45;
+              // 列表内边距占掉的宽度不算可用宽度（内嵌时边距由设置页给）。
+              final columns = landscape ? _subscriptionColumns(listWidth - (widget.embedded ? 0 : 24)) : 1;
               return Row(
                 children: [
                   SizedBox(
                     width: listWidth,
-                    child: _buildSubscriptionList(twoColumns: landscape),
+                    child: _buildSubscriptionList(columns: columns),
                   ),
                   if (showSidePanel) const VerticalDivider(width: 1, thickness: 1, color: SettingPaneStyle.dividerColor),
                   if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
@@ -432,7 +435,7 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   /// 本页按钮统一样式：文字跟随当前主题色，与设置页一致，
-  /// 不固定红色或其它杂色；紧凑时收内边距适配两列窄卡片。
+  /// 不固定红色或其它杂色；紧凑时收内边距适配多列窄卡片。
   ButtonStyle _buttonStyle({bool compact = false, bool emphasized = false}) {
     return TextButton.styleFrom(
       foregroundColor: AppTheme.accent,
@@ -449,12 +452,19 @@ class _SubScribePageState extends State<SubScribePage> {
     );
   }
 
-  /// 订阅条目列表：竖屏一行一条；横屏一行两条（两列等宽、同行等高，
-  /// 卡片紧凑排版）。遥控焦点按几何位置在两列间左右/上下移动，
-  /// 卡片内按钮即焦点落点，与单列时一致。
-  Widget _buildSubscriptionList({required bool twoColumns}) {
+  /// 横屏列数按列表实际可用宽度适配：卡片最小宽度约 232（图标徽标 +
+  /// 标题 + 按钮区再窄就挤，按钮可换行兜底），列间距 10。
+  /// 小屏（<474）1 列、中屏（474–715）2 列、大屏（≥716）3 列。
+  static int _subscriptionColumns(double availableWidth) {
+    return ((availableWidth + 10) ~/ 242).clamp(1, 3);
+  }
+
+  /// 订阅条目列表：竖屏一行一条；横屏按可用宽度 1/2/3 列（多列时
+  /// 等宽、同行等高，卡片紧凑排版）。遥控焦点按几何位置在列间
+  /// 左右/上下移动，卡片内按钮即焦点落点，与单列时一致。
+  Widget _buildSubscriptionList({required int columns}) {
     final itemCount = _m3uList.length + _vodSubscriptions.length;
-    if (!twoColumns) {
+    if (columns <= 1) {
       return ListView.separated(
         padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(12),
         controller: _scrollController,
@@ -467,21 +477,24 @@ class _SubScribePageState extends State<SubScribePage> {
       padding: widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(12),
       controller: _scrollController,
       itemBuilder: (context, row) {
-        final first = row * 2;
-        final second = first + 1;
         return IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: _buildSubscriptionItem(first, compact: true)),
-              const SizedBox(width: 10),
-              Expanded(child: second < itemCount ? _buildSubscriptionItem(second, compact: true) : const SizedBox.shrink()),
+              for (var column = 0; column < columns; column++) ...[
+                if (column > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: row * columns + column < itemCount
+                      ? _buildSubscriptionItem(row * columns + column, compact: true)
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ],
           ),
         );
       },
       separatorBuilder: (context, index) => const SizedBox(height: 10),
-      itemCount: (itemCount + 1) ~/ 2,
+      itemCount: (itemCount + columns - 1) ~/ columns,
     );
   }
 

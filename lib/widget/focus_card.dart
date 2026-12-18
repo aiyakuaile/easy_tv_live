@@ -16,7 +16,7 @@ class FocusCard extends StatefulWidget {
   /// 影视激活时，直播默认源的 selected 会保留，但它不是“使用中”。
   final bool active;
 
-  /// 横屏两列时的紧凑排版：内边距/字号收紧，标题与时间单行省略，
+  /// 横屏多列时的紧凑排版：内边距/字号收紧，标题与时间单行省略，
   /// 按钮紧凑排布，窄卡片不溢出。竖屏单列保持原样。
   final bool compact;
 
@@ -88,7 +88,7 @@ class _FocusCardState extends State<FocusCard> {
         border: Border.all(color: widget.active ? AppTheme.accent.withValues(alpha: 0.55) : Colors.transparent),
       ),
       child: Column(
-        // 紧凑（两列同行等高）时撑满高度，按钮靠 Spacer 底对齐。
+        // 紧凑（多列同行等高）时撑满高度，按钮靠 Spacer 底对齐。
         mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
