@@ -1974,6 +1974,26 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
+  /// 下一集按钮是否显示：多集且后面还有可播集才显示，最后一集
+  /// （含后面只剩锁定集）直接隐藏，不留禁用态占位。
+  bool get _showNextEpisodeButton => !widget.isLive && widget.episodes.length > 1 && _nextEpisodeIndex != null;
+
+  /// 下一集按钮：放底栏右侧区域，与选集/倍速同款胶囊风格；
+  /// 竖屏只显示图标，横屏/TV/桌面显示图标 + 文字。
+  Widget _nextEpisodeButton(VodForm form) {
+    return _controlButton(
+      id: 'next',
+      form: form,
+      row: _bottomFocusOrder,
+      isTop: false,
+      icon: Icons.skip_next,
+      label: form.isPortrait ? null : S.current.vodNextEpisode,
+      pill: !form.isPortrait,
+      tooltip: S.current.vodNextEpisode,
+      onPressed: () => _goToEpisode(_nextEpisodeIndex!),
+    );
+  }
+
   /// 显示用当前位置：拖进度时跟随拖动目标，松手后回到真实位置。
   Duration _displayPosition(VideoPlayerValue value) {
     if (_scrubbing && _scrubFraction != null) {
@@ -2003,8 +2023,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 竖屏控制层：顶栏返回+标题+线路；底栏进度行（时间+可拖进度）
-  /// 加一排均布核心键（播放/选集/倍速/下一集/全屏），选集与倍速
-  /// 是两个独立按钮。无快进快退键，快进靠左右滑与长按倍速。
+  /// 左侧播放键，右侧选集/倍速/下一集/全屏（下一集非最后一集才显示），
+  /// 选集与倍速是两个独立按钮。无快进快退键，快进靠左右滑与长按倍速。
   Widget _buildPortraitControls(VideoPlayerValue? value, double t) {
     const form = VodForm.phonePortrait;
     _topFocusOrder = [];
@@ -2038,22 +2058,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 Row(children: [_playButton(form, value), const Spacer(), if (_showFullscreenButton) _fullscreenControlButton(form)])
               else
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     _playButton(form, value),
-                    if (widget.episodes.length > 1) _episodesButton(form),
+                    const Spacer(),
+                    if (widget.episodes.length > 1) ...[_episodesButton(form), const SizedBox(width: 10)],
                     _speedButton(form),
-                    if (widget.episodes.length > 1)
-                      _controlButton(
-                        id: 'next',
-                        form: form,
-                        row: _bottomFocusOrder,
-                        isTop: false,
-                        icon: Icons.skip_next,
-                        tooltip: S.current.vodNextEpisode,
-                        onPressed: _nextEpisodeIndex != null ? () => _goToEpisode(_nextEpisodeIndex!) : null,
-                      ),
-                    if (_showFullscreenButton) _fullscreenControlButton(form),
+                    if (_showNextEpisodeButton) ...[const SizedBox(width: 10), _nextEpisodeButton(form)],
+                    if (_showFullscreenButton) ...[const SizedBox(width: 10), _fullscreenControlButton(form)],
                   ],
                 ),
             ],
@@ -2404,7 +2415,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 横屏/TV 控制层：顶栏同竖屏（字号放大）；底栏整行进度条，
-  /// 下一行播放/下一集/时间，右侧选集与倍速两个独立按钮加全屏
+  /// 下一行左侧播放/时间，右侧选集/倍速/下一集（非最后一集才显示）加全屏
   /// （手机横屏锁方向、桌面窗口全屏；安卓 TV 本来全屏不显示）。
   /// 无快进快退键，快进靠左右滑、长按倍速与遥控左右键。
   Widget _buildLargeControls(VideoPlayerValue? value, VodForm form, double t) {
@@ -2428,18 +2439,6 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                 children: [
                   _playButton(form, value),
                   if (!widget.isLive) ...[
-                    if (widget.episodes.length > 1) ...[
-                      SizedBox(width: gap),
-                      _controlButton(
-                        id: 'next',
-                        form: form,
-                        row: _bottomFocusOrder,
-                        isTop: false,
-                        icon: Icons.skip_next,
-                        tooltip: S.current.vodNextEpisode,
-                        onPressed: _nextEpisodeIndex != null ? () => _goToEpisode(_nextEpisodeIndex!) : null,
-                      ),
-                    ],
                     SizedBox(width: gap + 6),
                     if (showProgress) _timeText(value, form),
                   ] else ...[
@@ -2459,6 +2458,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     ),
                   if (!widget.isLive && widget.episodes.length > 1) ...[_episodesButton(form), SizedBox(width: gap)],
                   if (!widget.isLive) _speedButton(form),
+                  if (_showNextEpisodeButton) ...[SizedBox(width: gap), _nextEpisodeButton(form)],
                   // 桌面与 TV 共用大屏形态（form.isTv），全屏按钮按平台
                   // 判断而非形态：手机横屏与桌面显示，真 TV 不显示。
                   if (_showFullscreenButton || _showDesktopFullscreenButton) ...[SizedBox(width: gap), _fullscreenControlButton(form)],
