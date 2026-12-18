@@ -142,29 +142,37 @@ class MyApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           home: Platform.isWindows || Platform.isLinux ? DragToResizeArea(child: DragToMoveArea(child: HomePage())) : const HomePage(),
           builder: (context, child) {
-            // dpad 全局遥控焦点导航：包住 Navigator，路由/dialog/sheet 都覆盖。
+            // dpad 只在安卓 TV 启用：全局遥控焦点导航包住 Navigator，
+            // 路由/dialog/sheet 都覆盖，debug overlay 也只在 TV debug 出现。
+            // 手机/平板/桌面不装 dpad 根：焦点走原生遍历（触摸点选、
+            // 桌面 Tab/方向键），只保留 DpadTheme 给各处 DpadFocusable
+            // 提供主题色焦点效果与点按/回车触发，不接管导航。
             // 效果色显式给主题色（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
             // 横屏纯沉浸式（隐藏状态栏、内容铺满含刘海区）、竖屏恢复，
             // 由方向统一驱动，覆盖所有路由；TV/桌面不干预。
+            final dpadTheme = DpadThemeData(
+              effects: [
+                const DpadScaleEffect(scale: 1.05),
+                DpadBorderEffect(color: AppTheme.accent, width: 2.5, borderRadius: const BorderRadius.all(Radius.circular(8))),
+              ],
+              scrollPadding: 24,
+              // 遥控焦点滚动平滑跟随，不瞬间跳过去。
+              scrollDuration: const Duration(milliseconds: 300),
+              scrollCurve: Curves.easeOutCubic,
+            );
+            final content = MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
+              child: FlutterEasyLoading(child: child),
+            );
             return LandscapeImmersive(
-              child: Dpad(
-                keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
-                theme: DpadThemeData(
-                  effects: [
-                    const DpadScaleEffect(scale: 1.05),
-                    DpadBorderEffect(color: AppTheme.accent, width: 2.5, borderRadius: const BorderRadius.all(Radius.circular(8))),
-                  ],
-                  scrollPadding: 24,
-                  // 遥控焦点滚动平滑跟随，不瞬间跳过去。
-                  scrollDuration: const Duration(milliseconds: 300),
-                  scrollCurve: Curves.easeOutCubic,
-                ),
-                debugOverlay: kDebugMode,
-                child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
-                  child: FlutterEasyLoading(child: child),
-                ),
-              ),
+              child: EnvUtil.isTV()
+                  ? Dpad(
+                      keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
+                      theme: dpadTheme,
+                      debugOverlay: kDebugMode,
+                      child: content,
+                    )
+                  : DpadTheme(data: dpadTheme, child: content),
             );
           },
         );

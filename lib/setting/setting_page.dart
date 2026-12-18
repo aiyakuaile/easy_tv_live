@@ -93,8 +93,9 @@ class _SettingPageState extends State<SettingPage> {
     final twoPane = EnvUtil.isTV() || size.width > size.height || size.width >= 840;
     // 扫一扫是手机端操作，放页面右上角；订阅管理各端都有。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
-    // 桌面单列也要能键盘聚焦 + 鼠标悬停，不只双栏才有焦点语言。
-    final focusable = twoPane || !EnvUtil.isMobile;
+    // 焦点语言只给 TV（dpad 遥控）与桌面（原生键盘遍历 + 鼠标悬停）；
+    // 手机/平板横屏双栏纯触摸点选，不设 autofocus、不做聚焦预览。
+    final focusable = EnvUtil.isTV() || !EnvUtil.isMobile;
     // 双栏时赞赏/订阅管理/字体/远程配置在左栏滚动列表、主页抽到返回栏右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
     final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
@@ -150,7 +151,7 @@ class _SettingPageState extends State<SettingPage> {
                 child: SizedBox(
                   width: contentWidth,
                   height: constraints.maxHeight,
-                  child: _buildTwoPane(groups, Size(contentWidth, constraints.maxHeight), showScan: showMobileEntries),
+                  child: _buildTwoPane(groups, Size(contentWidth, constraints.maxHeight), showScan: showMobileEntries, focusable: focusable),
                 ),
               );
             },
@@ -386,7 +387,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 两栏各是一个遥控区域：左栏右移进右栏首行，右栏左移回左栏当前
   /// 选中导航（entry），不会因行位置对齐别的导航而误切分组；左栏内
   /// 上下移动聚焦即切换右栏预览。
-  Widget _buildTwoPane(List<_SettingGroupDef> groups, Size size, {required bool showScan}) {
+  Widget _buildTwoPane(List<_SettingGroupDef> groups, Size size, {required bool showScan, required bool focusable}) {
     // size 是限宽后的内容尺寸（不是整屏尺寸）：左栏定宽分档，右栏吃
     // 剩余宽度；小横屏高度/宽度都紧凑，左栏头部与导航行收紧且可滚动。
     final compact = size.height < 500 || size.width < 700;
@@ -425,6 +426,7 @@ class _SettingPageState extends State<SettingPage> {
                   compact: compact,
                   navPadding: navPadding,
                   showScan: showScan,
+                  focusable: focusable,
                 ),
               ),
             ),
@@ -457,7 +459,7 @@ class _SettingPageState extends State<SettingPage> {
                           key: _rightPaneKey(selectedIndex),
                           primary: false,
                           padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
-                          children: [_SettingGroup(group: selectedGroup, remoteFocus: true, flat: true)],
+                          children: [_SettingGroup(group: selectedGroup, remoteFocus: focusable, flat: true)],
                         )
                       // 内嵌页与分组页同一套边距：各页只出小标题头 + 平铺内容，
                       // 不再自带大标题栏 / 特殊卡片，避免右栏切换时风格突兀。
@@ -504,6 +506,7 @@ class _SettingPageState extends State<SettingPage> {
     required bool compact,
     required double navPadding,
     required bool showScan,
+    required bool focusable,
   }) {
     return DpadRegion(
       debugLabel: 'setting-nav',
@@ -588,10 +591,11 @@ class _SettingPageState extends State<SettingPage> {
                     title: groups[i].title,
                     icon: groups[i].icon,
                     selected: _sidePage == null && i == selectedIndex,
-                    // 初始焦点落第一个分组导航，不落返回按钮。
-                    autofocus: i == 0,
+                    // TV/桌面初始焦点落第一个分组导航，不落返回按钮；
+                    // 手机/平板触摸点选，不抢焦点、不做聚焦预览。
+                    autofocus: focusable && i == 0,
                     compact: compact,
-                    onFocus: () => _selectGroup(i),
+                    onFocus: focusable ? () => _selectGroup(i) : null,
                     onSelect: () => _selectGroup(i),
                   ),
                 ],
@@ -930,8 +934,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 选项值与原下拉完全一致，只是换成大屏友好的整行选择。
   /// 数据代理选择：关闭（直连，默认）/ 手动选一条线路，打开时测速各线路并显示耗时。
   Future<void> _showProxyDialog(BuildContext context) async {
-    final size = MediaQuery.sizeOf(context);
-    final remoteFocus = EnvUtil.isTV() || size.width > size.height;
+    final remoteFocus = EnvUtil.isTV() || !EnvUtil.isMobile;
     final theme = context.read<ThemeProvider>();
     await showDialog<void>(
       context: context,
@@ -1012,8 +1015,7 @@ class _SettingPageState extends State<SettingPage> {
     required List<({int value, String label})> options,
     required ValueChanged<int> onChanged,
   }) async {
-    final size = MediaQuery.sizeOf(context);
-    final remoteFocus = EnvUtil.isTV() || size.width > size.height;
+    final remoteFocus = EnvUtil.isTV() || !EnvUtil.isMobile;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
