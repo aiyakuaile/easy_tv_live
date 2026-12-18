@@ -141,6 +141,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   // ---- 触摸手势（仅手机，安卓 TV 不启用）----
   bool get _touchGestures => EnvUtil.isMobile && !EnvUtil.isTV();
+
+  /// 音量调节只给手机/TV：桌面端去掉，不读/不写系统音量、不弹音量浮层。
+  bool get _volumeEnabled => EnvUtil.isMobile;
   double? _brightness;
   double? _volume;
   bool _brightnessChanged = false;
@@ -742,19 +745,21 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   // ---- 触摸手势（手机横竖屏；安卓 TV 不挂）----
 
   Future<void> _loadBrightnessVolume() async {
-    // 亮度只给手机手势：桌面端不调用（Windows 无应用亮度会抛错），
-    // 音量插件桌面可用，保留并靠异常捕获兜底。
+    // 亮度只给手机手势：桌面端不调用（Windows 无应用亮度会抛错）；
+    // 音量桌面端已去掉，同样不调用系统音量接口。
     if (_touchGestures) {
       try {
         _brightness = await ScreenBrightness().application;
       } catch (_) {}
     }
-    try {
-      _volume = await FlutterVolumeController.getVolume() ?? 0.5;
-      // 手势调音量时不弹系统音量条，用自己的浮层；离开页面恢复。
-      await FlutterVolumeController.updateShowSystemUI(false);
-      _volumeUiHidden = true;
-    } catch (_) {}
+    if (_volumeEnabled) {
+      try {
+        _volume = await FlutterVolumeController.getVolume() ?? 0.5;
+        // 手势调音量时不弹系统音量条，用自己的浮层；离开页面恢复。
+        await FlutterVolumeController.updateShowSystemUI(false);
+        _volumeUiHidden = true;
+      } catch (_) {}
+    }
   }
 
   void _restoreBrightnessVolume() {
@@ -817,8 +822,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (_panelOpen) return;
     final width = MediaQuery.sizeOf(context).width;
     _verticalKind = details.localPosition.dx < width / 2 ? 1 : 2;
-    // 左侧亮度手势仅手机；桌面鼠标拖动左侧不调亮度。
-    if (_verticalKind == 1 && !_touchGestures) {
+    // 左侧亮度手势仅手机、右侧音量桌面不启用；桌面鼠标上下拖动不调亮度/音量。
+    if ((_verticalKind == 1 && !_touchGestures) || (_verticalKind == 2 && !_volumeEnabled)) {
       _verticalKind = 0;
       return;
     }
@@ -841,6 +846,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       unawaited(ScreenBrightness().setApplicationScreenBrightness(next).catchError((_) {}));
       _showHud(Icons.light_mode, S.current.vodBrightness((next * 100).round()), value: next);
     } else {
+      if (!_volumeEnabled) return;
       final next = ((_volume ?? 0.5) + delta).clamp(0.0, 1.0);
       if ((next - (_volume ?? 0.5)).abs() < 0.005 && _volume != null) return;
       _volume = next;
