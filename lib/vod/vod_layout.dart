@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
+import 'episode_groups.dart';
 
 /// 影视界面的三种形态，和直播源同一套分工：
 /// - [phonePortrait] 手机竖屏：触摸优先，顶部栏 + 右上角设置，
@@ -827,6 +828,142 @@ class VodFocusShell extends StatelessWidget {
         ),
       ),
       child: child,
+    );
+  }
+}
+
+/// 一个选集按钮的数据（详情页/播放页共用）。
+class VodEpisodeChoice {
+  final String label;
+  final bool current;
+  final bool locked;
+  final bool autofocus;
+  final VoidCallback? onTap;
+  const VodEpisodeChoice({required this.label, this.current = false, this.locked = false, this.autofocus = false, this.onTap});
+}
+
+/// 选集流式布局：按钮宽度按集名实测宽度动态生成，不写死列宽。
+/// 短集名（如「第1集」）紧凑成小按钮一行排多个；
+/// 长集名（如日期命名）按钮自动变宽、单行完整显示，不省略；
+/// 集名长到超过整行宽度时占满一行并换行完整显示（不截断）。
+/// Wrap 不等宽排布，安卓 TV 遥控按空间位置移动焦点，
+/// 上下行按钮宽度不一也能正常落焦。
+class VodEpisodeFlow extends StatelessWidget {
+  final List<VodEpisodeChoice> choices;
+  final double fontSize;
+  final double minHeight;
+
+  /// 短集名按钮最小宽度（触摸/遥控目标），长集名按文字加宽。
+  final double minWidth;
+  final Color currentColor;
+  const VodEpisodeFlow({
+    super.key,
+    required this.choices,
+    required this.fontSize,
+    required this.minHeight,
+    required this.minWidth,
+    required this.currentColor,
+  });
+
+  /// 按集名实测宽度算按钮宽：文字宽 + 左右内边距，
+  /// 钳制在 [minWidth, availableWidth]；超宽集名占满一行换行。
+  double _buttonWidth(BuildContext context, VodEpisodeChoice choice, double availableWidth) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: choice.label,
+        style: TextStyle(fontSize: fontSize, fontWeight: choice.current ? FontWeight.w700 : FontWeight.normal),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    return EpisodeButtonWidth.resolve(labelWidth: painter.width, availableWidth: availableWidth, minWidth: minWidth);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 右侧留 6 给当前/锁定角标探出不被裁切。
+        final available = constraints.maxWidth.isFinite ? constraints.maxWidth - 6 : minWidth;
+        return Padding(
+          padding: const EdgeInsets.only(top: 6, right: 6),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final choice in choices)
+                SizedBox(
+                  width: _buttonWidth(context, choice, available),
+                  child: VodFocusShell(
+                    radius: 10,
+                    autofocus: choice.autofocus,
+                    onTap: choice.locked ? null : choice.onTap,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        AnimatedContainer(
+                          duration: VodMotion.duration(context, VodMotion.normal),
+                          curve: VodMotion.curve,
+                          constraints: BoxConstraints(minHeight: minHeight),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: choice.current ? currentColor : VodColors.surfaceHigh,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            choice.label,
+                            // 不设 maxLines/省略：宽度已按集名动态生成，
+                            // 超行宽时换行完整显示，长集名不截断。
+                            softWrap: true,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: fontSize,
+                              height: 1.25,
+                              fontWeight: choice.current ? FontWeight.w700 : FontWeight.normal,
+                              color: choice.locked
+                                  ? VodColors.textSecondary.withValues(alpha: 0.75)
+                                  : choice.current
+                                  ? Colors.white
+                                  : VodColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (choice.locked || choice.current) _badge(locked: choice.locked, isTv: form.isTv),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 当前集/锁定角标：探出按钮右上角，不占文字宽度。
+  Widget _badge({required bool locked, required bool isTv}) {
+    final size = isTv ? 20.0 : 18.0;
+    return Positioned(
+      top: -5,
+      right: -5,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: locked ? const Color(0xFF2A3038) : Colors.white,
+          shape: BoxShape.circle,
+          border: locked ? Border.all(color: VodColors.divider) : null,
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4, offset: const Offset(0, 1))],
+        ),
+        child: Icon(
+          locked ? Icons.lock_outline : Icons.play_arrow,
+          size: isTv ? 13 : 12,
+          color: locked ? VodColors.textSecondary : VodColors.accent,
+        ),
+      ),
     );
   }
 }

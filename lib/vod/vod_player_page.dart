@@ -11,7 +11,6 @@ import '../plugin/plugin_models.dart';
 import '../util/env_util.dart';
 import '../util/log_util.dart';
 import '../util/player_kernel_util.dart';
-import 'episode_groups.dart';
 import 'media_proxy.dart';
 import 'playback_history.dart';
 import 'vod_layout.dart';
@@ -1920,40 +1919,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 选集按钮右上角标：当前集白底红播放图标，锁定集深底锁图标。
-  /// 角标探出按钮边角，不占文字宽度，长集名换行不受挤压；
-  /// 安卓 TV 焦点框仍贴合按钮本体，角标骑在框角上不影响焦点移动。
-  Widget _episodeBadge({required bool locked, required bool isTv}) {
-    final size = isTv ? 20.0 : 18.0;
-    return Positioned(
-      top: -5,
-      right: -5,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: locked ? const Color(0xFF2A3038) : Colors.white,
-          shape: BoxShape.circle,
-          border: locked ? Border.all(color: VodColors.divider) : null,
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4, offset: const Offset(0, 1))],
-        ),
-        child: Icon(
-          locked ? Icons.lock_outline : Icons.play_arrow,
-          size: isTv ? 13 : 12,
-          color: locked ? VodColors.textSecondary : VodColors.accent,
-        ),
-      ),
-    );
-  }
-
   /// 选集 / 倍速 / 线路统一面板：竖屏底部抽屉，横屏/TV 右侧栏。
   /// 菜单键、控制层按钮都能打开；播放不中断，返回键先关面板。
   Widget _buildPanel(VodForm form) {
-    final columns = switch (form) {
-      VodForm.phonePortrait => 5,
-      VodForm.phoneLandscape => 6,
-      VodForm.tv => 5,
-    };
     Widget sectionLabel(String text) => Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 10),
       child: Text(
@@ -2031,75 +1999,30 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             if (!widget.isLive && widget.episodes.length > 1) ...[
               sectionLabel('选集'),
               Flexible(
-                // 与详情页同一套估算：按最长集名定列数/行数/统一行高，
-                // 长集名换行完整显示，短集名保持首选列数与最小高度。
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final fontSize = form.isTv ? 18.0 : 14.0;
-                    final layout = EpisodeGrid.resolve(
-                      labels: [for (final episode in widget.episodes) episode.label],
-                      // 扣掉网格右内边距（给当前/锁定角标留出不被裁切的空间）。
-                      availableWidth: constraints.maxWidth - 6,
-                      preferredColumns: columns,
-                      fontSize: MediaQuery.textScalerOf(context).scale(fontSize),
-                      minCellHeight: form.isTv ? 58 : 42,
-                      verticalPadding: form.isTv ? 16 : 12,
-                    );
-                    return GridView.builder(
-                      shrinkWrap: true,
-                      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                      // 角标探出按钮右上角，顶部/右侧留边距避免被网格裁切；
-                      // 滚动时角标随内容走，不越出面板。
-                      padding: const EdgeInsets.only(top: 6, right: 6),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: layout.columns,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
-                        mainAxisExtent: layout.cellHeight,
-                      ),
-                      itemCount: widget.episodes.length,
-                      itemBuilder: (context, index) {
-                        final current = index == _index;
-                        final episode = widget.episodes[index];
-                        return VodFocusShell(
-                          radius: 10,
-                          autofocus: form.usesRemoteFocus && current,
-                          onTap: episode.locked ? null : (current ? _closePanel : () => _goToEpisode(index)),
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Positioned.fill(
-                                child: AnimatedContainer(
-                                  duration: VodMotion.duration(context, VodMotion.normal),
-                                  curve: VodMotion.curve,
-                                  alignment: Alignment.center,
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: current ? VodColors.accent : VodColors.surfaceHigh,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    episode.label,
-                                    maxLines: layout.lines,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: fontSize,
-                                      height: EpisodeGrid.lineHeightFactor,
-                                      fontWeight: current ? FontWeight.w700 : FontWeight.normal,
-                                      color: episode.locked ? VodColors.textSecondary.withValues(alpha: 0.55) : Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              // 播放/锁定图标做右上角标，不占文字宽度、不挤压集名。
-                              if (episode.locked || current) _episodeBadge(locked: episode.locked, isTv: form.isTv),
-                            ],
-                          ),
-                        );
-                      },
-                    );
-                  },
+                // 与详情页同一套流式动态宽度：长集名按钮变宽完整显示，
+                // 短集名紧凑；集多时面板内纵向滚动。
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                  child: VodEpisodeFlow(
+                    fontSize: form.isTv ? 18 : 14,
+                    minHeight: form.isTv ? 58 : 42,
+                    minWidth: switch (form) {
+                      VodForm.phonePortrait => 56,
+                      VodForm.phoneLandscape => 60,
+                      VodForm.tv => 72,
+                    },
+                    currentColor: VodColors.accent,
+                    choices: [
+                      for (var index = 0; index < widget.episodes.length; index++)
+                        VodEpisodeChoice(
+                          label: widget.episodes[index].label,
+                          current: index == _index,
+                          locked: widget.episodes[index].locked,
+                          autofocus: form.usesRemoteFocus && index == _index,
+                          onTap: index == _index ? _closePanel : () => _goToEpisode(index),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ],

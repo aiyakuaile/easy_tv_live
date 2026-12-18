@@ -12,12 +12,16 @@ import 'package:provider/provider.dart';
 import '../generated/l10n.dart';
 import '../provider/theme_provider.dart';
 
-/// 设置页：按功能分组的卡片列表。
+/// 设置页：按功能分组。
 ///
-/// 统一规范：
-/// - 图标全部 Material `*_outlined` 一套，放在同尺寸圆角底衬里；
-/// - 组标题小字灰色，行尾统一 chevron / 开关 / 当前值+chevron；
-/// - 竖屏纯触摸；横屏与安卓 TV 整行可遥控聚焦，焦点主题色框+淡主题色底+微放大。
+/// 两种形态共用同一份分组定义，不丢任何行：
+/// - 竖屏纯触摸：AppBar + 头部 + 分组卡片单列；
+/// - 横屏 / 安卓 TV 双栏：左栏 logo、返回与分组导航，右栏只显示选中组，
+///   导航聚焦即预览切换，遥控左右在两栏间移动，整行可遥控聚焦，
+///   焦点主题色框 + 淡主题色底 + 微放大。
+///
+/// 统一规范：图标全部 Material `*_outlined` 一套，放在同尺寸圆角底衬里；
+/// 行尾统一 chevron / 开关 / 当前值 + chevron。
 class SettingPage extends StatefulWidget {
   const SettingPage({super.key});
 
@@ -28,247 +32,446 @@ class SettingPage extends StatefulWidget {
 class _SettingPageState extends State<SettingPage> {
   VersionEntity? _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
 
+  /// 双栏形态当前选中的分组下标（成人内容永远是最后一组）。
+  int _selectedGroupIndex = 0;
+
+  void _selectGroup(int index) {
+    if (_selectedGroupIndex == index) return;
+    setState(() => _selectedGroupIndex = index);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
     final size = MediaQuery.sizeOf(context);
-    // 竖屏触摸；横屏 / 安卓 TV 走遥控焦点。
-    final remoteFocus = EnvUtil.isTV() || size.width > size.height;
-    // 扫一扫/添加订阅是手机端操作，安卓 TV 不显示
+    // 横屏 / 安卓 TV 走双栏遥控形态；竖屏保持触摸单列。
+    final twoPane = EnvUtil.isTV() || size.width > size.height;
+    // 扫一扫/添加订阅是手机端操作，安卓 TV / 桌面不显示该组。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
+    final groups = _buildGroups(context, theme, showMobileEntries: showMobileEntries, remoteFocus: twoPane);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(S.current.settings)),
-      body: Center(
-        child: ConstrainedBox(
-          // 横屏 / TV 不拉满整屏，居中成列更规整；竖屏自然占满。
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(remoteFocus ? 32 : 16, 8, remoteFocus ? 32 : 16, 36),
-            children: [
-              _buildHeader(),
-              // 成人开关已移至页面最后单独成组；本组只剩手机入口，
-              // TV / 桌面没有这些入口时整组不显示，避免空卡片。
-              if (showMobileEntries)
-                _SettingGroup(
-                  title: '订阅与影视',
-                  remoteFocus: remoteFocus,
-                  rows: [
-                    _SettingRow(
-                      icon: Icons.qr_code_scanner_outlined,
-                      title: '扫一扫',
-                      autofocus: true,
-                      onTap: () async {
-                        final navigator = Navigator.of(context);
-                        final res = await navigator.pushNamed(RouterKeys.settingQrScan);
-                        if (!context.mounted || res == null || res == '') return;
-                        final uri = Uri.parse(res.toString());
-                        if (uri.host.contains('9928')) {
-                          launchUrl(uri, mode: LaunchMode.externalApplication);
-                          return;
-                        }
-                        await navigator.push(
-                          MaterialPageRoute(
-                            builder: (ctx) {
-                              return SubScribePage(remoteIp: uri.host, isTV: false);
-                            },
-                          ),
-                        );
-                      },
+    if (!twoPane) {
+      return Scaffold(
+        appBar: AppBar(title: Text(S.current.settings)),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+              children: [
+                _buildHeader(),
+                for (final group in groups) _SettingGroup(group: group, remoteFocus: false),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(body: SafeArea(child: _buildTwoPane(groups, size)));
+  }
+
+  /// 全部分组定义（顺序即展示顺序）：手机入口组无入口时整组不出现，
+  /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
+  /// 第一个分组导航，右栏行不能抢焦点。
+  List<_SettingGroupDef> _buildGroups(
+    BuildContext context,
+    ThemeProvider theme, {
+    required bool showMobileEntries,
+    required bool remoteFocus,
+  }) {
+    return [
+      if (showMobileEntries)
+        _SettingGroupDef(
+          title: '订阅与影视',
+          icon: Icons.subscriptions_outlined,
+          rows: [
+            _SettingRow(
+              icon: Icons.qr_code_scanner_outlined,
+              title: '扫一扫',
+              onTap: () async {
+                final navigator = Navigator.of(context);
+                final res = await navigator.pushNamed(RouterKeys.settingQrScan);
+                if (!context.mounted || res == null || res == '') return;
+                final uri = Uri.parse(res.toString());
+                if (uri.host.contains('9928')) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
+                  return;
+                }
+                await navigator.push(
+                  MaterialPageRoute(
+                    builder: (ctx) {
+                      return SubScribePage(remoteIp: uri.host, isTV: false);
+                    },
+                  ),
+                );
+              },
+            ),
+            _SettingRow(
+              icon: Icons.add_circle_outline,
+              title: '添加订阅',
+              onTap: () {
+                Navigator.pushNamed(context, RouterKeys.subScribe);
+              },
+            ),
+          ],
+        ),
+      _SettingGroupDef(
+        title: '播放',
+        icon: Icons.play_circle_outlined,
+        rows: [
+          _SettingRow(
+            icon: Icons.timer_outlined,
+            title: '超时自动切换线路',
+            subtitle: '超过多少秒未播放则自动切换下一个线路',
+            trailing: _ValueTrailing(label: '${theme.timeoutSwitchLine}s'),
+            onTap: () => _showOptionDialog(
+              context,
+              title: '超时自动切换线路',
+              currentValue: theme.timeoutSwitchLine,
+              options: const [
+                (value: 5, label: '5s'),
+                (value: 10, label: '10s'),
+                (value: 15, label: '15s'),
+                (value: 20, label: '20s'),
+                (value: 30, label: '30s'),
+                (value: 60, label: '60s'),
+              ],
+              onChanged: (value) => context.read<ThemeProvider>().setTimeoutSwitchLine(value),
+            ),
+          ),
+        ],
+      ),
+      _SettingGroupDef(
+        title: '外观',
+        icon: Icons.palette_outlined,
+        footer: _ThemeColorPicker(
+          remoteFocus: remoteFocus,
+          selectedId: theme.themeColorId,
+          onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
+        ),
+        rows: [
+          _SettingRow(
+            icon: Icons.font_download_outlined,
+            title: '字体',
+            onTap: () {
+              Navigator.pushNamed(context, RouterKeys.settingFont);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.wallpaper_outlined,
+            title: '背景美化',
+            subtitle: '未播放时的屏幕背景,每日更换图片',
+            trailing: _SettingSwitch(value: theme.isBingBg),
+            onTap: () {
+              context.read<ThemeProvider>().setBingBg(!theme.isBingBg);
+            },
+          ),
+        ],
+      ),
+      _SettingGroupDef(
+        title: '网络与高级',
+        icon: Icons.lan_outlined,
+        rows: [
+          _SettingRow(
+            icon: Icons.settings_remote_outlined,
+            title: '远程配置',
+            onTap: () {
+              Navigator.pushNamed(context, RouterKeys.settingRemote);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.hub_outlined,
+            title: '数据代理',
+            subtitle: 'Github访问受限的用户需开启',
+            trailing: _ValueTrailing(
+              label: switch (theme.useDataValueProxy) {
+                1 => '代理1',
+                2 => '代理2',
+                _ => '关闭',
+              },
+            ),
+            onTap: () => _showOptionDialog(
+              context,
+              title: '数据代理',
+              currentValue: theme.useDataValueProxy,
+              options: const [(value: 0, label: '关闭'), (value: 1, label: '代理1'), (value: 2, label: '代理2')],
+              onChanged: (value) => context.read<ThemeProvider>().setDataValueProxy(value),
+            ),
+          ),
+        ],
+      ),
+      _SettingGroupDef(
+        title: '更新与关于',
+        icon: Icons.info_outlined,
+        rows: [
+          _SettingRow(
+            icon: Icons.update_outlined,
+            title: S.current.checkUpdate,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_latestVersionEntity != null) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: AppTheme.bright, borderRadius: BorderRadius.circular(30)),
+                    child: Text(
+                      S.current.newVersion(_latestVersionEntity!.latestVersion!),
+                      style: const TextStyle(fontSize: 12, color: Colors.white),
                     ),
-                    _SettingRow(
-                      icon: Icons.add_circle_outline,
-                      title: '添加订阅',
-                      onTap: () {
-                        Navigator.pushNamed(context, RouterKeys.subScribe);
-                      },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                const _Chevron(),
+              ],
+            ),
+            onTap: () async {
+              await CheckVersionUtil.checkVersion(context);
+              setState(() {
+                _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
+              });
+            },
+          ),
+          _SettingRow(
+            icon: Icons.download_for_offline_outlined,
+            title: '自动更新',
+            subtitle: '发现新版本将会自动下载并安装',
+            trailing: _SettingSwitch(value: theme.useAutoUpdate),
+            onTap: () {
+              context.read<ThemeProvider>().setAutoUpdate(!theme.useAutoUpdate);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.notifications_off_outlined,
+            title: '更新提示免打扰',
+            subtitle: '开启后,播放页面的更新弹窗将会变成普通的消息提醒',
+            trailing: _SettingSwitch(value: theme.useLightVersionCheck),
+            onTap: () {
+              context.read<ThemeProvider>().setLightVersionCheck(!theme.useLightVersionCheck);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.home_outlined,
+            title: S.current.homePage,
+            onTap: () {
+              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.description_outlined,
+            title: S.current.releaseHistory,
+            onTap: () {
+              CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.releaseLink);
+            },
+          ),
+          _SettingRow(
+            icon: Icons.card_giftcard_outlined,
+            title: '赞赏榜',
+            onTap: () {
+              Navigator.pushNamed(context, RouterKeys.settingReward);
+            },
+          ),
+        ],
+      ),
+      // 成人内容单独成组，放最后。
+      _SettingGroupDef(
+        title: '成人内容',
+        icon: Icons.no_adult_content_outlined,
+        rows: [
+          _SettingRow(
+            icon: Icons.no_adult_content_outlined,
+            title: '显示成人内容源',
+            subtitle: '默认隐藏标记为成人内容的影视源',
+            trailing: _SettingSwitch(value: PluginStore.showMature),
+            onTap: () async {
+              await PluginStore.setShowMature(!PluginStore.showMature);
+              PluginStore.activeNotifier.value++;
+              setState(() {});
+            },
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// 横屏 / 安卓 TV 双栏：左分组导航、右选中组内容。
+  ///
+  /// 两栏各是一个遥控区域：左栏右移进右栏首行，右栏左移回左栏当前
+  /// 选中导航（entry），不会因行位置对齐别的导航而误切分组；左栏内
+  /// 上下移动聚焦即切换右栏预览。
+  Widget _buildTwoPane(List<_SettingGroupDef> groups, Size size) {
+    // 小横屏高度紧凑：左栏头部与导航行都收紧，左栏本身可滚动。
+    final compact = size.height < 500;
+    final leftWidth = (size.width * 0.26).clamp(220.0, 320.0);
+    final selectedIndex = _selectedGroupIndex.clamp(0, groups.length - 1);
+    final selectedGroup = groups[selectedIndex];
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: leftWidth,
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Color(0xFF11151B),
+              border: Border(right: BorderSide(color: Color(0x14FFFFFF))),
+            ),
+            child: DpadRegion(
+              debugLabel: 'setting-nav',
+              enter: DpadEnterBehavior.entry,
+              leftEdge: DpadEdgeBehavior.stop,
+              rightEdge: DpadEdgeBehavior.leave,
+              verticalEdge: DpadEdgeBehavior.stop,
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(20, compact ? 16 : 28, 20, 24),
+                children: [
+                  _buildBackButton(compact),
+                  SizedBox(height: compact ? 14 : 24),
+                  _buildSideHeader(compact),
+                  SizedBox(height: compact ? 14 : 28),
+                  for (var i = 0; i < groups.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 6),
+                    _GroupNavItem(
+                      title: groups[i].title,
+                      icon: groups[i].icon,
+                      selected: i == selectedIndex,
+                      // 初始焦点落第一个分组导航，不落返回按钮。
+                      autofocus: i == 0,
+                      compact: compact,
+                      onFocus: () => _selectGroup(i),
+                      onSelect: () => _selectGroup(i),
                     ),
                   ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: DpadRegion(
+            debugLabel: 'setting-content',
+            enter: DpadEnterBehavior.entry,
+            leftEdge: DpadEdgeBehavior.leave,
+            rightEdge: DpadEdgeBehavior.stop,
+            verticalEdge: DpadEdgeBehavior.stop,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                // TV 右栏不拉满整屏，内容列封顶更规整。
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (currentChild, previousChildren) =>
+                      Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
+                  transitionBuilder: (child, animation) {
+                    final content = FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(begin: const Offset(0.02, 0), end: Offset.zero).animate(animation),
+                        child: child,
+                      ),
+                    );
+                    // 退场中的旧组不占焦点、不响应点按，避免遥控落到已切换走的行上。
+                    return child.key == ValueKey(selectedIndex) ? content : ExcludeFocus(child: IgnorePointer(child: content));
+                  },
+                  child: ListView(
+                    key: ValueKey(selectedIndex),
+                    padding: EdgeInsets.fromLTRB(size.width >= 1280 ? 48 : 32, compact ? 20 : 36, size.width >= 1280 ? 48 : 32, 36),
+                    children: [
+                      Text(
+                        selectedGroup.title,
+                        style: TextStyle(fontSize: compact ? 24 : 30, fontWeight: FontWeight.bold, color: Colors.white),
+                      ),
+                      SizedBox(height: compact ? 14 : 22),
+                      _SettingGroupCard(group: selectedGroup, remoteFocus: true),
+                    ],
+                  ),
                 ),
-              _SettingGroup(
-                title: '播放',
-                remoteFocus: remoteFocus,
-                rows: [
-                  _SettingRow(
-                    icon: Icons.timer_outlined,
-                    title: '超时自动切换线路',
-                    // 手机入口不显示时（TV / 桌面），首行落焦到这里，不丢焦点。
-                    autofocus: !showMobileEntries,
-                    subtitle: '超过多少秒未播放则自动切换下一个线路',
-                    trailing: _ValueTrailing(label: '${theme.timeoutSwitchLine}s'),
-                    onTap: () => _showOptionDialog(
-                      context,
-                      title: '超时自动切换线路',
-                      currentValue: theme.timeoutSwitchLine,
-                      options: const [
-                        (value: 5, label: '5s'),
-                        (value: 10, label: '10s'),
-                        (value: 15, label: '15s'),
-                        (value: 20, label: '20s'),
-                        (value: 30, label: '30s'),
-                        (value: 60, label: '60s'),
-                      ],
-                      onChanged: (value) => context.read<ThemeProvider>().setTimeoutSwitchLine(value),
-                    ),
-                  ),
-                ],
               ),
-              _SettingGroup(
-                title: '外观',
-                remoteFocus: remoteFocus,
-                footer: _ThemeColorPicker(
-                  remoteFocus: remoteFocus,
-                  selectedId: theme.themeColorId,
-                  onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 双栏左栏返回按钮：整行可遥控聚焦，确认 / 点按返回上一页。
+  Widget _buildBackButton(bool compact) {
+    Widget content(bool focused, bool pressed) {
+      return AnimatedScale(
+        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          constraints: BoxConstraints(minHeight: compact ? 44 : 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.arrow_back, size: 22, color: focused ? AppTheme.accent : Colors.white70),
+              const SizedBox(width: 10),
+              Text(
+                '返回',
+                style: TextStyle(
+                  fontSize: 16,
+                  color: focused ? Colors.white : Colors.white70,
+                  fontWeight: focused ? FontWeight.w600 : FontWeight.normal,
                 ),
-                rows: [
-                  _SettingRow(
-                    icon: Icons.font_download_outlined,
-                    title: '字体',
-                    onTap: () {
-                      Navigator.pushNamed(context, RouterKeys.settingFont);
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.wallpaper_outlined,
-                    title: '背景美化',
-                    subtitle: '未播放时的屏幕背景,每日更换图片',
-                    trailing: _SettingSwitch(value: theme.isBingBg),
-                    onTap: () {
-                      context.read<ThemeProvider>().setBingBg(!theme.isBingBg);
-                    },
-                  ),
-                ],
-              ),
-              _SettingGroup(
-                title: '网络与高级',
-                remoteFocus: remoteFocus,
-                rows: [
-                  _SettingRow(
-                    icon: Icons.settings_remote_outlined,
-                    title: '远程配置',
-                    onTap: () {
-                      Navigator.pushNamed(context, RouterKeys.settingRemote);
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.hub_outlined,
-                    title: '数据代理',
-                    subtitle: 'Github访问受限的用户需开启',
-                    trailing: _ValueTrailing(
-                      label: switch (theme.useDataValueProxy) {
-                        1 => '代理1',
-                        2 => '代理2',
-                        _ => '关闭',
-                      },
-                    ),
-                    onTap: () => _showOptionDialog(
-                      context,
-                      title: '数据代理',
-                      currentValue: theme.useDataValueProxy,
-                      options: const [(value: 0, label: '关闭'), (value: 1, label: '代理1'), (value: 2, label: '代理2')],
-                      onChanged: (value) => context.read<ThemeProvider>().setDataValueProxy(value),
-                    ),
-                  ),
-                ],
-              ),
-              _SettingGroup(
-                title: '更新与关于',
-                remoteFocus: remoteFocus,
-                rows: [
-                  _SettingRow(
-                    icon: Icons.update_outlined,
-                    title: S.current.checkUpdate,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_latestVersionEntity != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(color: AppTheme.bright, borderRadius: BorderRadius.circular(30)),
-                            child: Text(
-                              S.current.newVersion(_latestVersionEntity!.latestVersion!),
-                              style: const TextStyle(fontSize: 12, color: Colors.white),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        const _Chevron(),
-                      ],
-                    ),
-                    onTap: () async {
-                      await CheckVersionUtil.checkVersion(context);
-                      setState(() {
-                        _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
-                      });
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.download_for_offline_outlined,
-                    title: '自动更新',
-                    subtitle: '发现新版本将会自动下载并安装',
-                    trailing: _SettingSwitch(value: theme.useAutoUpdate),
-                    onTap: () {
-                      context.read<ThemeProvider>().setAutoUpdate(!theme.useAutoUpdate);
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.notifications_off_outlined,
-                    title: '更新提示免打扰',
-                    subtitle: '开启后,播放页面的更新弹窗将会变成普通的消息提醒',
-                    trailing: _SettingSwitch(value: theme.useLightVersionCheck),
-                    onTap: () {
-                      context.read<ThemeProvider>().setLightVersionCheck(!theme.useLightVersionCheck);
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.home_outlined,
-                    title: S.current.homePage,
-                    onTap: () {
-                      CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink);
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.description_outlined,
-                    title: S.current.releaseHistory,
-                    onTap: () {
-                      CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.releaseLink);
-                    },
-                  ),
-                  _SettingRow(
-                    icon: Icons.card_giftcard_outlined,
-                    title: '赞赏榜',
-                    onTap: () {
-                      Navigator.pushNamed(context, RouterKeys.settingReward);
-                    },
-                  ),
-                ],
-              ),
-              // 成人内容单独成组，放页面最后。
-              _SettingGroup(
-                title: '成人内容',
-                remoteFocus: remoteFocus,
-                rows: [
-                  _SettingRow(
-                    icon: Icons.no_adult_content_outlined,
-                    title: '显示成人内容源',
-                    subtitle: '默认隐藏标记为成人内容的影视源',
-                    trailing: _SettingSwitch(value: PluginStore.showMature),
-                    onTap: () async {
-                      await PluginStore.setShowMature(!PluginStore.showMature);
-                      PluginStore.activeNotifier.value++;
-                      setState(() {});
-                    },
-                  ),
-                ],
               ),
             ],
           ),
         ),
+      );
+    }
+
+    return DpadFocusable(
+      semanticLabel: '返回',
+      onSelect: () => Navigator.of(context).maybePop(),
+      builder: (context, state, child) => content(state.focused, state.pressed),
+      child: content(false, false),
+    );
+  }
+
+  /// 双栏左栏头部：logo + 应用名 / 版本，横向排布。
+  Widget _buildSideHeader(bool compact) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Image.asset('assets/images/logo.png', width: compact ? 40 : 52),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  S.current.appName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: compact ? 17 : 20, fontWeight: FontWeight.bold, color: Colors.white),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'v${CheckVersionUtil.version}',
+                  style: TextStyle(fontSize: 12, color: AppTheme.accent, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
+  /// 竖屏头部：logo 居中 + 应用名，版本号缀在右上角。
   Widget _buildHeader() {
     return Column(
       children: [
@@ -337,16 +540,115 @@ class _SettingPageState extends State<SettingPage> {
   }
 }
 
-/// 分组：小字灰色组标题 + 一张圆角卡片，行间细分隔线。
-class _SettingGroup extends StatelessWidget {
+/// 一个分组的定义（纯数据）：竖屏渲染成卡片，双栏左栏导航 + 右栏内容共用。
+class _SettingGroupDef {
   final String title;
-  final bool remoteFocus;
+
+  /// 双栏左栏导航图标（竖屏不用）。
+  final IconData icon;
   final List<_SettingRow> rows;
 
   /// 组内自定义块（如主题色色点选择），渲染在行列表之后。
   final Widget? footer;
 
-  const _SettingGroup({required this.title, required this.remoteFocus, required this.rows, this.footer});
+  const _SettingGroupDef({required this.title, required this.icon, required this.rows, this.footer});
+}
+
+/// 双栏左栏分组导航项：选中主题色高亮（淡底 + 左指示条 + 主题色字），
+/// 聚焦再加主题色框 + 微放大；聚焦 / 确认 / 点按都切换右栏预览。
+class _GroupNavItem extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final bool selected;
+  final bool autofocus;
+  final bool compact;
+  final VoidCallback onFocus;
+  final VoidCallback onSelect;
+
+  const _GroupNavItem({
+    required this.title,
+    required this.icon,
+    required this.selected,
+    required this.autofocus,
+    required this.compact,
+    required this.onFocus,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content(bool focused, bool pressed) {
+      return AnimatedScale(
+        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          constraints: BoxConstraints(minHeight: compact ? 48 : 56),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: focused
+                ? AppTheme.accent.withValues(alpha: 0.22)
+                : selected
+                ? AppTheme.accent.withValues(alpha: 0.14)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: focused ? AppTheme.accent : Colors.transparent, width: 2),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 4,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: focused || selected ? AppTheme.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Icon(icon, size: 22, color: focused || selected ? AppTheme.accent : Colors.white70),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: focused ? Colors.white : (selected ? AppTheme.accent : Colors.white70),
+                    fontWeight: focused || selected ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ),
+              if (selected) Icon(Icons.chevron_right, size: 20, color: AppTheme.accent),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return DpadFocusable(
+      autofocus: autofocus,
+      // 右栏左移回左栏时落到当前选中导航，不按行位置乱对齐。
+      entry: selected,
+      semanticLabel: title,
+      onFocusChange: (focused) {
+        if (focused) onFocus();
+      },
+      onSelect: onSelect,
+      builder: (context, state, child) => Semantics(selected: selected, child: content(state.focused, state.pressed)),
+      child: content(false, false),
+    );
+  }
+}
+
+/// 竖屏分组：小字灰色组标题 + 一张圆角卡片。
+class _SettingGroup extends StatelessWidget {
+  final _SettingGroupDef group;
+  final bool remoteFocus;
+
+  const _SettingGroup({required this.group, required this.remoteFocus});
 
   @override
   Widget build(BuildContext context) {
@@ -356,27 +658,43 @@ class _SettingGroup extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 24, 8, 10),
           child: Text(
-            title,
+            group.title,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54, letterSpacing: 1.2),
           ),
         ),
-        Container(
-          decoration: BoxDecoration(color: const Color(0xFF161A20), borderRadius: BorderRadius.circular(18)),
-          padding: const EdgeInsets.all(6),
-          child: Column(
-            children: [
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
-                _SettingRowView(row: rows[i], remoteFocus: remoteFocus),
-              ],
-              if (footer != null) ...[
-                if (rows.isNotEmpty) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
-                footer!,
-              ],
-            ],
-          ),
-        ),
+        _SettingGroupCard(group: group, remoteFocus: remoteFocus),
       ],
+    );
+  }
+}
+
+/// 分组卡片本体：行间细分隔线，自定义块（如主题色）接在行之后。
+/// 竖屏与双栏右栏共用，右栏组标题由页面单独渲染大字。
+class _SettingGroupCard extends StatelessWidget {
+  final _SettingGroupDef group;
+  final bool remoteFocus;
+
+  const _SettingGroupCard({required this.group, required this.remoteFocus});
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = group.rows;
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF161A20), borderRadius: BorderRadius.circular(18)),
+      padding: const EdgeInsets.all(6),
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
+            // 首行是右栏区域入口：左栏右移落到这里。
+            _SettingRowView(row: rows[i], remoteFocus: remoteFocus, entry: i == 0),
+          ],
+          if (group.footer != null) ...[
+            if (rows.isNotEmpty) const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0x14FFFFFF)),
+            group.footer!,
+          ],
+        ],
+      ),
     );
   }
 }
@@ -387,17 +705,19 @@ class _SettingRow {
   final String title;
   final String? subtitle;
   final Widget? trailing;
-  final bool autofocus;
   final VoidCallback onTap;
 
-  const _SettingRow({required this.icon, required this.title, this.subtitle, this.trailing, this.autofocus = false, required this.onTap});
+  const _SettingRow({required this.icon, required this.title, this.subtitle, this.trailing, required this.onTap});
 }
 
 class _SettingRowView extends StatelessWidget {
   final _SettingRow row;
   final bool remoteFocus;
 
-  const _SettingRowView({required this.row, required this.remoteFocus});
+  /// 是否为所在遥控区域的入口（双栏右栏首行）。
+  final bool entry;
+
+  const _SettingRowView({required this.row, required this.remoteFocus, this.entry = false});
 
   @override
   Widget build(BuildContext context) {
@@ -446,7 +766,7 @@ class _SettingRowView extends StatelessWidget {
       return InkWell(onTap: row.onTap, canRequestFocus: false, borderRadius: BorderRadius.circular(13), child: content(false, false));
     }
     return DpadFocusable(
-      autofocus: row.autofocus,
+      entry: entry,
       // 触摸走内层 InkWell，避免一次点击触发两次；开关/值等子件不单独占焦点。
       tapToSelect: false,
       onSelect: row.onTap,

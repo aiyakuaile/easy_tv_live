@@ -75,7 +75,6 @@ const String _favoritesTabTitle = '我的收藏';
 List<_VodEntry> _entriesForSession(VodSourceSession session) => [
   if (session.hasHome) _VodEntry.home,
   if (session.hasCatalog) _VodEntry.catalog,
-  if (session.hasSearch) _VodEntry.search,
   if (session.hasLive) _VodEntry.live,
 ];
 
@@ -198,6 +197,30 @@ class _VodHomePageState extends State<VodHomePage> {
     }
   }
 
+  bool _searchOpening = false;
+
+  /// 打开独立搜索页：在当前订阅的各个源里分别搜索，
+  /// 有结果的源纵向分区块展示，每源一行横滑结果。
+  /// [existingSessions] 是首页已打开的会话（借用不释放），
+  /// 其余源由搜索页按需打开、退出时释放。
+  Future<void> _openSearch({int? initialIndex, Map<int, VodSourceSession> existingSessions = const {}}) async {
+    if (_searchOpening || _sources.isEmpty) return;
+    _searchOpening = true;
+    try {
+      await Navigator.of(context).push(
+        VodPageRoute(
+          builder: (_) => _VodSearchPage(
+            sources: _sources,
+            initialIndex: (initialIndex ?? _sourceIndex).clamp(0, _sources.length - 1),
+            existingSessions: existingSessions,
+          ),
+        ),
+      );
+    } finally {
+      _searchOpening = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
@@ -235,6 +258,7 @@ class _VodHomePageState extends State<VodHomePage> {
                 onSourceChanged: (index) => _sourceIndex = index,
                 onFavoritesChanged: (value) => _showFavorites = value,
                 onOpenSettings: _openSettings,
+                onOpenSearch: (initial, existing) => _openSearch(initialIndex: initial, existingSessions: existing),
               )
             : VodFadeSlideIn(
                 key: ValueKey(
@@ -251,9 +275,18 @@ class _VodHomePageState extends State<VodHomePage> {
                               sources: _sources,
                               sourceIndex: _sourceIndex,
                               onSelectSource: _openSource,
-                              topBarBuilder: (entries, current, onSelect) =>
-                                  _buildTopBar(form, entries: entries, current: current, onSelectEntry: onSelect),
+                              topBarBuilder: (entries, current, onSelect, {categoryTabs, onExitCategory, sourceTitle = ''}) => _buildTopBar(
+                                form,
+                                entries: entries,
+                                current: current,
+                                onSelectEntry: onSelect,
+                                categoryTabs: categoryTabs,
+                                onExitCategory: onExitCategory,
+                                sourceTitle: sourceTitle,
+                              ),
+                              onExitToFavorites: () => setState(() => _showFavorites = true),
                               onOpenSettings: _openSettings,
+                              onOpenSearch: () => _openSearch(initialIndex: _sourceIndex, existingSessions: {_sourceIndex: session}),
                               initialEntry: _pendingEntry,
                               onInitialEntryConsumed: () {
                                 if (_pendingEntry != null) setState(() => _pendingEntry = null);
@@ -295,6 +328,9 @@ class _VodHomePageState extends State<VodHomePage> {
     required List<_VodEntry> entries,
     required _VodEntry? current,
     required ValueChanged<_VodEntry> onSelectEntry,
+    Widget? categoryTabs,
+    VoidCallback? onExitCategory,
+    String sourceTitle = '',
   }) {
     if (form.isPortrait) return const SizedBox.shrink();
     return _LandscapeTopBar(
@@ -304,6 +340,15 @@ class _VodHomePageState extends State<VodHomePage> {
       currentEntry: current,
       onSelectEntry: onSelectEntry,
       onOpenSettings: _openSettings,
+      // 搜索是独立页面，任何状态（收藏/占位）都能进，前提是订阅里有源。
+      onOpenSearch: _sources.isEmpty
+          ? null
+          : () => _openSearch(initialIndex: _sourceIndex, existingSessions: _session == null ? const {} : {_sourceIndex: _session!}),
+      // 方案二：横屏分类模式下分类 Tab 顶替源 Tab 占顶栏主位，
+      // 左侧返回 + 当前源名小字，顶栏只剩一条；退出分类恢复源 Tab。
+      categoryTabs: _showFavorites ? null : categoryTabs,
+      onExitCategory: onExitCategory,
+      sourceTitle: sourceTitle,
       onSelectTab: (index) {
         if (index == 0) {
           setState(() => _showFavorites = true);
@@ -351,7 +396,8 @@ class _VodHomePageState extends State<VodHomePage> {
               }
             },
             onOpenSettings: _openSettings,
-            showSearch: false,
+            showSearch: _sources.isNotEmpty,
+            onSearch: _sources.isEmpty ? null : () => _openSearch(),
           ),
           Expanded(
             child: _showFavorites
@@ -385,19 +431,17 @@ class _VodHomePageState extends State<VodHomePage> {
   }
 }
 
-enum _VodEntry { home, catalog, search, live }
+enum _VodEntry { home, catalog, live }
 
 extension on _VodEntry {
   String get label => switch (this) {
     _VodEntry.home => '首页',
     _VodEntry.catalog => '分类',
-    _VodEntry.search => '搜索',
     _VodEntry.live => '直播',
   };
   IconData get icon => switch (this) {
     _VodEntry.home => Icons.home_outlined,
     _VodEntry.catalog => Icons.grid_view_outlined,
-    _VodEntry.search => Icons.search,
     _VodEntry.live => Icons.live_tv_outlined,
   };
 }
@@ -522,6 +566,15 @@ class _LandscapeTopBar extends StatelessWidget {
   final ValueChanged<int> onSelectTab;
   final ValueChanged<_VodEntry> onSelectEntry;
   final VoidCallback onOpenSettings;
+
+  /// 打开独立搜索页；为空时不显示搜索图标（订阅里没有源）。
+  final VoidCallback? onOpenSearch;
+
+  /// 分类模式（方案二）：分类 Tab 顶替源 Tab 占顶栏主位，
+  /// 左侧返回 + 当前源名小字，顶栏只剩一条；为空时显示源 Tab。
+  final Widget? categoryTabs;
+  final VoidCallback? onExitCategory;
+  final String sourceTitle;
   const _LandscapeTopBar({
     required this.titles,
     required this.selectedIndex,
@@ -530,6 +583,10 @@ class _LandscapeTopBar extends StatelessWidget {
     required this.onSelectTab,
     required this.onSelectEntry,
     required this.onOpenSettings,
+    this.onOpenSearch,
+    this.categoryTabs,
+    this.onExitCategory,
+    this.sourceTitle = '',
   });
 
   @override
@@ -537,9 +594,8 @@ class _LandscapeTopBar extends StatelessWidget {
     final metrics = VodLandscapeMetrics.of(context);
     final showLabels = !metrics.compactHeight && metrics.screen.width >= 860;
     final showBrandText = metrics.screen.width >= 760;
-    // 搜索收成图标按钮，其余入口按能力排在顶栏右侧。
-    final navEntries = entries.where((e) => e != _VodEntry.search).toList();
-    final hasSearch = entries.contains(_VodEntry.search);
+    // 入口按能力排在顶栏右侧；搜索是独立页面，单独一个图标按钮。
+    final navEntries = entries;
     return Container(
       height: metrics.sourceBarHeight,
       decoration: const BoxDecoration(
@@ -549,19 +605,40 @@ class _LandscapeTopBar extends StatelessWidget {
       padding: EdgeInsets.only(left: metrics.pagePadding, right: metrics.pagePadding - 6),
       child: Row(
         children: [
-          VodOwlMark(size: metrics.brandSize),
-          if (showBrandText) ...[
+          if (categoryTabs != null) ...[
+            // 分类模式：返回 + 当前源名小字，分类 Tab 占主位。
+            _TopBarAction(icon: Icons.arrow_back, label: '返回', showLabel: false, selected: false, onTap: onExitCategory ?? () {}),
+            if (sourceTitle.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: metrics.screen.width >= 1100 ? 180 : 110),
+                child: Text(
+                  sourceTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
+                ),
+              ),
+            ],
             const SizedBox(width: 10),
-            Text(
-              '影视',
-              style: TextStyle(fontSize: metrics.brandTitleSize, fontWeight: FontWeight.w700, color: Colors.white),
+            Expanded(child: categoryTabs!),
+          ] else ...[
+            VodOwlMark(size: metrics.brandSize),
+            if (showBrandText) ...[
+              const SizedBox(width: 10),
+              Text(
+                '影视',
+                style: TextStyle(fontSize: metrics.brandTitleSize, fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+            ],
+            SizedBox(width: metrics.compactHeight ? 10 : 18),
+            Expanded(
+              child: _LargeSourceBar(titles: titles, selectedIndex: selectedIndex, onSelectTab: onSelectTab),
             ),
           ],
-          SizedBox(width: metrics.compactHeight ? 10 : 18),
-          Expanded(
-            child: _LargeSourceBar(titles: titles, selectedIndex: selectedIndex, onSelectTab: onSelectTab),
-          ),
-          for (final entry in navEntries)
+          // 分类模式顶栏只留分类主位 + 搜索/设置，入口收起；
+          // 点返回退出分类即恢复源 Tab 与入口。
+          for (final entry in categoryTabs != null ? const <_VodEntry>[] : navEntries)
             _TopBarAction(
               icon: entry.icon,
               label: entry.label,
@@ -569,14 +646,7 @@ class _LandscapeTopBar extends StatelessWidget {
               selected: entry == currentEntry,
               onTap: () => onSelectEntry(entry),
             ),
-          if (hasSearch)
-            _TopBarAction(
-              icon: Icons.search,
-              label: '搜索',
-              showLabel: false,
-              selected: currentEntry == _VodEntry.search,
-              onTap: () => onSelectEntry(_VodEntry.search),
-            ),
+          if (onOpenSearch != null) _TopBarAction(icon: Icons.search, label: '搜索', showLabel: false, selected: false, onTap: onOpenSearch!),
           _TopBarAction(
             icon: Icons.settings_outlined,
             label: '设置',
@@ -686,7 +756,6 @@ class _PortraitTopBar extends StatefulWidget {
   final ValueChanged<int> onSelectTab;
   final VoidCallback onOpenSettings;
   final VoidCallback? onSearch;
-  final bool searchSelected;
   final VoidCallback? onLive;
   final bool liveSelected;
   final bool showLive;
@@ -705,7 +774,6 @@ class _PortraitTopBar extends StatefulWidget {
     required this.onSelectTab,
     required this.onOpenSettings,
     this.onSearch,
-    this.searchSelected = false,
     this.onLive,
     this.liveSelected = false,
     this.showLive = false,
@@ -985,11 +1053,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
                   tooltip: '搜索',
                   onPressed: widget.onSearch,
                   icon: Icons.search,
-                  color: widget.onSearch == null
-                      ? _PortraitColors.textSecondary.withValues(alpha: 0.68)
-                      : widget.searchSelected
-                      ? _PortraitColors.accent
-                      : Colors.white,
+                  color: widget.onSearch == null ? _PortraitColors.textSecondary.withValues(alpha: 0.68) : Colors.white,
                 ),
               VodIconButton(tooltip: '设置', onPressed: widget.onOpenSettings, icon: Icons.settings_outlined, color: Colors.white),
             ],
@@ -1097,6 +1161,9 @@ class _PortraitPager extends StatefulWidget {
   /// 停在收藏页与否回同步父级（不触发重建），旋转到大屏时保留。
   final ValueChanged<bool> onFavoritesChanged;
   final VoidCallback onOpenSettings;
+
+  /// 打开独立搜索页（初始源下标 + 已打开会话借用表）。
+  final void Function(int initialIndex, Map<int, VodSourceSession> existingSessions) onOpenSearch;
   const _PortraitPager({
     super.key,
     required this.sources,
@@ -1105,6 +1172,7 @@ class _PortraitPager extends StatefulWidget {
     required this.onSourceChanged,
     required this.onFavoritesChanged,
     required this.onOpenSettings,
+    required this.onOpenSearch,
   });
 
   @override
@@ -1129,7 +1197,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
   final Map<int, VodSourceSession> _sessions = {};
   final Map<int, GlobalKey<_VodSourceViewState>> _pageKeys = {};
 
-  /// 当前页入口：搜索/直播状态下禁用滑切源，回到首页才启用。
+  /// 当前页入口：直播状态下禁用滑切源，其余启用。
   _VodEntry? _currentEntry;
   Drag? _rowHandoffDrag;
 
@@ -1183,7 +1251,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
     }
   }
 
-  bool get _swipeEnabled => _currentEntry == null || _currentEntry == _VodEntry.home || _currentEntry == _VodEntry.catalog;
+  bool get _swipeEnabled => _currentEntry != _VodEntry.live;
 
   void _goToPage(int page) {
     if (page == _currentPage || page < 0 || page > widget.sources.length) return;
@@ -1241,13 +1309,10 @@ class _PortraitPagerState extends State<_PortraitPager> {
           selectedIndex: _currentPage,
           onSelectTab: _goToPage,
           onOpenSettings: widget.onOpenSettings,
-          // 收藏页无源能力：搜索/直播图标隐藏，只留设置；
-          // 源页保持原样（搜索按源能力、直播有才显示）。
-          showSearch: !_onFavoritesPage,
-          onSearch: session?.hasSearch == true
-              ? () => _pageKeys[_currentPage - 1]?.currentState?.togglePortraitEntry(_VodEntry.search)
-              : null,
-          searchSelected: _currentEntry == _VodEntry.search,
+          // 搜索是独立页面，收藏页也能进（在当前订阅各源里分别搜）；
+          // 直播图标仍只在有直播能力的源页显示。
+          showSearch: true,
+          onSearch: () => widget.onOpenSearch(_onFavoritesPage ? _lastSourceIndex : _currentPage - 1, Map.of(_sessions)),
           onLive: session?.hasLive == true ? () => _pageKeys[_currentPage - 1]?.currentState?.togglePortraitEntry(_VodEntry.live) : null,
           liveSelected: _currentEntry == _VodEntry.live,
           showLive: !_onFavoritesPage && (session?.hasLive ?? false),
@@ -1324,10 +1389,10 @@ class _PortraitPagerState extends State<_PortraitPager> {
             sources: widget.sources,
             sourceIndex: index,
             onSelectSource: (sourceIndex) => _goToPage(sourceIndex + 1),
-            topBarBuilder: (_, _, _) => const SizedBox.shrink(),
+            topBarBuilder: (_, _, _, {categoryTabs, onExitCategory, sourceTitle = ''}) => const SizedBox.shrink(),
             onOpenSettings: widget.onOpenSettings,
+            onOpenSearch: () => widget.onOpenSearch(index, Map.of(_sessions)),
             showPortraitTopBar: false,
-            isCurrentPage: page == _currentPage,
             onEntryChanged: (entry) {
               if (page == _currentPage) setState(() => _currentEntry = entry);
             },
@@ -1364,18 +1429,30 @@ class _VodSourceView extends StatefulWidget {
   final ValueChanged<int> onSelectSource;
 
   /// 横屏/TV 顶栏构建器：入口状态在源页内，顶栏由父级按当前入口组装。
-  final Widget Function(List<_VodEntry> entries, _VodEntry? current, ValueChanged<_VodEntry> onSelect) topBarBuilder;
+  /// 分类模式传 [categoryTabs] 顶替源 Tab（方案二），
+  /// [onExitCategory] 为顶栏返回动作，[sourceTitle] 为左侧源名小字。
+  final Widget Function(
+    List<_VodEntry> entries,
+    _VodEntry? current,
+    ValueChanged<_VodEntry> onSelect, {
+    Widget? categoryTabs,
+    VoidCallback? onExitCategory,
+    String sourceTitle,
+  })
+  topBarBuilder;
+
+  /// 只有分类入口的源退出分类时回收藏页（恢复源 Tab）。
+  final VoidCallback? onExitToFavorites;
   final VoidCallback onOpenSettings;
+
+  /// 打开独立搜索页。
+  final VoidCallback onOpenSearch;
 
   /// 竖屏分页切源时 Tab 栏在 PageView 外统一绘制，页内不再重复。
   final bool showPortraitTopBar;
 
-  /// 入口（首页/搜索/直播）变化通知分页容器，用于禁用/启用滑切源。
+  /// 入口（首页/分类/直播）变化通知分页容器，用于禁用/启用滑切源。
   final ValueChanged<_VodEntry?>? onEntryChanged;
-
-  /// 竖屏分页里是否为当前页：相邻页会提前构建，
-  /// 只有当前页的搜索框可以自动聚焦，避免邻页抢键盘。
-  final bool isCurrentPage;
 
   /// 大屏从收藏页顶栏回来时要落到的入口（为空走默认第一个）。
   final _VodEntry? initialEntry;
@@ -1389,10 +1466,11 @@ class _VodSourceView extends StatefulWidget {
     required this.sourceIndex,
     required this.onSelectSource,
     required this.topBarBuilder,
+    this.onExitToFavorites,
     required this.onOpenSettings,
+    required this.onOpenSearch,
     this.showPortraitTopBar = true,
     this.onEntryChanged,
-    this.isCurrentPage = true,
     this.initialEntry,
     this.onInitialEntryConsumed,
   });
@@ -1410,6 +1488,11 @@ class _VodSourceViewState extends State<_VodSourceView> {
 
   /// 竖屏内容纵向滚动偏移，驱动 Tab 栏背景渐变。
   final ValueNotifier<double> _scrollOffset = ValueNotifier(0);
+
+  /// 横屏分类模式顶栏分类 Tab 数据（分类页加载/切换时回同步）。
+  List<VodCategory> _catalogCategories = const [];
+  String? _catalogSelectedId;
+  ValueChanged<VodCategory>? _catalogSelect;
 
   @override
   void dispose() {
@@ -1437,8 +1520,18 @@ class _VodSourceViewState extends State<_VodSourceView> {
       key: ValueKey('entry-$effective-${widget.session.info.id}'),
       child: switch (effective) {
         _VodEntry.home => _HomeSectionsView(session: widget.session),
-        _VodEntry.catalog => _CatalogView(session: widget.session),
-        _VodEntry.search => _SearchView(session: widget.session, autofocus: widget.isCurrentPage),
+        _VodEntry.catalog => _CatalogView(
+          session: widget.session,
+          onCategoriesChanged: (categories, selectedId, onSelect) {
+            if (!mounted) return;
+            if (identical(categories, _catalogCategories) && selectedId == _catalogSelectedId) return;
+            setState(() {
+              _catalogCategories = categories;
+              _catalogSelectedId = selectedId;
+              _catalogSelect = onSelect;
+            });
+          },
+        ),
         _VodEntry.live => _LiveView(session: widget.session),
         null => const VodEmptyState(icon: Icons.inbox_outlined, message: '该源没有可浏览的内容入口'),
       },
@@ -1448,7 +1541,7 @@ class _VodSourceViewState extends State<_VodSourceView> {
   /// 竖屏默认落点：有首页进首页；没有首页的源退回分类/搜索/直播，
   /// 避免去掉分类入口展示后这类源在竖屏无内容可看。
   _VodEntry? get _portraitDefaultEntry {
-    for (final entry in [_VodEntry.home, _VodEntry.catalog, _VodEntry.search, _VodEntry.live]) {
+    for (final entry in [_VodEntry.home, _VodEntry.catalog, _VodEntry.live]) {
       if (_entries.contains(entry)) return entry;
     }
     return null;
@@ -1464,12 +1557,23 @@ class _VodSourceViewState extends State<_VodSourceView> {
 
   void _togglePortraitEntry(_VodEntry entry) => togglePortraitEntry(entry);
 
+  /// 退出分类：回首页（或其它入口），顶栏恢复源 Tab；
+  /// 只有分类入口的源回收藏页。
+  void _exitCatalog() {
+    final others = _entries.where((e) => e != _VodEntry.catalog).toList();
+    if (others.isEmpty) {
+      widget.onExitToFavorites?.call();
+      return;
+    }
+    setState(() => _entry = others.contains(_VodEntry.home) ? _VodEntry.home : others.first);
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     if (form.isPortrait) {
       // 竖屏：文字源 Tab 即标题栏，默认首页内容；不展示分类入口，
-      // 搜索/直播收进 Tab 行右侧图标，再点一次回到默认内容。
+      // 直播收进 Tab 行右侧图标，再点一次回到默认内容；搜索打开独立页面。
       // 横屏选过分类后转竖屏也回到首页（不改状态，转回去仍是分类）。
       final effectiveEntry = _entry == _VodEntry.catalog && widget.session.hasHome ? _VodEntry.home : _entry;
       if (!widget.showPortraitTopBar) return _content(effectiveEntry);
@@ -1487,10 +1591,9 @@ class _VodSourceViewState extends State<_VodSourceView> {
               }
             },
             onOpenSettings: widget.onOpenSettings,
-            // 收藏页无源能力：搜索/直播隐藏，只留设置。
-            showSearch: !_showPortraitFavorites,
-            onSearch: widget.session.hasSearch ? () => _togglePortraitEntry(_VodEntry.search) : null,
-            searchSelected: effectiveEntry == _VodEntry.search,
+            // 搜索是独立页面，收藏页也能进；直播只在有能力的源页显示。
+            showSearch: true,
+            onSearch: widget.onOpenSearch,
             onLive: widget.session.hasLive ? () => _togglePortraitEntry(_VodEntry.live) : null,
             liveSelected: effectiveEntry == _VodEntry.live,
             showLive: !_showPortraitFavorites && widget.session.hasLive,
@@ -1513,10 +1616,26 @@ class _VodSourceViewState extends State<_VodSourceView> {
         ],
       );
     }
-    // 横屏/TV：顶栏（源 Tab + 入口）+ 全宽内容，主流影视 App 布局。
+    // 横屏/TV：顶栏 + 全宽内容。分类模式分类 Tab 顶替源 Tab
+    // 占顶栏主位（方案二），退出分类恢复源 Tab。
+    final inCatalog = _entry == _VodEntry.catalog;
     return Column(
       children: [
-        widget.topBarBuilder(_entries, _entry, (entry) => setState(() => _entry = entry)),
+        widget.topBarBuilder(
+          _entries,
+          _entry,
+          (entry) => setState(() => _entry = entry),
+          categoryTabs: inCatalog
+              ? _CategoryFilterBar(
+                  categories: _catalogCategories,
+                  selectedId: _catalogSelectedId,
+                  onSelect: _catalogSelect ?? (_) {},
+                  inTopBar: true,
+                )
+              : null,
+          onExitCategory: inCatalog ? _exitCatalog : null,
+          sourceTitle: widget.session.name,
+        ),
         Expanded(child: _content()),
       ],
     );
@@ -2201,15 +2320,39 @@ class _PosterGridState extends State<_PosterGrid> {
     final metrics = notification.metrics;
     // 竖屏滚过约一屏半出现回到顶部。
     _showBackToTop.value = metrics.pixels > metrics.viewportDimension * 1.5;
-    // 接近底部自动加载下一页（按钮保留作兜底/遥控可达）。
-    if (widget.onLoadMore != null &&
-        !widget.loadingMore &&
-        widget.loadMoreError == null &&
-        metrics.maxScrollExtent > 0 &&
-        metrics.pixels > metrics.maxScrollExtent - metrics.viewportDimension * 0.8) {
+    // 滚动接近底部自动加载下一页，不再常驻「加载更多」按钮；
+    // TV 遥控焦点下移带动滚动，同样触发。
+    _maybeLoadMore(metrics);
+    return false;
+  }
+
+  void _maybeLoadMore(ScrollMetrics metrics) {
+    if (widget.onLoadMore == null || widget.loadingMore || widget.loadMoreError != null) return;
+    if (!metrics.pixels.isFinite || !metrics.maxScrollExtent.isFinite || !metrics.viewportDimension.isFinite) return;
+    if (metrics.pixels > metrics.maxScrollExtent - metrics.viewportDimension * 0.8) {
       widget.onLoadMore!();
     }
-    return false;
+  }
+
+  @override
+  void didUpdateWidget(_PosterGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleFillCheck();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleFillCheck();
+  }
+
+  /// 内容不满一屏（滚不动）但还有下一页时，自动补加载，
+  /// 否则没有滚动事件、永远触发不了下一页。
+  void _scheduleFillCheck() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _maybeLoadMore(_scroll.position);
+    });
   }
 
   @override
@@ -2275,7 +2418,9 @@ class _PosterGridState extends State<_PosterGrid> {
         ],
       );
     }
-    if (widget.onLoadMore == null && !widget.loadingMore && widget.loadMoreError == null) return grid;
+    // 底部只在加载中/失败时出现提示，不常驻「加载更多」按钮：
+    // 滚到底自动触发下一页（见 _maybeLoadMore）。
+    if (!widget.loadingMore && widget.loadMoreError == null) return grid;
     return Column(
       children: [
         Expanded(child: grid),
@@ -2283,16 +2428,14 @@ class _PosterGridState extends State<_PosterGrid> {
           padding: const EdgeInsets.only(bottom: 16),
           child: widget.loadingMore
               ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent))
-              : widget.loadMoreError != null
-              ? Row(
+              : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text('加载更多失败', style: TextStyle(fontSize: 13, color: VodColors.textSecondary)),
                     const SizedBox(width: 10),
                     VodChip(title: '重试', icon: Icons.refresh, onTap: widget.onLoadMore),
                   ],
-                )
-              : VodChip(title: '加载更多', icon: Icons.expand_more, onTap: widget.onLoadMore),
+                ),
         ),
       ],
     );
@@ -2890,9 +3033,128 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
   }
 }
 
+/// 分类 Tab 条：单行文字 Tab + 主题色下划线。
+/// 横屏分类模式（方案二）它顶替源 Tab 占顶栏主位（[inTopBar]，
+/// 无自身底边框/高度随顶栏）；竖屏分类时在内容上方一行。
+/// 遥控聚焦白框+下划线，聚焦/选中自动滚到可视区。
+class _CategoryFilterBar extends StatelessWidget {
+  final List<VodCategory> categories;
+  final String? selectedId;
+  final ValueChanged<VodCategory> onSelect;
+  final bool inTopBar;
+  const _CategoryFilterBar({required this.categories, required this.selectedId, required this.onSelect, this.inTopBar = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    final metrics = VodLandscapeMetrics.of(context);
+    final pad = inTopBar ? 4.0 : (form.isPortrait ? form.pagePadding : metrics.pagePadding);
+    return Container(
+      height: inTopBar ? metrics.sourceBarHeight : (form.isPortrait ? 48 : metrics.chipBarHeight),
+      decoration: inTopBar
+          ? null
+          : const BoxDecoration(
+              border: Border(bottom: BorderSide(color: VodColors.divider)),
+            ),
+      child: categories.isEmpty
+          ? const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '分类',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+            )
+          : ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+              padding: EdgeInsets.symmetric(horizontal: pad),
+              itemCount: categories.length,
+              separatorBuilder: (_, _) => SizedBox(width: form.isTv ? 28 : 20),
+              itemBuilder: (context, index) {
+                final category = categories[index];
+                return _CategoryTab(title: category.label, selected: category.id == selectedId, onTap: () => onSelect(category));
+              },
+            ),
+    );
+  }
+}
+
+class _CategoryTab extends StatelessWidget {
+  final String title;
+  final bool selected;
+  final VoidCallback onTap;
+  const _CategoryTab({required this.title, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    final metrics = VodLandscapeMetrics.of(context);
+    Widget tab(bool focused, [bool pressed = false]) {
+      return AnimatedScale(
+        scale: pressed ? 0.95 : (focused ? 1.06 : 1.0),
+        duration: VodMotion.duration(context, const Duration(milliseconds: 180)),
+        curve: VodMotion.curve,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            border: Border.all(color: focused ? Colors.white : Colors.transparent, width: 2),
+            borderRadius: BorderRadius.circular(10),
+            color: focused ? VodColors.surfaceHigh : Colors.transparent,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: form.isPortrait ? 16 : metrics.chipFontSize + 1,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected || focused ? Colors.white : VodColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 5),
+              AnimatedContainer(
+                duration: VodMotion.duration(context, VodMotion.normal),
+                curve: VodMotion.curve,
+                width: selected ? 22 : 0,
+                height: 3,
+                decoration: BoxDecoration(color: VodColors.accent, borderRadius: BorderRadius.circular(2)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (form.isPortrait) {
+      return VodPressable(
+        pressedScale: 0.95,
+        child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(10), child: tab(false)),
+      );
+    }
+    return DpadFocusable(
+      tapToSelect: false,
+      semanticLabel: title,
+      onSelect: onTap,
+      onFocusChange: (focused) {
+        if (focused) {
+          Scrollable.ensureVisible(context, alignment: 0.5, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+        }
+      },
+      builder: (context, state, child) => GestureDetector(onTap: onTap, child: tab(state.focused, state.pressed)),
+      child: GestureDetector(onTap: onTap, child: tab(false)),
+    );
+  }
+}
+
 class _CatalogView extends StatefulWidget {
   final VodSourceSession session;
-  const _CatalogView({required this.session});
+
+  /// 分类列表/选中回同步源页：横屏分类 Tab 顶替源 Tab 占顶栏主位，
+  /// 顶栏的分类条由源页按这份数据组装，点选回调回这里切换。
+  final void Function(List<VodCategory> categories, String? selectedId, ValueChanged<VodCategory> onSelect)? onCategoriesChanged;
+  const _CatalogView({required this.session, this.onCategoriesChanged});
 
   @override
   State<_CatalogView> createState() => _CatalogViewState();
@@ -2911,16 +3173,43 @@ class _CatalogViewState extends State<_CatalogView> {
   Object? _loadError;
   Object? _loadMoreError;
 
+  List<VodCategory> _categories = const [];
+
   @override
   void initState() {
     super.initState();
-    _categoriesFuture = widget.session.categories().then((categories) {
+    _categoriesFuture = _loadCategories();
+  }
+
+  Future<List<VodCategory>> _loadCategories() {
+    return widget.session.categories().then((categories) {
+      _categories = categories;
       if (categories.isNotEmpty && mounted) {
         _category = categories.first;
         _loadFuture = _loadFirst(categories.first);
       }
+      _reportCategories();
       return categories;
     });
+  }
+
+  void _reportCategories() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onCategoriesChanged?.call(_categories, _category?.id, _selectCategory);
+    });
+  }
+
+  void _selectCategory(VodCategory category) {
+    if (!mounted) return;
+    setState(() {
+      _category = category;
+      _items = const [];
+      _next = null;
+      _loadError = null;
+      _loadMoreError = null;
+      _loadFuture = _loadFirst(category);
+    });
+    _reportCategories();
   }
 
   Future<void> _loadFirst(VodCategory category) async {
@@ -2977,43 +3266,15 @@ class _CatalogViewState extends State<_CatalogView> {
   Widget build(BuildContext context) {
     return _AsyncBody<List<VodCategory>>(
       future: _categoriesFuture,
-      onRetry: () => setState(() => _categoriesFuture = widget.session.categories()),
+      onRetry: () => setState(() => _categoriesFuture = _loadCategories()),
       builder: (categories) {
         if (categories.isEmpty) return const VodEmptyState(icon: Icons.grid_view_outlined, message: '暂无分类');
+        final form = vodFormOf(context);
         return Column(
           children: [
-            SizedBox(
-              height: VodLandscapeMetrics.of(context).chipBarHeight,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                padding: EdgeInsets.fromLTRB(
-                  VodLandscapeMetrics.of(context).pagePadding,
-                  6,
-                  VodLandscapeMetrics.of(context).pagePadding,
-                  6,
-                ),
-                itemCount: categories.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (context, index) {
-                  final category = categories[index];
-                  return VodChip(
-                    title: category.label,
-                    fontSize: VodLandscapeMetrics.of(context).chipFontSize,
-                    hPadding: VodLandscapeMetrics.of(context).chipHPadding,
-                    selected: category.id == _category?.id,
-                    onTap: () => setState(() {
-                      _category = category;
-                      _items = const [];
-                      _next = null;
-                      _loadError = null;
-                      _loadMoreError = null;
-                      _loadFuture = _loadFirst(category);
-                    }),
-                  );
-                },
-              ),
-            ),
+            // 竖屏分类条在内容上方；横屏分类 Tab 已顶替源 Tab
+            // 占顶栏主位（方案二），内容区不再重复一行。
+            if (form.isPortrait) _CategoryFilterBar(categories: categories, selectedId: _category?.id, onSelect: _selectCategory),
             if (_loadError != null && _items.isNotEmpty) VodInlineError(error: _loadError!, onRetry: _refresh),
             Expanded(
               child: _items.isNotEmpty
@@ -3047,55 +3308,109 @@ class _CatalogViewState extends State<_CatalogView> {
   }
 }
 
-class _SearchView extends StatefulWidget {
-  final VodSourceSession session;
+/// 一个源在搜索页里的状态：会话（借用首页已打开的或搜索页自开）、
+/// 结果、分页游标与错误。无结果/不支持搜索的源不展示区块。
+class _SourceSearch {
+  final int index;
+  final PluginSourceInfo info;
+  VodSourceSession? session;
+  bool ownedSession = false;
+  Future<VodSourceSession?>? opening;
+  bool unsupported = false;
+  bool searching = false;
+  bool searched = false;
+  Object? error;
+  List<VodItem> items = const [];
+  String? next;
+  bool loadingMore = false;
+  Object? loadMoreError;
+  _SourceSearch(this.index, this.info);
 
-  /// 竖屏分页相邻页会提前构建，只有当前页自动聚焦弹键盘。
-  final bool autofocus;
-  const _SearchView({required this.session, this.autofocus = true});
-
-  @override
-  State<_SearchView> createState() => _SearchViewState();
+  String get name => session?.name ?? info.name;
+  bool get visible => items.isNotEmpty || error != null;
 }
 
-class _SearchViewState extends State<_SearchView> {
-  final TextEditingController _controller = TextEditingController();
-  List<VodItem> _items = const [];
-  String? _next;
-  bool _loading = false;
-  bool _loadingMore = false;
-  bool _searched = false;
-  String _query = '';
+/// 独立搜索页：点搜索弹出，不再嵌在首页里。
+/// 在当前订阅的各个源中分别搜索（限并发，防多仓时低端盒子卡顿），
+/// 有结果的源全部展示：每个源一个区块，源名称一行标题，
+/// 下面该源结果左右横向滚动一行；纵向滚动看各个源。
+/// 无结果/不支持搜索的源不展示；失败的源保留区块可重试。
+/// 搜索历史/热门词/输入联想保留在本页（热门/联想取初始源的）。
+class _VodSearchPage extends StatefulWidget {
+  final List<PluginSourceInfo> sources;
 
-  /// 搜索/加载更多失败时保留已有结果，错误条/底部提示重试。
-  Object? _error;
-  Object? _loadMoreError;
+  /// 进入搜索页时停留的源（热门词/联想取它，搜索顺序也排第一）。
+  final int initialIndex;
+
+  /// 首页已打开的会话借用表（下标→会话），退出时不释放；
+  /// 不在表里的源由搜索页打开、退出时释放。
+  final Map<int, VodSourceSession> existingSessions;
+  const _VodSearchPage({required this.sources, required this.initialIndex, this.existingSessions = const {}});
+
+  @override
+  State<_VodSearchPage> createState() => _VodSearchPageState();
+}
+
+class _VodSearchPageState extends State<_VodSearchPage> {
+  final TextEditingController _controller = TextEditingController();
+  late final List<_SourceSearch> _states = [for (var i = 0; i < widget.sources.length; i++) _SourceSearch(i, widget.sources[i])];
+  String _query = '';
+  bool _hasSearched = false;
   int _generation = 0;
 
   List<String> _history = const [];
   List<String> _hotWords = const [];
-
-  /// 输入联想：源不支持时 [_suggestSupported] 置 false 后不再探测；
-  /// 输入防抖 350ms，避免每敲一个字就打一次源。
   List<String> _suggestions = const [];
   bool? _suggestSupported;
   Timer? _suggestTimer;
+
+  _SourceSearch get _initial => _states[widget.initialIndex.clamp(0, _states.length - 1)];
 
   @override
   void initState() {
     super.initState();
     _history = VodSearchHistory.all();
-    // 热门词源提供才显示；没提供保持为空，不造假数据。
-    widget.session.hotKeywords().then((words) {
+    // 热门词取初始源（源提供才显示，不造假数据）。
+    _ensureSession(_initial).then((session) async {
+      if (session == null || !session.hasSearch) return;
+      final words = await session.hotKeywords();
       if (mounted && words.isNotEmpty) setState(() => _hotWords = words);
     });
   }
 
   @override
   void dispose() {
+    _generation++;
     _suggestTimer?.cancel();
     _controller.dispose();
+    for (final state in _states) {
+      if (state.ownedSession) state.session?.dispose();
+    }
     super.dispose();
+  }
+
+  /// 打开（或借用）源会话；不支持搜索标记 unsupported。
+  Future<VodSourceSession?> _ensureSession(_SourceSearch state) {
+    if (state.session != null) return Future.value(state.session);
+    return state.opening ??= () async {
+      try {
+        final existing = widget.existingSessions[state.index];
+        if (existing != null) {
+          state.session = existing;
+          state.ownedSession = false;
+        } else {
+          state.session = await VodSourceSession.open(state.info);
+          state.ownedSession = true;
+        }
+        if (!state.session!.hasSearch) state.unsupported = true;
+        return state.session;
+      } catch (e) {
+        state.error = e;
+        return null;
+      } finally {
+        state.opening = null;
+      }
+    }();
   }
 
   void _onTextChanged(String text) {
@@ -3106,7 +3421,9 @@ class _SearchViewState extends State<_SearchView> {
       return;
     }
     _suggestTimer = Timer(const Duration(milliseconds: 350), () async {
-      final words = await widget.session.suggest(query);
+      final session = await _ensureSession(_initial);
+      if (session == null || !session.hasSearch || !mounted || _controller.text.trim() != query) return;
+      final words = await session.suggest(query);
       if (!mounted || _controller.text.trim() != query) return;
       if (words == null) {
         _suggestSupported = false;
@@ -3123,59 +3440,114 @@ class _SearchViewState extends State<_SearchView> {
     if (word != null) _controller.text = word;
     FocusScope.of(context).unfocus();
     _suggestTimer?.cancel();
+    final generation = ++_generation;
     setState(() {
       _query = query;
-      _searched = true;
-      _loading = true;
-      _error = null;
+      _hasSearched = true;
       _suggestions = const [];
-      // 旧结果先保留，搜到新的再替换；失败也不白屏。
+      for (final state in _states) {
+        state
+          ..items = const []
+          ..next = null
+          ..error = null
+          ..loadMoreError = null
+          ..searched = false
+          ..searching = !state.unsupported;
+      }
     });
     VodSearchHistory.record(query).then((_) {
       if (mounted) setState(() => _history = VodSearchHistory.all());
     });
-    _searchFirst(query);
+    // 初始源排第一，其余按订阅顺序；限 3 并发逐个搜，
+    // 有结果的源区块陆续出现，不等全部搜完才展示。
+    final order = [
+      _initial,
+      for (final state in _states)
+        if (state != _initial) state,
+    ];
+    var cursor = 0;
+    Future<void> worker() async {
+      while (cursor < order.length && generation == _generation && mounted) {
+        final state = order[cursor++];
+        await _searchOne(state, generation);
+      }
+    }
+
+    for (var i = 0; i < 3 && i < order.length; i++) {
+      worker();
+    }
   }
 
-  Future<void> _searchFirst(String query) async {
-    final generation = ++_generation;
+  Future<void> _searchOne(_SourceSearch state, int generation) async {
+    if (state.unsupported) {
+      state
+        ..searching = false
+        ..searched = true;
+      return;
+    }
+    final session = await _ensureSession(state);
+    if (!mounted || generation != _generation) return;
+    if (session == null || state.unsupported) {
+      setState(() {
+        state
+          ..searching = false
+          ..searched = true;
+      });
+      return;
+    }
     try {
-      final page = await widget.session.search(query);
+      final page = await session.search(_query);
       if (!mounted || generation != _generation) return;
       setState(() {
-        _items = page.items;
-        _next = page.next;
-        _loading = false;
-        _error = null;
-        _loadMoreError = null;
+        state
+          ..items = page.items
+          ..next = page.next
+          ..error = null
+          ..searching = false
+          ..searched = true;
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _loading = false;
-        _error = e;
+        state
+          ..error = e
+          ..searching = false
+          ..searched = true;
       });
     }
   }
 
-  Future<void> _loadMore() async {
-    final next = _next;
-    if (next == null || _loadingMore) return;
+  void _retrySource(_SourceSearch state) {
     setState(() {
-      _loadingMore = true;
-      _loadMoreError = null;
+      state
+        ..error = null
+        ..searching = true
+        ..searched = false;
+    });
+    _searchOne(state, _generation);
+  }
+
+  Future<void> _loadMore(_SourceSearch state) async {
+    final session = state.session;
+    final next = state.next;
+    if (session == null || next == null || state.loadingMore) return;
+    setState(() {
+      state
+        ..loadingMore = true
+        ..loadMoreError = null;
     });
     try {
-      final page = await widget.session.search(_query, cursor: next);
+      final page = await session.search(_query, cursor: next);
       if (!mounted) return;
       setState(() {
-        _items = [..._items, ...page.items];
-        _next = page.next;
+        state
+          ..items = [...state.items, ...page.items]
+          ..next = page.next;
       });
     } catch (e) {
-      if (mounted) setState(() => _loadMoreError = e);
+      if (mounted) setState(() => state.loadMoreError = e);
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted) setState(() => state.loadingMore = false);
     }
   }
 
@@ -3184,24 +3556,19 @@ class _SearchViewState extends State<_SearchView> {
     if (mounted) setState(() => _history = const []);
   }
 
-  /// 未搜索时的引导区：搜索历史（可清空/点选重搜）+ 热门词（源提供才有）。
   Widget _buildGuide(VodForm form) {
     if (_history.isEmpty && _hotWords.isEmpty) {
       return const VodEmptyState(icon: Icons.search, message: '输入片名开始搜索');
     }
+    final pad = form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding;
     return ListView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-      padding: EdgeInsets.fromLTRB(
-        form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
-        8,
-        form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
-        24,
-      ),
+      padding: EdgeInsets.fromLTRB(pad, 8, pad, 24),
       children: [
         if (_history.isNotEmpty) ...[
           Row(
             children: [
-              Expanded(child: VodSectionHeader(title: '搜索历史')),
+              const Expanded(child: VodSectionHeader(title: '搜索历史')),
               VodChip(title: '清空', icon: Icons.delete_outline, onTap: _clearHistory),
             ],
           ),
@@ -3214,7 +3581,7 @@ class _SearchViewState extends State<_SearchView> {
         ],
         if (_hotWords.isNotEmpty) ...[
           if (_history.isNotEmpty) const SizedBox(height: 28),
-          VodSectionHeader(title: '热门搜索'),
+          const VodSectionHeader(title: '热门搜索'),
           const SizedBox(height: 12),
           Wrap(
             spacing: 10,
@@ -3228,107 +3595,317 @@ class _SearchViewState extends State<_SearchView> {
     );
   }
 
-  Widget _buildBody(VodForm form) {
-    if (!_searched) return _buildGuide(form);
-    if (_loading && _items.isEmpty) return const VodSkeleton();
-    if (_error != null && _items.isEmpty) {
-      return VodErrorState(title: '搜索失败', error: _error, onRetry: () => _submit(_query));
+  Widget _buildResults(VodForm form) {
+    final visible = _states.where((e) => e.visible).toList();
+    final searchingCount = _states.where((e) => e.searching).length;
+    if (visible.isEmpty && searchingCount == 0) {
+      return VodEmptyState(icon: Icons.search_off_outlined, message: '在 ${_states.length} 个源里都没有找到「$_query」');
     }
-    if (_items.isEmpty) {
-      return const VodEmptyState(icon: Icons.search_off_outlined, message: '没有找到相关内容');
-    }
+    final pad = form.isPortrait ? 12.0 : VodLandscapeMetrics.of(context).pagePadding;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (_error != null) VodInlineError(error: _error!, onRetry: () => _submit(_query)),
+        if (searchingCount > 0)
+          Padding(
+            padding: EdgeInsets.fromLTRB(pad, 2, pad, 6),
+            child: Row(
+              children: [
+                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)),
+                const SizedBox(width: 10),
+                Text(
+                  '正在各源搜索「$_query」… 已完成 ${_states.length - searchingCount}/${_states.length} 个源',
+                  style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
         Expanded(
-          child: _PosterGrid(
-            items: _items,
-            session: widget.session,
-            onLoadMore: _next == null ? null : _loadMore,
-            loadingMore: _loadingMore,
-            loadMoreError: _loadMoreError,
+          child: ListView.builder(
+            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+            padding: EdgeInsets.only(bottom: 24),
+            itemCount: visible.length,
+            itemBuilder: (context, index) => _buildSourceSection(form, visible[index]),
           ),
         ),
       ],
     );
   }
 
+  /// 一个源的区块：源名称一行标题 + 结果一行横滑。
+  Widget _buildSourceSection(VodForm form, _SourceSearch state) {
+    final pad = form.isPortrait ? 12.0 : VodLandscapeMetrics.of(context).pagePadding;
+    return VodFadeSlideIn(
+      id: 'search-src-${state.info.id}-$_query',
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(pad, 10, pad, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: VodSectionHeader(title: state.name, count: state.items.isEmpty ? null : state.items.length),
+                  ),
+                  if (state.loadingMore)
+                    SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)),
+                ],
+              ),
+            ),
+            if (state.items.isEmpty && state.error != null)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: pad),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '搜索失败：${vodFriendlyError(state.error!)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    VodChip(title: '重试', icon: Icons.refresh, onTap: () => _retrySource(state)),
+                  ],
+                ),
+              )
+            else
+              _SourceResultRow(state: state, onLoadMore: () => _loadMore(state)),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    return Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
-            form.isPortrait ? 8 : (VodLandscapeMetrics.of(context).compactHeight ? 10 : 16),
-            form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
-            12,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  autofocus: form.isPortrait && widget.autofocus,
-                  style: TextStyle(fontSize: form.isTv ? 19 : 16),
-                  decoration: InputDecoration(
-                    hintText: '输入片名搜索',
-                    hintStyle: const TextStyle(color: VodColors.textSecondary),
-                    prefixIcon: const Icon(Icons.search, color: VodColors.textSecondary),
-                    suffixIcon: _controller.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清空',
-                            icon: const Icon(Icons.clear, color: VodColors.textSecondary),
-                            onPressed: () {
-                              _controller.clear();
-                              _onTextChanged('');
-                              setState(() {});
-                            },
-                          ),
-                    filled: true,
-                    fillColor: VodColors.surface,
-                    contentPadding: EdgeInsets.symmetric(vertical: form.isTv ? 18 : 14),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(999),
-                      borderSide: BorderSide(color: VodColors.accent, width: 1.5),
+    final pad = form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding;
+    return Scaffold(
+      backgroundColor: form.isPortrait ? _PortraitColors.background : VodColors.background,
+      body: SafeArea(
+        // 横屏纯沉浸式铺满；竖屏保留安全区。
+        top: form.isPortrait,
+        bottom: form.isPortrait,
+        left: form.isPortrait,
+        right: form.isPortrait,
+        child: Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                pad - 8,
+                form.isPortrait ? 8 : (VodLandscapeMetrics.of(context).compactHeight ? 10 : 16),
+                pad,
+                12,
+              ),
+              child: Row(
+                children: [
+                  _SearchBackButton(onTap: () => Navigator.of(context).maybePop()),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      autofocus: form.isPortrait,
+                      style: TextStyle(fontSize: form.isTv ? 19 : 16),
+                      decoration: InputDecoration(
+                        hintText: '输入片名搜索',
+                        hintStyle: const TextStyle(color: VodColors.textSecondary),
+                        prefixIcon: const Icon(Icons.search, color: VodColors.textSecondary),
+                        suffixIcon: _controller.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '清空',
+                                icon: const Icon(Icons.clear, color: VodColors.textSecondary),
+                                onPressed: () {
+                                  _controller.clear();
+                                  _onTextChanged('');
+                                  setState(() {});
+                                },
+                              ),
+                        filled: true,
+                        fillColor: VodColors.surface,
+                        contentPadding: EdgeInsets.symmetric(vertical: form.isTv ? 18 : 14),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(999),
+                          borderSide: BorderSide(color: VodColors.accent, width: 1.5),
+                        ),
+                      ),
+                      textInputAction: TextInputAction.search,
+                      onChanged: (text) {
+                        setState(() {});
+                        _onTextChanged(text);
+                      },
+                      onSubmitted: (_) => _submit(),
                     ),
                   ),
-                  textInputAction: TextInputAction.search,
-                  onChanged: (text) {
-                    setState(() {});
-                    _onTextChanged(text);
-                  },
-                  onSubmitted: (_) => _submit(),
+                  const SizedBox(width: 12),
+                  VodChip(title: '搜索', selected: true, onTap: () => _submit()),
+                ],
+              ),
+            ),
+            if (_suggestions.isNotEmpty)
+              SizedBox(
+                height: form.isTv ? 56 : 48,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                  padding: EdgeInsets.fromLTRB(pad, 0, pad, 8),
+                  itemCount: _suggestions.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) =>
+                      VodChip(title: _suggestions[index], icon: Icons.search, onTap: () => _submit(_suggestions[index])),
                 ),
               ),
-              const SizedBox(width: 12),
-              VodChip(title: '搜索', selected: true, onTap: () => _submit()),
-            ],
-          ),
+            Expanded(child: _hasSearched ? _buildResults(form) : _buildGuide(form)),
+          ],
         ),
-        if (_suggestions.isNotEmpty)
-          SizedBox(
-            height: form.isTv ? 56 : 48,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-              padding: EdgeInsets.fromLTRB(
-                form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
-                0,
-                form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding,
-                8,
-              ),
-              itemCount: _suggestions.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
-              itemBuilder: (context, index) =>
-                  VodChip(title: _suggestions[index], icon: Icons.search, onTap: () => _submit(_suggestions[index])),
-            ),
+      ),
+    );
+  }
+}
+
+/// 搜索页返回按钮：竖屏触摸，大屏遥控可聚焦。
+class _SearchBackButton extends StatelessWidget {
+  final VoidCallback onTap;
+  const _SearchBackButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final form = vodFormOf(context);
+    if (form.isPortrait) {
+      return VodIconButton(tooltip: '返回', onPressed: onTap, icon: Icons.arrow_back, color: Colors.white);
+    }
+    return DpadFocusable(
+      tapToSelect: false,
+      semanticLabel: '返回',
+      onSelect: onTap,
+      builder: (context, state, child) => GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: VodMotion.duration(context, VodMotion.normal),
+          curve: VodMotion.curve,
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: state.focused ? VodColors.surfaceHigh : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2),
+            boxShadow: state.focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
           ),
-        Expanded(child: _buildBody(form)),
-      ],
+          child: Icon(Icons.arrow_back, size: form.isTv ? 26 : 22, color: Colors.white),
+        ),
+      ),
+      child: const SizedBox.shrink(),
+    );
+  }
+}
+
+/// 一个源的搜索结果行：海报横向滚动，滑近行尾自动加载该源下一页
+/// （不常驻加载更多按钮）；失败在行尾给重试。
+class _SourceResultRow extends StatefulWidget {
+  final _SourceSearch state;
+  final VoidCallback onLoadMore;
+  const _SourceResultRow({required this.state, required this.onLoadMore});
+
+  @override
+  State<_SourceResultRow> createState() => _SourceResultRowState();
+}
+
+class _SourceResultRowState extends State<_SourceResultRow> with AutomaticKeepAliveClientMixin {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_maybeLoadMore);
+    _scheduleFillCheck();
+  }
+
+  @override
+  void didUpdateWidget(_SourceResultRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleFillCheck();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _maybeLoadMore() {
+    final state = widget.state;
+    if (!_scroll.hasClients || state.next == null || state.loadingMore || state.loadMoreError != null) return;
+    final position = _scroll.position;
+    if (!position.pixels.isFinite || !position.maxScrollExtent.isFinite || !position.viewportDimension.isFinite) return;
+    if (position.pixels > position.maxScrollExtent - position.viewportDimension * 0.6) {
+      widget.onLoadMore();
+    }
+  }
+
+  /// 结果不满一行宽（滚不动）但还有下一页时自动补加载。
+  void _scheduleFillCheck() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _maybeLoadMore();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final form = vodFormOf(context);
+    final state = widget.state;
+    final session = state.session;
+    if (session == null) return const SizedBox.shrink();
+    final metrics = VodLandscapeMetrics.of(context);
+    final pad = form.isPortrait ? 12.0 : metrics.pagePadding;
+    final cardWidth = form.isPortrait
+        ? (MediaQuery.sizeOf(context).width - 24 - 16) / 3.15
+        : metrics.sectionCardWidthFor(metrics.contentWidth);
+    final rowHeight = form.isPortrait ? cardWidth * 1.5 + 40 : metrics.sectionRailHeightFor(cardWidth);
+    final showTail = state.loadingMore || state.loadMoreError != null;
+    return SizedBox(
+      height: rowHeight,
+      child: ListView.separated(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        padding: EdgeInsets.symmetric(horizontal: pad),
+        itemCount: state.items.length + (showTail ? 1 : 0),
+        separatorBuilder: (_, _) => SizedBox(width: form.isPortrait ? 8 : metrics.gridSpacing),
+        itemBuilder: (context, index) {
+          if (index >= state.items.length) {
+            return SizedBox(
+              width: cardWidth,
+              child: Center(
+                child: state.loadingMore
+                    ? CircularProgressIndicator(strokeWidth: 2, color: VodColors.accent)
+                    : VodChip(title: '重试', icon: Icons.refresh, onTap: widget.onLoadMore),
+              ),
+            );
+          }
+          final item = state.items[index];
+          VodCoverPrecache.precache(
+            context,
+            state.items.skip(index + 1).take(3).map((e) => e.cover),
+            cacheWidth: form.isPortrait ? 360 : 420,
+          );
+          return SizedBox(
+            width: cardWidth,
+            child: VodPosterCard(
+              item: item,
+              portraitHome: form.isPortrait,
+              onTap: () => openVodDetail(context, session, item),
+              onLongPress: () => showVodPosterMenu(context, session: session, item: item),
+            ),
+          );
+        },
+      ),
     );
   }
 }

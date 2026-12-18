@@ -824,113 +824,28 @@ class _VodDetailPageState extends State<VodDetailPage> {
     ];
   }
 
-  /// 选集按钮右上角标：当前集白底红播放图标，锁定集深底锁图标。
-  /// 角标探出按钮边角，不占文字宽度，长集名换行不受挤压；
-  /// 安卓 TV 焦点框仍贴合按钮本体，角标骑在框角上不影响焦点移动。
-  Widget _episodeBadge({required bool locked, required bool isTv}) {
-    final size = isTv ? 20.0 : 18.0;
-    return Positioned(
-      top: -5,
-      right: -5,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: locked ? const Color(0xFF2A3038) : Colors.white,
-          shape: BoxShape.circle,
-          border: locked ? Border.all(color: VodColors.divider) : null,
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4, offset: const Offset(0, 1))],
-        ),
-        child: Icon(
-          locked ? Icons.lock_outline : Icons.play_arrow,
-          size: isTv ? 13 : 12,
-          color: locked ? VodColors.textSecondary : VodColors.accent,
-        ),
-      ),
-    );
-  }
-
-  /// 选集网格；分集带季号时按季分组显示。
+  /// 选集流式布局：按钮宽度按集名动态生成，长名更宽完整显示、
+  /// 短名紧凑；分集带季号时按季分组显示。
   List<Widget> _episodeGroups(VodDetail detail, VodPlaylist playlist, VodForm form) {
-    final columns = switch (form) {
-      VodForm.phonePortrait => 5,
-      VodForm.phoneLandscape => 8,
-      VodForm.tv => 10,
-    };
     Widget grid(List<(int, VodEpisode)> entries) {
-      final fontSize = form.isTv ? 17.0 : 14.0;
-      // 按本组最长集名定列数/行数/统一行高：长集名（如日期命名）
-      // 换行完整显示，不再单行省略成一排「2026…」分不清；
-      // 短集名保持首选列数与最小高度，居中不显得空。
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final layout = EpisodeGrid.resolve(
-            labels: [for (final (_, episode) in entries) episode.label],
-            // 扣掉网格右内边距（给当前/锁定角标留出不被裁切的空间）。
-            availableWidth: constraints.maxWidth - 6,
-            preferredColumns: columns,
-            fontSize: MediaQuery.textScalerOf(context).scale(fontSize),
-            minCellHeight: form.isTv ? 60 : 42,
-            verticalPadding: form.isTv ? 16 : 12,
-          );
-          return GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            // 角标探出按钮右上角，顶部/右侧留边距避免被网格裁切。
-            padding: const EdgeInsets.only(top: 6, right: 6),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: layout.columns,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-              mainAxisExtent: layout.cellHeight,
-            ),
-            itemCount: entries.length,
-            itemBuilder: (context, i) {
-              final (index, episode) = entries[i];
-              final current = index == _currentEpisodeIndex;
-              return VodFocusShell(
-                radius: 10,
-                onTap: episode.locked ? null : () => _play(detail, index),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Positioned.fill(
-                      child: AnimatedContainer(
-                        duration: VodMotion.duration(context, VodMotion.normal),
-                        curve: VodMotion.curve,
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: current ? VodColors.brandRedBright : VodColors.surfaceHigh,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.transparent),
-                        ),
-                        child: Text(
-                          episode.label,
-                          maxLines: layout.lines,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: fontSize,
-                            height: EpisodeGrid.lineHeightFactor,
-                            fontWeight: current ? FontWeight.w700 : FontWeight.normal,
-                            color: episode.locked
-                                ? VodColors.textSecondary.withValues(alpha: 0.8)
-                                : current
-                                ? Colors.white
-                                : VodColors.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    // 播放/锁定图标做右上角标，不占文字宽度、不挤压集名。
-                    if (episode.locked || current) _episodeBadge(locked: episode.locked, isTv: form.isTv),
-                  ],
-                ),
-              );
-            },
-          );
+      return VodEpisodeFlow(
+        fontSize: form.isTv ? 17 : 14,
+        minHeight: form.isTv ? 60 : 42,
+        minWidth: switch (form) {
+          VodForm.phonePortrait => 56,
+          VodForm.phoneLandscape => 64,
+          VodForm.tv => 76,
         },
+        currentColor: VodColors.brandRedBright,
+        choices: [
+          for (final (index, episode) in entries)
+            VodEpisodeChoice(
+              label: episode.label,
+              current: index == _currentEpisodeIndex,
+              locked: episode.locked,
+              onTap: () => _play(detail, index),
+            ),
+        ],
       );
     }
 
@@ -1198,43 +1113,41 @@ class _VodDetailSkeletonState extends State<_VodDetailSkeleton> with SingleTicke
     ];
   }
 
-  /// 选集网格骨架：列数/格高与真实选集一致（短集名最小高度），
+  /// 选集骨架：与真实选集一样流式不等宽按钮，
   /// 第一格红色提示当前集位置，其余深色块带居中集名条。
   List<Widget> _episodes() {
-    final columns = switch (_form) {
-      VodForm.phonePortrait => 5,
-      VodForm.phoneLandscape => 8,
-      VodForm.tv => 10,
-    };
+    final widths = _form.isTv
+        ? const [76.0, 92.0, 76.0, 120.0, 76.0, 92.0, 76.0, 76.0]
+        : const [56.0, 68.0, 56.0, 96.0, 56.0, 68.0, 56.0, 56.0];
     return [
       _sectionHeader(0.5),
       const SizedBox(height: 12),
-      GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          mainAxisExtent: _form.isTv ? 60 : 42,
-        ),
-        itemCount: columns * 2,
-        itemBuilder: (context, index) => _block(
-          radius: 10,
-          phase: 0.55 + (index % columns) * 0.05,
-          accent: index == 0,
-          warm: index != 0,
-          child: FractionallySizedBox(
-            widthFactor: 0.42,
-            child: Container(
-              height: 10,
-              decoration: BoxDecoration(
-                color: (index == 0 ? VodColors.cream : VodColors.textSecondary).withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(5),
+      Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (var index = 0; index < widths.length; index++)
+            SizedBox(
+              width: widths[index],
+              height: _form.isTv ? 60 : 42,
+              child: _block(
+                radius: 10,
+                phase: 0.55 + index * 0.05,
+                accent: index == 0,
+                warm: index != 0,
+                child: FractionallySizedBox(
+                  widthFactor: 0.42,
+                  child: Container(
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: (index == 0 ? VodColors.cream : VodColors.textSecondary).withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
+        ],
       ),
     ];
   }

@@ -102,70 +102,38 @@ void main() {
     });
   });
 
-  group('选集网格布局估算', () {
-    // 竖屏详情：内容宽约 352（390 屏宽扣页面边距与角标留白），首选 5 列。
-    EpisodeGridLayout portrait(List<String> labels) =>
-        EpisodeGrid.resolve(labels: labels, availableWidth: 352, preferredColumns: 5, fontSize: 14, minCellHeight: 42);
+  group('选集按钮动态宽度', () {
+    double widthOf(String label, {double available = 352, double minWidth = 56, double fontSize = 14}) => EpisodeButtonWidth.resolve(
+      labelWidth: EpisodeButtonWidth.estimateLabelWidth(label, fontSize),
+      availableWidth: available,
+      minWidth: minWidth,
+    );
 
-    test('短集名保持首选列数、单行、最小高度', () {
-      final layout = portrait([for (var i = 1; i <= 25; i++) '第$i集']);
-      expect(layout.columns, 5);
-      expect(layout.lines, 1);
-      expect(layout.cellHeight, 42);
+    test('短集名紧凑：不低于最小宽度，也不变宽', () {
+      expect(widthOf('1'), 56);
+      expect(widthOf('第1集'), closeTo(66.4, 0.001));
     });
 
-    test('第100集竖屏单行放得下（图标为角标不占文字宽度）', () {
-      final layout = portrait([for (var i = 1; i <= 120; i++) '第$i集']);
-      expect(layout.columns, 5);
-      expect(layout.lines, 1);
+    test('长集名按钮更宽，单行完整放得下', () {
+      final date = widthOf('2026年12月18日');
+      expect(date, greaterThan(widthOf('第1集')));
+      // 按钮宽 >= 集名估算宽 + 内边距，文字不省略。
+      expect(date, greaterThanOrEqualTo(EpisodeButtonWidth.estimateLabelWidth('2026年12月18日', 14) + EpisodeButtonWidth.horizontalPadding));
+      expect(widthOf('2026年12月18日第25期特别节目完整版'), greaterThan(date));
     });
 
-    test('日期长集名竖屏换行 3 行完整显示，行高统一加高', () {
-      final layout = portrait([for (var i = 1; i <= 25; i++) '2026年12月${i.toString().padLeft(2, '0')}日']);
-      expect(layout.columns, 5);
-      expect(layout.lines, 3);
-      expect(layout.cellHeight, 64.5);
+    test('集名长到超过整行时占满一行（换行完整显示）', () {
+      expect(widthOf('这是一个极端超长的集名用来验证占满整行换行完整显示不截断'), 352);
     });
 
-    test('超长集名 3 行放不下时减少列数加宽按钮', () {
-      final layout = portrait(['2026年12月18日第25期特别节目完整版']);
-      expect(layout.columns, 3);
-      expect(layout.lines, 3);
-    });
-
-    test('极端超长集名最少列数 + 3 行封顶省略', () {
-      final layout = portrait(['这是一个极端超长的集名用来验证三行封顶省略不会无限加高网格']);
-      expect(layout.columns, 3);
-      expect(layout.lines, EpisodeGrid.maxLines);
-      expect(layout.cellHeight, 64.5);
-    });
-
-    test('安卓 TV 详情宽格日期集名单行、更长集名 2 行', () {
-      EpisodeGridLayout tv(List<String> labels) => EpisodeGrid.resolve(
-        labels: labels,
-        availableWidth: 1554,
-        preferredColumns: 10,
-        fontSize: 17,
-        minCellHeight: 60,
-        verticalPadding: 16,
-      );
-      expect(tv(['2026年12月18日']).lines, 1);
-      expect(tv(['2026年12月18日']).columns, 10);
-      final twoLines = tv(['2026年12月18日星期五']);
-      expect(twoLines.lines, 2);
-      expect(twoLines.cellHeight, 60);
-    });
-
-    test('空集名列表回退首选列数与最小高度', () {
-      final layout = portrait(const []);
-      expect(layout.columns, 5);
-      expect(layout.lines, 1);
-      expect(layout.cellHeight, 42);
+    test('可用宽度异常时回退最小宽度', () {
+      expect(EpisodeButtonWidth.resolve(labelWidth: 100, availableWidth: 0, minWidth: 56), 56);
+      expect(EpisodeButtonWidth.resolve(labelWidth: double.nan, availableWidth: 352, minWidth: 56), 56);
     });
 
     test('集名宽度估算：中文 1em、数字 0.6em', () {
-      expect(EpisodeGrid.estimateLabelWidth('第1集', 14), closeTo(36.4, 0.001));
-      expect(EpisodeGrid.estimateLabelWidth('2026', 10), closeTo(24, 0.001));
+      expect(EpisodeButtonWidth.estimateLabelWidth('第1集', 14), closeTo(36.4, 0.001));
+      expect(EpisodeButtonWidth.estimateLabelWidth('2026', 10), closeTo(24, 0.001));
     });
   });
 
