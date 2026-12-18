@@ -206,7 +206,6 @@ class _SettingPageState extends State<SettingPage> {
             _SettingRow(
               icon: Icons.subscriptions_outlined,
               title: S.current.setSubscriptionManagement,
-              subtitle: S.current.setSubscriptionManagementSubtitle,
               onTap: () => _openSubscriptionManagement(context),
             ),
           ],

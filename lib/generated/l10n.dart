@@ -972,9 +972,6 @@ class S {
   }
 
   /// `管理直播与影视订阅、开启或关闭源`
-  String get setSubscriptionManagementSubtitle {
-    return Intl.message('管理直播与影视订阅、开启或关闭源', name: 'setSubscriptionManagementSubtitle', desc: '', args: []);
-  }
 
   /// `超时自动切换线路`
   String get setTimeoutSwitchLine {

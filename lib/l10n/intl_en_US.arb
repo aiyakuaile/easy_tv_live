@@ -369,7 +369,6 @@
   "setAboutApp": "About",
   "setScanToDonate": "Scan to Donate",
   "setSubscriptionManagement": "Subscription Management",
-  "setSubscriptionManagementSubtitle": "Manage live and VOD subscriptions and turn sources on or off",
   "setTimeoutSwitchLine": "Auto-switch Line on Timeout",
   "setTimeoutSwitchLineSubtitle": "Switch to the next line if playback does not start within the selected time",
   "setAppearance": "Appearance",

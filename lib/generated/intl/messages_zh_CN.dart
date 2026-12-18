@@ -226,7 +226,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setSourceSettingsTitle": m18,
     "setSourcesEnabledCount": m19,
     "setSubscriptionManagement": MessageLookupByLibrary.simpleMessage("订阅管理"),
-    "setSubscriptionManagementSubtitle": MessageLookupByLibrary.simpleMessage("管理直播与影视订阅、开启或关闭源"),
     "setSwitchedToVodHome": MessageLookupByLibrary.simpleMessage("已切换到影视首页"),
     "setSyncAllSettings": MessageLookupByLibrary.simpleMessage("同步所有设置"),
     "setSyncBackgroundSettings": MessageLookupByLibrary.simpleMessage("同步美化设置"),

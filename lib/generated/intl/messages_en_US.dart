@@ -234,9 +234,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setSourceSettingsTitle": m18,
     "setSourcesEnabledCount": m19,
     "setSubscriptionManagement": MessageLookupByLibrary.simpleMessage("Subscription Management"),
-    "setSubscriptionManagementSubtitle": MessageLookupByLibrary.simpleMessage(
-      "Manage live and VOD subscriptions and turn sources on or off",
-    ),
     "setSwitchedToVodHome": MessageLookupByLibrary.simpleMessage("Switched to the VOD home"),
     "setSyncAllSettings": MessageLookupByLibrary.simpleMessage("Sync All Settings"),
     "setSyncBackgroundSettings": MessageLookupByLibrary.simpleMessage("Sync Background Settings"),
