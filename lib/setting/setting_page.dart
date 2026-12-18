@@ -47,6 +47,16 @@ class _SettingPageState extends State<SettingPage> {
   /// 双栏形态当前选中的分组下标（成人内容永远是最后一组）。
   int _selectedGroupIndex = 0;
 
+  /// 左栏分组导航自己的滚动控制器：只有导航列表滚动，
+  /// 返回 + 头部在滚动区之外固定，不随导航滚动。
+  final ScrollController _sideNavScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _sideNavScrollController.dispose();
+    super.dispose();
+  }
+
   void _selectGroup(int index) {
     if (_selectedGroupIndex == index) return;
     setState(() => _selectedGroupIndex = index);
@@ -364,53 +374,7 @@ class _SettingPageState extends State<SettingPage> {
                   color: Color(0xFF11151B),
                   border: Border(right: BorderSide(color: Color(0x14FFFFFF))),
                 ),
-                child: DpadRegion(
-                  debugLabel: 'setting-nav',
-                  enter: DpadEnterBehavior.entry,
-                  leftEdge: DpadEdgeBehavior.stop,
-                  rightEdge: DpadEdgeBehavior.leave,
-                  verticalEdge: DpadEdgeBehavior.stop,
-                  // 返回 + 头部固定在顶部，只有分组导航滚动；进入页面时
-                  // 初始焦点落在首组也不会把左栏滚离起始点。
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, 0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildBackButton(compact),
-                            SizedBox(height: compact ? 14 : 24),
-                            _buildSideHeader(compact),
-                            SizedBox(height: compact ? 14 : 28),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: ListView(
-                          primary: false,
-                          padding: EdgeInsets.fromLTRB(navPadding, 0, navPadding, 24),
-                          children: [
-                            for (var i = 0; i < groups.length; i++) ...[
-                              if (i > 0) const SizedBox(height: 6),
-                              _GroupNavItem(
-                                title: groups[i].title,
-                                icon: groups[i].icon,
-                                selected: i == selectedIndex,
-                                // 初始焦点落第一个分组导航，不落返回按钮。
-                                autofocus: i == 0,
-                                compact: compact,
-                                onFocus: () => _selectGroup(i),
-                                onSelect: () => _selectGroup(i),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                child: _buildSideNavigation(groups, selectedIndex: selectedIndex, compact: compact, navPadding: navPadding),
               ),
             ),
             Expanded(
@@ -462,6 +426,70 @@ class _SettingPageState extends State<SettingPage> {
             ),
           ),
       ],
+    );
+  }
+
+  /// 双栏左栏导航：等价于 Material 3 的 extended NavigationRail
+  /// （固定 leading + 可滚动 destinations），但保留自定义实现——
+  /// 官方 NavigationRail 的 destination 只有点选回调、没有聚焦回调，
+  /// 无法做「遥控聚焦即预览右栏」，也接不进 dpad 的区域入口/边缘
+  /// 行为；NavigationDrawer 的 children 整体在一个 ListView 里，
+  /// 头部会随滚动。结构按分栏规范：返回 + 头部固定在滚动区之外，
+  /// 只有分组导航列表滚动，初始焦点落首组也不会把左栏滚离起始点。
+  Widget _buildSideNavigation(
+    List<_SettingGroupDef> groups, {
+    required int selectedIndex,
+    required bool compact,
+    required double navPadding,
+  }) {
+    return DpadRegion(
+      debugLabel: 'setting-nav',
+      enter: DpadEnterBehavior.entry,
+      leftEdge: DpadEdgeBehavior.stop,
+      rightEdge: DpadEdgeBehavior.leave,
+      verticalEdge: DpadEdgeBehavior.stop,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 固定区：返回 + logo 头部，不在任何滚动容器内。
+          Padding(
+            key: const ValueKey('setting-side-fixed-header'),
+            padding: EdgeInsets.fromLTRB(navPadding, compact ? 16 : 28, navPadding, compact ? 14 : 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildBackButton(compact),
+                SizedBox(height: compact ? 14 : 24),
+                _buildSideHeader(compact),
+              ],
+            ),
+          ),
+          // 滚动区：只有分组导航，独立控制器与固定区互不影响。
+          Expanded(
+            child: ListView(
+              key: const ValueKey('setting-side-nav-scroll'),
+              controller: _sideNavScrollController,
+              primary: false,
+              padding: EdgeInsets.fromLTRB(navPadding, 0, navPadding, 24),
+              children: [
+                for (var i = 0; i < groups.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  _GroupNavItem(
+                    title: groups[i].title,
+                    icon: groups[i].icon,
+                    selected: i == selectedIndex,
+                    // 初始焦点落第一个分组导航，不落返回按钮。
+                    autofocus: i == 0,
+                    compact: compact,
+                    onFocus: () => _selectGroup(i),
+                    onSelect: () => _selectGroup(i),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
