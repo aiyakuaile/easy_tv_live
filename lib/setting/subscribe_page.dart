@@ -10,6 +10,7 @@ import 'package:easy_tv_live/util/http_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
+import 'package:easy_tv_live/plugin/plugin_host.dart';
 import 'package:easy_tv_live/plugin/plugin_models.dart';
 import 'package:easy_tv_live/plugin/plugin_store.dart';
 import 'package:easy_tv_live/widget/focus_card.dart';
@@ -55,6 +56,9 @@ class _SubScribePageState extends State<SubScribePage> {
   final _port = 8828;
 
   final _scrollController = ScrollController();
+
+  /// 正在刷新的影视订阅地址集合：对应条目刷新按钮转圈并禁用，防重复点击。
+  final Set<String> _refreshingUrls = {};
 
   @override
   void initState() {
@@ -106,12 +110,14 @@ class _SubScribePageState extends State<SubScribePage> {
             content: Text('${S.current.dataSourceContent}\n$clipText'),
             actions: [
               TextButton(
+                style: _buttonStyle(),
                 onPressed: () {
                   Navigator.of(context).pop(false);
                 },
                 child: Text(S.current.dialogCancel),
               ),
               TextButton(
+                style: _buttonStyle(),
                 onPressed: () {
                   Navigator.of(context).pop(true);
                 },
@@ -272,8 +278,8 @@ class _SubScribePageState extends State<SubScribePage> {
         centerTitle: false,
         leading: widget.isTV || widget.embedded ? const SizedBox.shrink() : null,
         actions: [
-          TextButton(onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
-          TextButton(onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
+          TextButton(style: _buttonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
+          TextButton(style: _buttonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
         ],
       ),
       body: Column(
@@ -281,69 +287,36 @@ class _SubScribePageState extends State<SubScribePage> {
           if ((Platform.isAndroid || Platform.isIOS) && !widget.isTV && _remoteIP != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              color: Colors.green.withValues(alpha: 0.3),
+              color: AppTheme.accent.withValues(alpha: 0.18),
               child: Row(
                 children: [
                   Text(S.current.setDeviceConnectedSyncTip),
                   const Spacer(),
-                  TextButton(onPressed: _showSyncBottomSheet, child: Text(S.current.setSyncNow)),
+                  TextButton(style: _buttonStyle(), onPressed: _showSyncBottomSheet, child: Text(S.current.setSyncNow)),
                 ],
               ),
             ),
           Flexible(
             // 按实际可用宽度分栏（内嵌右栏时不是整屏宽）：够宽且 TV/桌面
-            // 才显示右侧扫码/同步区，列表占 45%；否则列表占满。
+            // 才显示右侧扫码/同步区；否则列表占满。横屏订阅条目一行两条，
+            // 右侧区收窄定宽给列表留两列宽度；竖屏一行一条、原 45% 分栏。
             child: LayoutBuilder(
               builder: (context, constraints) {
+                final size = MediaQuery.sizeOf(context);
+                final landscape = size.width > size.height;
                 final showSidePanel = (widget.isTV || !EnvUtil.isMobile) && constraints.maxWidth >= 640;
+                final listWidth = !showSidePanel
+                    ? constraints.maxWidth
+                    : landscape
+                    ? constraints.maxWidth - (constraints.maxWidth * 0.36).clamp(240.0, 320.0) - 1
+                    : constraints.maxWidth * 0.45;
                 return Row(
                   children: [
                     SizedBox(
-                      width: showSidePanel ? constraints.maxWidth * 0.45 : constraints.maxWidth,
-                      child: ListView.separated(
-                        padding: const EdgeInsets.all(12),
-                        controller: _scrollController,
-                        itemBuilder: (context, index) {
-                          if (index >= _m3uList.length) {
-                            return _buildVodCard(_vodSubscriptions[index - _m3uList.length]);
-                          }
-                          final model = _m3uList[index];
-                          return Builder(
-                            builder: (context) {
-                              return FocusCard(
-                                model: model,
-                                active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
-                                onDelete: () async {
-                                  _m3uList.removeAt(index);
-                                  await M3uUtil.saveLocalData(_m3uList);
-                                  await _getData();
-                                },
-                                onUse: () async {
-                                  for (var element in _m3uList) {
-                                    element.selected = false;
-                                  }
-                                  model.selected = true;
-                                  await SpUtil.remove('m3u_cache');
-                                  await M3uUtil.saveLocalData(_m3uList);
-                                  await PluginStore.activateLive();
-                                  setState(() {});
-                                },
-                                onEdit: (val) async {
-                                  model.link = val;
-                                  await M3uUtil.saveLocalData(_m3uList);
-                                  setState(() {});
-                                },
-                              );
-                            },
-                          );
-                        },
-                        separatorBuilder: (context, index) {
-                          return const SizedBox(height: 10);
-                        },
-                        itemCount: _m3uList.length + _vodSubscriptions.length,
-                      ),
+                      width: listWidth,
+                      child: _buildSubscriptionList(twoColumns: landscape),
                     ),
-                    if (showSidePanel) const VerticalDivider(),
+                    if (showSidePanel) const VerticalDivider(width: 1, thickness: 1),
                     if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
                       Expanded(
                         child: Container(
@@ -416,19 +389,127 @@ class _SubScribePageState extends State<SubScribePage> {
     );
   }
 
+  /// 本页按钮统一样式：文字跟随当前主题色，与设置页一致，
+  /// 不固定红色或其它杂色；紧凑时收内边距适配两列窄卡片。
+  ButtonStyle _buttonStyle({bool compact = false, bool emphasized = false}) {
+    return TextButton.styleFrom(
+      foregroundColor: AppTheme.accent,
+      disabledForegroundColor: AppTheme.accent.withValues(alpha: 0.5),
+      padding: compact ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4) : null,
+      minimumSize: compact ? const Size(0, 36) : null,
+      tapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
+      textStyle: emphasized ? const TextStyle(fontWeight: FontWeight.w600) : null,
+    );
+  }
+
+  /// 订阅条目列表：竖屏一行一条；横屏一行两条（两列等宽、同行等高，
+  /// 卡片紧凑排版）。遥控焦点按几何位置在两列间左右/上下移动，
+  /// 卡片内按钮即焦点落点，与单列时一致。
+  Widget _buildSubscriptionList({required bool twoColumns}) {
+    final itemCount = _m3uList.length + _vodSubscriptions.length;
+    if (!twoColumns) {
+      return ListView.separated(
+        padding: const EdgeInsets.all(12),
+        controller: _scrollController,
+        itemBuilder: (context, index) => _buildSubscriptionItem(index, compact: false),
+        separatorBuilder: (context, index) => const SizedBox(height: 10),
+        itemCount: itemCount,
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      controller: _scrollController,
+      itemBuilder: (context, row) {
+        final first = row * 2;
+        final second = first + 1;
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _buildSubscriptionItem(first, compact: true)),
+              const SizedBox(width: 10),
+              Expanded(child: second < itemCount ? _buildSubscriptionItem(second, compact: true) : const SizedBox.shrink()),
+            ],
+          ),
+        );
+      },
+      separatorBuilder: (context, index) => const SizedBox(height: 10),
+      itemCount: (itemCount + 1) ~/ 2,
+    );
+  }
+
+  Widget _buildSubscriptionItem(int index, {required bool compact}) {
+    if (index >= _m3uList.length) {
+      return _buildVodCard(_vodSubscriptions[index - _m3uList.length], compact: compact);
+    }
+    final model = _m3uList[index];
+    return FocusCard(
+      model: model,
+      compact: compact,
+      active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
+      onDelete: () async {
+        _m3uList.removeAt(index);
+        await M3uUtil.saveLocalData(_m3uList);
+        await _getData();
+      },
+      onUse: () async {
+        for (var element in _m3uList) {
+          element.selected = false;
+        }
+        model.selected = true;
+        await SpUtil.remove('m3u_cache');
+        await M3uUtil.saveLocalData(_m3uList);
+        await PluginStore.activateLive();
+        setState(() {});
+      },
+      onEdit: (val) async {
+        model.link = val;
+        await M3uUtil.saveLocalData(_m3uList);
+        setState(() {});
+      },
+    );
+  }
+
+  /// 刷新一条影视订阅：重新拉取插件列表并更新变更的源。
+  /// 刷新中按钮转圈禁用并有加载提示，成功/失败都有结果提示；
+  /// 失败只展示友好文案，原始异常只记日志。
+  Future<void> _refreshVodSubscription(PluginSubscription subscription) async {
+    if (_refreshingUrls.contains(subscription.url)) return;
+    setState(() => _refreshingUrls.add(subscription.url));
+    EasyLoading.show(status: S.current.setRefreshingSubscription);
+    try {
+      await PluginStore.refreshSubscription(subscription.url);
+      if (!mounted) return;
+      await _getData();
+      AppToast.success(S.current.setSubscriptionRefreshed);
+    } catch (e) {
+      LogUtil.v('影视订阅刷新失败: $e');
+      if (!mounted) return;
+      AppToast.error(e is PluginCallException && e.message.isNotEmpty ? e.message : S.current.setSubscriptionRefreshFailed);
+    } finally {
+      EasyLoading.dismiss();
+      if (mounted) setState(() => _refreshingUrls.remove(subscription.url));
+    }
+  }
+
   /// 影视订阅卡片：和直播订阅同一个列表，带「影视」标签区分。
-  /// 点「启用」激活为首页，点「源设置」逐个开关里面的源。
-  Widget _buildVodCard(PluginSubscription subscription) {
+  /// 点「刷新」重新拉取插件列表/更新源，点「启用」激活为首页，
+  /// 点「源设置」逐个开关里面的源。标签、选中态与按钮颜色全部
+  /// 跟随当前主题色，与设置页一致。
+  Widget _buildVodCard(PluginSubscription subscription, {bool compact = false}) {
     final active = PluginStore.activeState.isVodActive(subscription.url);
+    final refreshing = _refreshingUrls.contains(subscription.url);
     final enabledCount = subscription.sources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
     return Container(
-      padding: const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
+      padding: compact
+          ? const EdgeInsets.only(top: 16, left: 16, right: 6, bottom: 8)
+          : const EdgeInsets.only(top: 20, left: 20, right: 10, bottom: 12),
       decoration: BoxDecoration(
         color: active ? AppTheme.bright.withValues(alpha: 0.5) : const Color(0xFF2B2D30),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -440,41 +521,67 @@ class _SubScribePageState extends State<SubScribePage> {
                 child: Text(S.current.setVodTag, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
               Expanded(
-                child: Text(subscription.name, style: const TextStyle(fontSize: 20), overflow: TextOverflow.ellipsis),
+                child: Text(
+                  subscription.name,
+                  style: TextStyle(fontSize: compact ? 17 : 20),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: compact ? 10 : 12),
           Text(
             S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length, subscription.url),
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 14),
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: compact ? 13 : 14),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Spacer(),
-              TextButton(onPressed: () => _showSourceSettings(subscription), child: Text(S.current.setSourceSettings)),
-              TextButton(
-                onPressed: () async {
-                  await PluginStore.removeSubscription(subscription.url);
-                  await _getData();
-                },
-                child: Text(S.current.delete),
-              ),
-              TextButton(
-                onPressed: active
-                    ? () {}
-                    : () async {
-                        await PluginStore.activateVod(subscription.url);
-                        setState(() {});
-                        AppToast.show(S.current.setSwitchedToVodHome);
-                      },
-                child: Text(active ? S.current.inUse : S.current.setDefault),
-              ),
-            ],
+          if (compact) const Spacer() else const SizedBox(height: 12),
+          if (compact) const SizedBox(height: 6),
+          // 按钮右对齐排布；窄卡片/长文案（英文）放不下时自动换行，
+          // 不溢出。刷新中转圈并禁用，防重复点击。
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  style: _buttonStyle(compact: compact),
+                  onPressed: refreshing ? null : () => _refreshVodSubscription(subscription),
+                  icon: refreshing
+                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.accent))
+                      : const Icon(Icons.refresh, size: 18),
+                  label: Text(S.current.refresh),
+                ),
+                TextButton(
+                  style: _buttonStyle(compact: compact),
+                  onPressed: () => _showSourceSettings(subscription),
+                  child: Text(S.current.setSourceSettings),
+                ),
+                TextButton(
+                  style: _buttonStyle(compact: compact),
+                  onPressed: () async {
+                    await PluginStore.removeSubscription(subscription.url);
+                    await _getData();
+                  },
+                  child: Text(S.current.delete),
+                ),
+                TextButton(
+                  // 使用中是当前选中态：主题色加粗，与普通按钮区分。
+                  style: _buttonStyle(compact: compact, emphasized: active),
+                  onPressed: active
+                      ? () {}
+                      : () async {
+                          await PluginStore.activateVod(subscription.url);
+                          setState(() {});
+                          AppToast.show(S.current.setSwitchedToVodHome);
+                        },
+                  child: Text(active ? S.current.inUse : S.current.setDefault),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -518,6 +625,12 @@ class _SubScribePageState extends State<SubScribePage> {
                         // 说明它为何暂时不显示。
                         final hiddenUnconfirmed = !PluginStore.showMature && !source.matureKnown;
                         return SwitchListTile(
+                          // 开关跟随主题色，与设置页开关同款，不用默认杂色。
+                          activeTrackColor: AppTheme.bright,
+                          activeThumbColor: Colors.white,
+                          inactiveTrackColor: Colors.white24,
+                          inactiveThumbColor: Colors.white70,
+                          trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
                           title: Text(isMature ? '🔞 ${source.name}' : source.name, overflow: TextOverflow.ellipsis),
                           subtitle: hiddenUnconfirmed ? Text(S.current.setAdultHiddenTip) : null,
                           value: PluginStore.isSourceEnabled(fresh.url, source.id),
@@ -606,6 +719,7 @@ class _SubScribePageState extends State<SubScribePage> {
                         automaticallyImplyLeading: false,
                         actions: [
                           TextButton(
+                            style: _buttonStyle(),
                             onPressed: () {
                               Navigator.pop(context, textController.text);
                             },
@@ -620,6 +734,7 @@ class _SubScribePageState extends State<SubScribePage> {
                         child: TextField(
                           controller: textController,
                           autofocus: true,
+                          cursorColor: AppTheme.accent,
                           maxLines: 1,
                           decoration: InputDecoration(hintText: S.current.addFiledHintText, border: InputBorder.none),
                         ),

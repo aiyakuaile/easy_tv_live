@@ -50,6 +50,11 @@ class PluginStore {
   /// 首页动态切换信号：激活直播/影视订阅时通知首页重建。
   static final ValueNotifier<int> activeNotifier = ValueNotifier(0);
 
+  /// 影视订阅刷新代次：刷新当前激活订阅后递增，首页 key 带上它，
+  /// 强制影视首页连同各源会话一起重建，吃到刷新后的源列表与插件文件，
+  /// 而不是继续用缓存的旧会话。
+  static int subscriptionsRevision = 0;
+
   static ActiveSubscriptionState get activeState => ActiveSubscriptionState.fromStored(
     SpUtil.getString(_activeTypeKey, defValue: 'live'),
     SpUtil.getString(_activeVodUrlKey, defValue: ''),
@@ -254,15 +259,71 @@ class PluginStore {
     }
   }
 
-  /// 刷新一条订阅的源列表（重新拉列表，不动已下载的插件文件）。
+  /// 刷新一条影视订阅：重新拉取订阅列表，源有增删改随之更新；
+  /// 版本变化（或列表没给版本号、无法判断）的源重新下载插件文件并
+  /// 回填 meta，版本未变的源保留本地缓存不重复下载。单个源下载失败
+  /// 时保留它的旧缓存与旧标记，不让一次刷新把可用源刷没；新源下载
+  /// 失败则保持未确认，之后进首页时还会重试补齐。
+  /// 列表本身拉取/解析失败抛 [PluginCallException]，旧订阅原样保留。
   static Future<void> refreshSubscription(String url) async {
     final subscriptions = loadSubscriptions();
     final index = subscriptions.indexWhere((e) => e.url == url);
     if (index < 0) return;
+    final old = subscriptions[index];
     final content = await _downloadText(url);
-    final refreshed = await _parseSubscription(url, content, keepLocalPaths: subscriptions[index].sources);
-    subscriptions[index] = refreshed;
+    final parsed = await _parseSubscription(url, content, keepLocalPaths: old.sources);
+    final sources = await _refreshChangedSources(parsed.sources, old.sources);
+    subscriptions[index] = PluginSubscription(url: url, name: parsed.name, addedAt: old.addedAt, sources: sources);
     await saveSubscriptions(subscriptions);
+    // 刷新的是当前激活订阅时通知首页重建（key 带代次，会话一并换新）；
+    // 非激活订阅只更新本地数据，不打扰当前首页。
+    if (isVodActive && activeVodUrl == url) {
+      subscriptionsRevision++;
+      activeNotifier.value++;
+    }
+  }
+
+  /// 给刷新后未确认（新增或版本变化）的源下载插件文件并回填 meta，
+  /// 最多 4 个并发；下载失败的源回退到旧缓存/旧标记（有的话）。
+  static Future<List<PluginSourceInfo>> _refreshChangedSources(List<PluginSourceInfo> sources, List<PluginSourceInfo> oldSources) async {
+    final result = List<PluginSourceInfo>.of(sources);
+    final pending = [
+      for (var i = 0; i < sources.length; i++)
+        if (!sources[i].matureKnown) i,
+    ];
+    for (var start = 0; start < pending.length; start += 4) {
+      final batch = pending.skip(start).take(4);
+      await Future.wait([
+        for (final i in batch)
+          () async {
+            final source = sources[i];
+            try {
+              final content = await _downloadText(source.url);
+              final meta = PluginRuntime.readMeta(content);
+              final localPath = await _cachePluginFile(meta.id, content);
+              result[i] = source.copyWith(
+                localPath: localPath,
+                mature: meta.mature,
+                matureKnown: true,
+                name: meta.name,
+                version: meta.version.isNotEmpty ? meta.version : source.version,
+              );
+            } catch (e) {
+              LogUtil.v('影视源刷新下载失败 ${source.id}: $e');
+              final old = oldSources.where((e) => e.id == source.id).firstOrNull;
+              if (old != null && old.localPath.isNotEmpty) {
+                result[i] = source.copyWith(
+                  localPath: old.localPath,
+                  mature: old.mature,
+                  matureKnown: old.matureKnown,
+                  version: old.version,
+                );
+              }
+            }
+          }(),
+      ]);
+    }
+    return result;
   }
 
   static Future<PluginSubscription> _parseSubscription(
@@ -305,17 +366,23 @@ class PluginStore {
       final pluginUrl = map['url']?.toString() ?? '';
       if (pluginUrl.isEmpty) continue;
       final id = map['id']?.toString() ?? '';
+      final version = map['version']?.toString() ?? '';
+      final resolvedUrl = base.resolve(pluginUrl).toString();
       final old = keepLocalPaths.where((e) => e.id == id).firstOrNull;
+      // 刷新时只有版本与地址都没变的源才保留本地插件缓存与成人标记；
+      // 版本变化、换了地址、或列表没给版本号（无从判断是否更新）的源
+      // 视为待更新：清缓存并标未确认，由刷新流程重新下载回填。
+      final unchanged = old != null && version.isNotEmpty && old.version == version && old.url == resolvedUrl;
       sources.add(
         PluginSourceInfo(
           id: id,
           name: map['name']?.toString() ?? id,
-          version: map['version']?.toString() ?? '',
-          url: base.resolve(pluginUrl).toString(),
+          version: version,
+          url: resolvedUrl,
           description: map['description']?.toString() ?? '',
-          localPath: old?.localPath ?? '',
-          mature: old?.mature ?? false,
-          matureKnown: old?.matureKnown ?? false,
+          localPath: unchanged ? old.localPath : '',
+          mature: unchanged ? old.mature : false,
+          matureKnown: unchanged ? old.matureKnown : false,
         ),
       );
     }

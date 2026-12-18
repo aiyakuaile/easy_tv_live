@@ -213,6 +213,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setPlaybackNetwork": MessageLookupByLibrary.simpleMessage("Playback & Network"),
     "setProcessingRemoteConfig": MessageLookupByLibrary.simpleMessage("Processing remote config"),
     "setProxyTesting": MessageLookupByLibrary.simpleMessage("Testing…"),
+    "setRefreshingSubscription": MessageLookupByLibrary.simpleMessage("Refreshing subscription…"),
     "setRemoteConfig": MessageLookupByLibrary.simpleMessage("Remote Config"),
     "setRemoteConfigActiveTip": MessageLookupByLibrary.simpleMessage(
       "Remote config is active. Changes to it will override in-app settings.",
@@ -233,6 +234,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "setSourceSettingsTitle": m18,
     "setSourcesEnabledCount": m19,
     "setSubscriptionManagement": MessageLookupByLibrary.simpleMessage("Subscription Management"),
+    "setSubscriptionRefreshFailed": MessageLookupByLibrary.simpleMessage("Refresh failed. Check your network and try again"),
+    "setSubscriptionRefreshed": MessageLookupByLibrary.simpleMessage("Subscription refreshed"),
     "setSwitchedToVodHome": MessageLookupByLibrary.simpleMessage("Switched to the VOD home"),
     "setSyncAllSettings": MessageLookupByLibrary.simpleMessage("Sync All Settings"),
     "setSyncBackgroundSettings": MessageLookupByLibrary.simpleMessage("Sync Background Settings"),

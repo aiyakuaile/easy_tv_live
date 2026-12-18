@@ -15,7 +15,12 @@ class HomePage extends StatelessWidget {
       valueListenable: PluginStore.activeNotifier,
       builder: (context, _, _) {
         if (PluginStore.isVodActive) {
-          return VodHomePage(key: ValueKey('vod-${PluginStore.activeVodUrl}'), subscriptionUrl: PluginStore.activeVodUrl);
+          // key 带订阅刷新代次：刷新当前订阅后整页连同各源会话重建，
+          // 不继续用刷新前的旧源列表/旧插件会话。
+          return VodHomePage(
+            key: ValueKey('vod-${PluginStore.activeVodUrl}-r${PluginStore.subscriptionsRevision}'),
+            subscriptionUrl: PluginStore.activeVodUrl,
+          );
         }
         return const LiveHomePage();
       },

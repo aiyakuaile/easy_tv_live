@@ -1298,6 +1298,21 @@ String get vodErrorLoginRequired {
     return Intl.message('已添加影视订阅', name: 'setVodSubscriptionAdded', desc: '', args: []);
   }
 
+  /// `正在刷新订阅…`
+  String get setRefreshingSubscription {
+    return Intl.message('正在刷新订阅…', name: 'setRefreshingSubscription', desc: '', args: []);
+  }
+
+  /// `订阅已刷新`
+  String get setSubscriptionRefreshed {
+    return Intl.message('订阅已刷新', name: 'setSubscriptionRefreshed', desc: '', args: []);
+  }
+
+  /// `刷新失败，请检查网络后重试`
+  String get setSubscriptionRefreshFailed {
+    return Intl.message('刷新失败，请检查网络后重试', name: 'setSubscriptionRefreshFailed', desc: '', args: []);
+  }
+
   /// `数据同步`
   String get setDataSync {
     return Intl.message('数据同步', name: 'setDataSync', desc: '', args: []);
