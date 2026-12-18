@@ -212,7 +212,7 @@ class GithubProxy {
 
   /// 设置页测速：各线路请求同一个小文件（versions.json）量往返耗时。
   static Future<List<ProxyProbeResult>> probeAll() async {
-    const probeUrl = 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions.json';
+    const probeUrl = 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions_v3.json';
     final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 6), receiveTimeout: const Duration(seconds: 6)));
     final routes = [directRoute, jsDelivrRoute, ...proxyRoutes];
     final results = await Future.wait([

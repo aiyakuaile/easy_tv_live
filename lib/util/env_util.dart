@@ -66,7 +66,7 @@ class EnvUtil {
   }
 
   static String checkVersionHost() {
-    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions.json';
+    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions_v3.json';
   }
 
   static String fontLink() {
