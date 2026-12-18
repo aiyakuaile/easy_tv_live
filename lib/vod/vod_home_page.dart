@@ -2281,6 +2281,7 @@ class VodPosterCard extends StatelessWidget {
       autofocus: autofocus,
       onTap: onTap,
       onLongPress: onLongPress,
+      reserveFocusScaleSpace: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4160,6 +4161,7 @@ class _LiveViewState extends State<_LiveView> {
                           itemBuilder: (context, index) => VodFocusShell(
                             autofocus: index == 0,
                             radius: 14,
+                            reserveFocusScaleSpace: true,
                             onTap: () => _playChannel(page.items[index]),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 18),

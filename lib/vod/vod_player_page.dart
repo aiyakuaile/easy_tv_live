@@ -122,7 +122,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   final MediaProxy _proxy = MediaProxy();
 
   /// 倍速选项与当前倍速。切集/切线路/切内核后重新套用到新控制器。
-  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  static const List<double> _speedOptions = [1.0, 1.5, 2.0];
   double _speed = 1.0;
 
   /// 待定位位置：续播起始、切线路/切内核重试时保留的进度。
@@ -655,7 +655,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     _pokeControls();
   }
 
-  String get _speedLabel => _speed == 1.0 ? S.current.vodSpeed : '${_speed}x';
+  String get _speedLabel => _speed == 1.0 ? S.current.vodSpeed : '${_speed.toStringAsFixed(1)}x';
 
   // ---- 续播记录 ----
 
@@ -873,7 +873,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
     _longPressSpeed = true;
-    final temp = _speed >= 2.0 ? 3.0 : 2.0;
+    const temp = 2.0;
     controller.setPlaybackSpeed(temp);
     _showHud(Icons.fast_forward, S.current.vodFastForwarding(temp));
   }
@@ -1884,7 +1884,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 倍速独立按钮：直接打开倍速面板（与选集分开）。
-  /// 竖屏与横屏/TV 一样图标 + 文字胶囊，与选集按钮同一样式。
+  /// 手机竖屏只显示图标给底栏让位；横屏/TV/桌面显示图标 + 文字胶囊。
   Widget _speedButton(VodForm form) {
     return _controlButton(
       id: 'speed',
@@ -1892,8 +1892,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       row: _bottomFocusOrder,
       isTop: false,
       icon: Icons.speed,
-      label: _speedLabel,
-      pill: true,
+      label: form.isPortrait ? null : _speedLabel,
+      pill: !form.isPortrait,
       tooltip: S.current.vodSpeed,
       onPressed: () => _openPanel(_PanelKind.speed),
     );
@@ -1988,6 +1988,112 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
+  /// 倍速选项卡：与设置/影视页一致的深色面板、主题色选中描边与
+  /// 图标徽标，不再用简陋的纯文字胶囊。竖屏触摸、TV 遥控聚焦、
+  /// 桌面悬停呈现一致。
+  Widget _speedOption(VodForm form, double option) {
+    final selected = _speed == option;
+    final label = '${option.toStringAsFixed(1)}x';
+
+    Widget visual(bool focused, bool pressed) {
+      return AnimatedScale(
+        scale: pressed ? 0.97 : (focused ? 1.03 : 1.0),
+        duration: VodMotion.duration(context, const Duration(milliseconds: 180)),
+        curve: VodMotion.curve,
+        child: AnimatedContainer(
+          duration: VodMotion.duration(context, VodMotion.normal),
+          curve: VodMotion.curve,
+          height: form.isTv ? 82 : 68,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: selected
+                  ? [VodColors.brandRedBright.withValues(alpha: 0.28), VodColors.surfaceHigh]
+                  : [VodColors.surfaceHigh, VodColors.surface],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: focused
+                  ? Colors.white
+                  : selected
+                  ? VodColors.accent
+                  : VodColors.divider,
+              width: focused ? 2 : 1.2,
+            ),
+            boxShadow: focused || selected
+                ? [
+                    BoxShadow(
+                      color: VodColors.accent.withValues(alpha: focused ? 0.42 : 0.22),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Stack(
+            children: [
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: selected ? VodColors.brandRedBright : Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(Icons.speed, size: 20, color: selected ? Colors.white : VodColors.textSecondary),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: form.isTv ? 19 : 16,
+                        height: 1.1,
+                        fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                        color: selected || focused ? Colors.white : VodColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected)
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(color: VodColors.brandRedBright, shape: BoxShape.circle),
+                    child: const Icon(Icons.check, size: 13, color: Colors.white),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final child = Semantics(button: true, selected: selected, label: label, child: visual(false, false));
+    if (form.isPortrait) {
+      return VodPressable(
+        pressedScale: 0.97,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _setSpeed(option), child: child),
+      );
+    }
+    return AppFocusable(
+      autofocus: form.usesRemoteFocus && selected,
+      tapToSelect: false,
+      semanticLabel: label,
+      onSelect: () => _setSpeed(option),
+      builder: (context, state, _) =>
+          GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _setSpeed(option), child: visual(state.focused, state.pressed)),
+      child: child,
+    );
+  }
+
   /// 独立面板：选集/倍速/线路各开各的，只显示对应内容。
   /// 竖屏底部抽屉，横屏/TV 右侧栏；播放不中断，返回键先关面板。
   Widget _buildPanel(VodForm form) {
@@ -2023,17 +2129,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             ),
             const SizedBox(height: 16),
             if (_panelKind == _PanelKind.speed) ...[
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
+              Row(
                 children: [
-                  for (final option in _speedOptions)
-                    VodChip(
-                      title: '${option}x',
-                      selected: _speed == option,
-                      autofocus: form.usesRemoteFocus && _speed == option,
-                      onTap: () => _setSpeed(option),
-                    ),
+                  for (var i = 0; i < _speedOptions.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Expanded(child: _speedOption(form, _speedOptions[i])),
+                  ],
                 ],
               ),
             ],
@@ -2272,7 +2373,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     _liveBadge(form),
                   ],
                   const Spacer(),
-                  if (form.isTv)
+                  // 桌面与 TV 共用大屏形态，但遥控操作提示只给安卓 TV，
+                  // 桌面键鼠不显示 TV 提示语。
+                  if (EnvUtil.isTV())
                     Padding(
                       padding: const EdgeInsets.only(right: 18),
                       child: Text(

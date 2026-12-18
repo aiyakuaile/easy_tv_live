@@ -696,7 +696,16 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
                     padding: EdgeInsets.symmetric(horizontal: pad),
                     itemCount: count,
                     separatorBuilder: (_, _) => SizedBox(width: spacing),
-                    itemBuilder: (context, index) => SizedBox(width: cardWidth, child: card()),
+                    itemBuilder: (context, index) => SizedBox(
+                      width: cardWidth,
+                      // 与真实海报卡预留的聚焦放大内缩一致，加载完成不跳动。
+                      child: form.isPortrait
+                          ? card()
+                          : Padding(
+                              padding: EdgeInsets.symmetric(horizontal: cardWidth * 0.05 / 2.1, vertical: railHeight * 0.05 / 2.1),
+                              child: card(),
+                            ),
+                    ),
                   ),
                 ),
                 SizedBox(height: sectionGap),
@@ -730,7 +739,12 @@ class _VodSkeletonState extends State<VodSkeleton> with SingleTickerProviderStat
             childAspectRatio: cardWidth / cellHeight,
           ),
           itemCount: columns * rows,
-          itemBuilder: (context, index) => card(),
+          itemBuilder: (context, index) => form.isPortrait
+              ? card()
+              : Padding(
+                  padding: EdgeInsets.symmetric(horizontal: cardWidth * 0.05 / 2.1, vertical: cellHeight * 0.05 / 2.1),
+                  child: card(),
+                ),
         );
         return reduced ? grid : RepaintBoundary(child: _shimmer(grid));
       },
@@ -884,8 +898,21 @@ class VodFocusShell extends StatelessWidget {
   /// 焦点移动不受影响；不传则保持原有按下即触发。
   final VoidCallback? onLongPress;
   final double radius;
+
+  /// 固定格子（海报网格/栏目行/频道网格）里预留聚焦放大空间：
+  /// 先按格子尺寸内缩，放大 1.05 后正好回到格子边界，
+  /// 不被列表视口或相邻格子裁剪。内容自适应宽度的按钮不开启。
+  final bool reserveFocusScaleSpace;
   final Widget child;
-  const VodFocusShell({super.key, this.autofocus = false, this.onTap, this.onLongPress, this.radius = 12, required this.child});
+  const VodFocusShell({
+    super.key,
+    this.autofocus = false,
+    this.onTap,
+    this.onLongPress,
+    this.radius = 12,
+    this.reserveFocusScaleSpace = false,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -903,27 +930,42 @@ class VodFocusShell extends StatelessWidget {
       tapToSelect: false,
       onSelect: onTap,
       onLongSelect: onLongPress,
-      builder: (context, state, _) => AnimatedScale(
-        scale: state.pressed ? 0.97 : (state.focused ? 1.05 : 1.0),
-        duration: VodMotion.duration(context, const Duration(milliseconds: 210)),
-        curve: VodMotion.curve,
-        child: GestureDetector(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: AnimatedContainer(
-            duration: VodMotion.duration(context, VodMotion.normal),
-            curve: VodMotion.curve,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2.5),
-              boxShadow: state.focused
-                  ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.5), blurRadius: 24, spreadRadius: 1)]
-                  : null,
+      builder: (context, state, _) {
+        final scaled = AnimatedScale(
+          scale: state.pressed ? 0.97 : (state.focused ? 1.05 : 1.0),
+          duration: VodMotion.duration(context, const Duration(milliseconds: 210)),
+          curve: VodMotion.curve,
+          child: GestureDetector(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: AnimatedContainer(
+              duration: VodMotion.duration(context, VodMotion.normal),
+              curve: VodMotion.curve,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(radius),
+                border: Border.all(color: state.focused ? Colors.white : Colors.transparent, width: 2.5),
+                boxShadow: state.focused
+                    ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.5), blurRadius: 24, spreadRadius: 1)]
+                    : null,
+              ),
+              child: child,
             ),
-            child: child,
           ),
-        ),
-      ),
+        );
+        if (!reserveFocusScaleSpace) return scaled;
+        // 内缩量按 1.05 放大反推：(格子 - 2×内缩) × 1.05 = 格子，
+        // 放大后的描边正好落在格子边界内，不被固定空间裁掉。
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final insetX = constraints.maxWidth.isFinite ? constraints.maxWidth * 0.05 / 2.1 : 0.0;
+            final insetY = constraints.maxHeight.isFinite ? constraints.maxHeight * 0.05 / 2.1 : 0.0;
+            return Padding(
+              padding: EdgeInsets.symmetric(horizontal: insetX, vertical: insetY),
+              child: scaled,
+            );
+          },
+        );
+      },
       child: child,
     );
   }
