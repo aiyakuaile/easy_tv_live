@@ -1930,6 +1930,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 全屏按钮：手机锁横屏沉浸，桌面切窗口全屏，图标随各自状态变。
+  /// 与选集/倍速/下一集同展示逻辑：竖屏只显示图标，横屏/TV/桌面
+  /// 显示图标 + 文字胶囊，文字随全屏状态切换。
   Widget _fullscreenControlButton(VodForm form) {
     final fullscreen = _isDesktop ? _windowFullscreen : _fullscreen;
     return _controlButton(
@@ -1938,6 +1940,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       row: _bottomFocusOrder,
       isTop: false,
       icon: fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+      label: form.isPortrait ? null : (fullscreen ? S.current.vodExitFullScreen : S.current.vodFullScreen),
+      pill: !form.isPortrait,
       tooltip: fullscreen ? S.current.vodExitFullScreen : S.current.vodFullScreen,
       onPressed: _isDesktop ? _toggleDesktopFullscreen : (fullscreen ? _exitFullscreen : _enterFullscreen),
     );
