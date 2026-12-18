@@ -477,7 +477,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final scene = (widget.isLive || stream.live) ? PlaybackScene.live : PlaybackScene.vod;
     PlayerKernelUtil.ensureKernel(useFvp: _usingFvp, scene: scene);
     LogUtil.v(
-      '影视播放: kernel=${_usingFvp ? 'fvp' : '原生'} scene=${scene.name} '
+      '影视播放: kernel=${_usingFvp ? 'fvp' : '原生'} fvpActive=${PlayerKernelUtil.fvpActive} scene=${scene.name} '
       'format=${stream.format} url=${stream.url} headers=${stream.headers.keys.join(',')}',
     );
     // 走本地媒体代理：代理带齐防盗链 headers 取清单/分片/密钥，

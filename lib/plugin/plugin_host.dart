@@ -52,6 +52,13 @@ class PluginRuntime {
 
   PluginRuntime._(this.meta, this._js, this._bridge);
 
+  /// QuickJS C 栈上限。flutter_qjs_next 默认 Windows 只有 256KiB、
+  /// 其他平台 1MiB（Windows 线程栈默认 1MiB，限额必须留余量），
+  /// 结果同一批源手机能解析、Windows 全部 stack overflow。
+  /// Windows 提到 512KiB（仍留一半线程栈给 Dart/FFI 帧），
+  /// 其余平台与默认一致 1MiB。
+  static int get _stackSize => Platform.isWindows ? 512 * 1024 : 1024 * 1024;
+
   /// 能力集合，如 {home, catalog, search, media}。
   Set<String> get capabilities => _bridge.capabilities;
 
@@ -59,7 +66,7 @@ class PluginRuntime {
 
   /// 只读 meta（不执行工厂）：在临时运行时里求值模块顶层。
   static PluginMeta readMeta(String source) {
-    final js = getJavascriptRuntime(timeout: 5000, memoryLimit: 32 * 1024 * 1024);
+    final js = getJavascriptRuntime(timeout: 5000, stackSize: _stackSize, memoryLimit: 32 * 1024 * 1024);
     try {
       final code = '${_transformModule(source)}\n;JSON.stringify(__meta || null);';
       final result = js.evaluate(code);
@@ -90,6 +97,7 @@ class PluginRuntime {
     final bridge = _HostBridge(meta: meta, settings: settings);
     final js = getJavascriptRuntime(
       timeout: 10000,
+      stackSize: _stackSize,
       memoryLimit: 64 * 1024 * 1024,
       webApis: const JsWebApis(modules: {JsWebModule.url, JsWebModule.encoding, JsWebModule.events}),
     );
@@ -251,53 +259,94 @@ ${_transformModule(source)}
   const __settings = ${jsonEncode(settings)};
   const __metaSettings = ${jsonEncode(meta.settings)};
 
-  // 插件可能传循环引用/超深结构（如把响应对象原样塞回 fetch 请求），
-  // 无保护递归会 stack overflow。限深 64 + 路径集查环（共享引用放行），
-  // 超限抛友好 PluginError，插件 await 处能 catch，界面走解析失败文案。
-  const __maxDepth = 64;
-  function encodeValue(v, depth, seen) {
-    depth = depth || 0;
-    if (v instanceof Uint8Array) {
-      let bin = '';
-      for (let i = 0; i < v.length; i++) bin += String.fromCharCode(v[i]);
-      return {__bytes: btoa(bin)};
-    }
-    if (Array.isArray(v) || (v && typeof v === 'object')) {
-      if (depth >= __maxDepth) throw new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
-      seen = seen || new Set();
-      if (seen.has(v)) throw new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
-      seen.add(v);
-      try {
-        if (Array.isArray(v)) return v.map(item => encodeValue(item, depth + 1, seen));
-        const out = {};
-        for (const k of Object.keys(v)) {
-          if (v[k] === undefined || typeof v[k] === 'function') continue;
-          out[k] = encodeValue(v[k], depth + 1, seen);
-        }
-        return out;
-      } finally {
-        seen.delete(v);
-      }
-    }
-    return v;
+  // 插件可能传循环引用/超深结构（如把响应对象原样塞回 fetch 请求）。
+  // 编解码用显式栈迭代、不用递归：Windows 的 QuickJS 栈只有
+  // 512KiB（见 Dart 侧 _stackSize），递归编解码每层都吃 JS 栈，
+  // 同一批源手机能解析、Windows 却 stack overflow。迭代后深度
+  // 只受下面上限约束，超限抛友好 PluginError，插件 await 处能
+  // catch，界面走解析失败文案。路径集查环，共享引用（DAG）放行。
+  const __maxDepth = 256;
+  function __tooDeep() {
+    return new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
   }
-  function decodeValue(v, depth) {
-    depth = depth || 0;
-    if (Array.isArray(v) || (v && typeof v === 'object')) {
-      if (depth >= __maxDepth) throw new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
-      if (Array.isArray(v)) return v.map(item => decodeValue(item, depth + 1));
-      if (typeof v.__bytes === 'string' && Object.keys(v).length === 1) {
-        const bin = atob(v.__bytes);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return bytes;
+  function encodeValue(root) {
+    const encodeLeaf = v => {
+      if (v instanceof Uint8Array) {
+        let bin = '';
+        for (let i = 0; i < v.length; i++) bin += String.fromCharCode(v[i]);
+        return {__bytes: btoa(bin)};
       }
-      if (typeof v.__node === 'number' && Object.keys(v).length === 1) return wrapNode(v.__node);
-      const out = {};
-      for (const k of Object.keys(v)) out[k] = decodeValue(v[k], depth + 1);
-      return out;
+      return v;
+    };
+    if (!root || typeof root !== 'object' || root instanceof Uint8Array) return encodeLeaf(root);
+    const rootOut = Array.isArray(root) ? [] : {};
+    const seen = new Set([root]);
+    const stack = [{src: root, dst: rootOut, keys: Object.keys(root), index: 0, depth: 0}];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        seen.delete(frame.src);
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index++];
+      const value = frame.src[key];
+      if (!Array.isArray(frame.src) && (value === undefined || typeof value === 'function')) continue;
+      if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
+        frame.dst[key] = encodeLeaf(value);
+        continue;
+      }
+      if (frame.depth + 1 >= __maxDepth || seen.has(value)) throw __tooDeep();
+      const childOut = Array.isArray(value) ? [] : {};
+      frame.dst[key] = childOut;
+      seen.add(value);
+      stack.push({src: value, dst: childOut, keys: Object.keys(value), index: 0, depth: frame.depth + 1});
     }
-    return v;
+    return rootOut;
+  }
+  function decodeValue(root) {
+    const decodeLeaf = v => {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if (typeof v.__bytes === 'string' && Object.keys(v).length === 1) {
+          const bin = atob(v.__bytes);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return {leaf: true, value: bytes};
+        }
+        if (typeof v.__node === 'number' && Object.keys(v).length === 1) {
+          return {leaf: true, value: wrapNode(v.__node)};
+        }
+      }
+      return {leaf: false, value: v};
+    };
+    if (!root || typeof root !== 'object') return root;
+    const rootLeaf = decodeLeaf(root);
+    if (rootLeaf.leaf) return rootLeaf.value;
+    const rootOut = Array.isArray(root) ? [] : {};
+    const stack = [{src: root, dst: rootOut, keys: Object.keys(root), index: 0, depth: 0}];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index++];
+      const value = frame.src[key];
+      if (!value || typeof value !== 'object') {
+        frame.dst[key] = value;
+        continue;
+      }
+      const leaf = decodeLeaf(value);
+      if (leaf.leaf) {
+        frame.dst[key] = leaf.value;
+        continue;
+      }
+      if (frame.depth + 1 >= __maxDepth) throw __tooDeep();
+      const childOut = Array.isArray(value) ? [] : {};
+      frame.dst[key] = childOut;
+      stack.push({src: value, dst: childOut, keys: Object.keys(value), index: 0, depth: frame.depth + 1});
+    }
+    return rootOut;
   }
   function syncCall(method, args) {
     const raw = sendMessage('__host', JSON.stringify({method, args: encodeValue(args || [])}));
@@ -467,7 +516,7 @@ class _HostBridge {
   }
 
   // 与 JS 垫片同限深：超深结构抛友好错误，不让 Dart 递归栈溢出。
-  static const _maxDepth = 64;
+  static const _maxDepth = 256;
 
   dynamic _decodeValue(dynamic value, [int depth = 0]) {
     if (value is List || value is Map) {

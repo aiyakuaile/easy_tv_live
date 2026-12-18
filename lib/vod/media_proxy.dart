@@ -79,28 +79,60 @@ class MediaProxy {
       ..connectionTimeout = const Duration(seconds: 15)
       ..badCertificateCallback = (cert, host, port) => true;
     try {
-      final upstream = await client.getUrl(Uri.parse(target.url));
-      // 先放流自带 headers，再补缺省 UA；Range 透传给上游
-      var hasUa = false;
-      target.headers.forEach((key, value) {
-        upstream.headers.set(key, value);
-        if (key.toLowerCase() == 'user-agent') hasUa = true;
-      });
-      if (!hasUa) upstream.headers.set(HttpHeaders.userAgentHeader, _browserUa);
       final range = request.headers.value(HttpHeaders.rangeHeader);
-      if (range != null) upstream.headers.set(HttpHeaders.rangeHeader, range);
+      // fvp/libmdk 探测时会给清单也带 Range，上游回 206 部分清单。
+      // 清单必须整份拿到才能改写子资源地址，部分清单原样转发的话
+      // 相对分片地址会按代理地址解析、全部 404，播放器报
+      // invalid or unsupported media（日志 upstream=206 就是这个）。
+      // 所以清单不透传 Range；分片/密钥等普通资源照常透传。
+      final targetIsPlaylist = Uri.parse(target.url).path.toLowerCase().endsWith('.m3u8');
+      var sendRange = range != null && !targetIsPlaylist;
+      var stripRange = targetIsPlaylist;
+      late HttpClientResponse response;
+      late String finalUrl;
+      late String contentType;
+      late bool isPlaylist;
+      while (true) {
+        final upstream = await client.getUrl(Uri.parse(target.url));
+        // 先放流自带 headers，再补缺省 UA
+        var hasUa = false;
+        target.headers.forEach((key, value) {
+          upstream.headers.set(key, value);
+          if (key.toLowerCase() == 'user-agent') hasUa = true;
+        });
+        if (!hasUa) upstream.headers.set(HttpHeaders.userAgentHeader, _browserUa);
+        if (sendRange) {
+          upstream.headers.set(HttpHeaders.rangeHeader, range!);
+        } else if (stripRange) {
+          // 流自带 headers 里若有 Range，取清单时也不能带
+          upstream.headers.removeAll(HttpHeaders.rangeHeader);
+        }
 
-      final response = await upstream.close();
-      lastUpstreamStatus = response.statusCode;
-      lastUpstreamUrl = target.url;
-      final finalUrl = response.redirects.isEmpty ? target.url : response.redirects.last.location.toString();
-      LogUtil.v('媒体代理上游: ${response.statusCode} $finalUrl');
-
-      final contentType = response.headers.contentType?.mimeType ?? '';
-      final isPlaylist =
-          contentType.contains('mpegurl') || contentType.contains('m3u') || Uri.parse(finalUrl).path.toLowerCase().endsWith('.m3u8');
+        response = await upstream.close();
+        lastUpstreamStatus = response.statusCode;
+        lastUpstreamUrl = target.url;
+        finalUrl = response.redirects.isEmpty ? target.url : response.redirects.last.location.toString();
+        contentType = response.headers.contentType?.mimeType ?? '';
+        isPlaylist =
+            contentType.contains('mpegurl') || contentType.contains('m3u') || Uri.parse(finalUrl).path.toLowerCase().endsWith('.m3u8');
+        LogUtil.v('媒体代理上游: ${response.statusCode} range=${sendRange ? range : '无'} playlist=$isPlaylist $finalUrl');
+        // 无扩展名清单事先认不出、已带 Range 拿到 206：丢弃部分响应，
+        // 不带 Range 重取整份清单再改写。
+        if (sendRange && isPlaylist && response.statusCode == HttpStatus.partialContent) {
+          await response.drain<void>();
+          sendRange = false;
+          stripRange = true;
+          continue;
+        }
+        break;
+      }
       request.response.statusCode = response.statusCode;
-      if (response.statusCode == HttpStatus.ok && (isPlaylist || contentType.startsWith('text/'))) {
+      if ((response.statusCode == HttpStatus.ok && (isPlaylist || contentType.startsWith('text/'))) ||
+          (response.statusCode == HttpStatus.partialContent && isPlaylist)) {
+        // 改写后的清单是完整响应，不能再带上游的 Range 响应头
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.removeAll(HttpHeaders.contentRangeHeader);
+        request.response.headers.removeAll(HttpHeaders.acceptRangesHeader);
         final body = await response.transform(utf8.decoder).join();
         if (!body.trimLeft().startsWith('#EXTM3U')) {
           // 上游返回的不是清单（多为防盗链拦截页），原样转发让播放器报错，

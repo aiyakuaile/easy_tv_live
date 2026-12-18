@@ -74,4 +74,62 @@ void main() {
       await upstream.close(force: true);
     }
   });
+
+  test('清单带 Range 请求不透传：上游 206 部分清单不能原样转发', () async {
+    // fvp/libmdk 探测清单时带 Range；上游若回 206 部分清单且未改写，
+    // 相对分片地址会按代理地址解析全部 404，报 invalid or unsupported media。
+    final seenRanges = <String, String?>{};
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    upstream.listen((request) async {
+      seenRanges[request.uri.path] = request.headers.value(HttpHeaders.rangeHeader);
+      const playlist = '#EXTM3U\n#EXTINF:6.0,\nseg1.ts\n';
+      if (request.uri.path == '/index.m3u8' || request.uri.path == '/playlist') {
+        request.response.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
+        if (request.headers.value(HttpHeaders.rangeHeader) != null) {
+          request.response.statusCode = HttpStatus.partialContent;
+          request.response.write(playlist.substring(0, 8));
+        } else {
+          request.response.write(playlist);
+        }
+      } else if (request.headers.value(HttpHeaders.rangeHeader) != null) {
+        request.response.statusCode = HttpStatus.partialContent;
+        request.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-3/13');
+        request.response.write('segm');
+      } else {
+        request.response.write('segment-bytes');
+      }
+      await request.response.close();
+    });
+
+    final proxy = MediaProxy();
+    await proxy.start();
+    try {
+      final client = HttpClient();
+      for (final path in ['/index.m3u8', '/playlist']) {
+        final proxyUrl = proxy.register('http://127.0.0.1:${upstream.port}$path', const {});
+        final req = await client.getUrl(Uri.parse(proxyUrl));
+        req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+        final resp = await req.close();
+        final body = await resp.transform(utf8.decoder).join();
+        expect(resp.statusCode, HttpStatus.ok, reason: path);
+        expect(body, contains('#EXTM3U'), reason: path);
+        // 分片已被改写为代理地址，而不是相对地址 seg1.ts
+        final segmentUrl = body.split('\n').lastWhere((line) => line.startsWith('http'));
+        expect(segmentUrl, startsWith('http://127.0.0.1:'), reason: path);
+        // 分片的 Range 照常透传
+        final segReq = await client.getUrl(Uri.parse(segmentUrl));
+        segReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-3');
+        final segResp = await segReq.close();
+        expect(segResp.statusCode, HttpStatus.partialContent);
+        expect(await segResp.transform(utf8.decoder).join(), 'segm');
+      }
+      // .m3u8 清单上游没收到 Range；无扩展名清单重取时也没带
+      expect(seenRanges['/index.m3u8'], isNull);
+      expect(seenRanges['/seg1.ts'], 'bytes=0-3');
+      client.close(force: true);
+    } finally {
+      await proxy.stop();
+      await upstream.close(force: true);
+    }
+  });
 }

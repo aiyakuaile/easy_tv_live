@@ -30,8 +30,19 @@ export default function(hg) {
       },
       async deepFetch() {
         let v = {url: 'https://example.com/'};
-        for (let i = 0; i < 200; i++) v = {next: v};
+        for (let i = 0; i < 1000; i++) v = {next: v};
         await hg.http.fetch(v);
+        return {sections: []};
+      },
+      async moderatelyDeep() {
+        // 100 层在限深内且迭代编解码不吃 JS 栈，Windows 小栈也应放行
+        let v = {url: 'https://example.com/'};
+        for (let i = 0; i < 100; i++) v = {next: v};
+        await hg.storage.set('deep', v);
+        const back = await hg.storage.get('deep');
+        let depth = 0;
+        for (let cur = back; cur && cur.next; cur = cur.next) depth++;
+        if (depth !== 100) throw new Error('depth mismatch: ' + depth);
         return {sections: []};
       },
       async fireAndForget() {
@@ -80,6 +91,9 @@ export default function(hg) {
       // 共享引用（非环）放行
       final shared = await runtime.call('home', 'sharedRef', {});
       expect(shared, isA<Map>());
+      // 限深内的深层结构放行且往返完整
+      final deep = await runtime.call('home', 'moderatelyDeep', {});
+      expect(deep, isA<Map>());
     } finally {
       runtime.dispose();
     }
