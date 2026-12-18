@@ -1343,9 +1343,11 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
     super.dispose();
   }
 
-  /// 只滚动色点横行本身，把选中/聚焦色点带到可见区居中。
+  /// 只滚动色点横行本身，把选中/聚焦色点带到可见区。
   /// 不能用 Scrollable.ensureVisible：它会连带滚动所有祖先滚动区，
   /// 竖屏进入设置页时就会把整页滚到主题色所在的中间位置。
+  /// 已完整可见时不滚动、只做最小位移：每次点选/聚焦都居中滚动会让
+  /// 整行在描边动画期间持续移动，选中边界看起来一闪一闪。
   void _ensureVisible(String id, {required bool animate}) {
     if (!mounted || !_scrollController.hasClients) return;
     final index = AppTheme.colors.indexWhere((c) => c.id == id);
@@ -1353,8 +1355,13 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
     final position = _scrollController.position;
     // 与下方 ListView 的 padding / 色点尺寸 / 间距保持一致。
     final dotSize = widget.remoteFocus ? 42.0 : 38.0;
-    final center = 4 + index * (dotSize + 12) + dotSize / 2;
-    final target = (center - position.viewportDimension / 2).clamp(0.0, position.maxScrollExtent);
+    final left = 4 + index * (dotSize + 12);
+    final right = left + dotSize;
+    final viewLeft = position.pixels;
+    final viewRight = viewLeft + position.viewportDimension;
+    // 留 4px 边距容纳选中描边；完整可见就不动。
+    if (left >= viewLeft + 4 && right <= viewRight - 4) return;
+    final target = (left < viewLeft + 4 ? left - 4 : right - position.viewportDimension + 4).clamp(0.0, position.maxScrollExtent);
     if ((target - position.pixels).abs() < 1) return;
     if (animate) {
       _scrollController.animateTo(target, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
@@ -1387,26 +1394,31 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
           const SizedBox(height: 14),
           Padding(
             padding: const EdgeInsets.only(left: 54),
-            child: SizedBox(
-              height: 56,
-              child: ListView.separated(
-                controller: _scrollController,
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                clipBehavior: Clip.none,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                itemCount: AppTheme.colors.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
-                itemBuilder: (context, index) {
-                  final color = AppTheme.colors[index];
-                  return _ThemeColorDot(
-                    color: color,
-                    selected: color.id == widget.selectedId,
-                    remoteFocus: widget.remoteFocus,
-                    onSelect: () => widget.onSelect(color.id),
-                    onFocus: () => _ensureVisible(color.id, animate: true),
-                  );
-                },
+            // 色点行独立重绘层：头部伸缩/整页重建不连带重绘色点边界。
+            child: RepaintBoundary(
+              child: SizedBox(
+                height: 56,
+                child: ListView.separated(
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  clipBehavior: Clip.none,
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                  itemCount: AppTheme.colors.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) {
+                    final color = AppTheme.colors[index];
+                    return _ThemeColorDot(
+                      // 稳定 key：整页重建时色点元素/动画状态不串位。
+                      key: ValueKey(color.id),
+                      color: color,
+                      selected: color.id == widget.selectedId,
+                      remoteFocus: widget.remoteFocus,
+                      onSelect: () => widget.onSelect(color.id),
+                      onFocus: () => _ensureVisible(color.id, animate: true),
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -1418,6 +1430,9 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
 
 /// 单个主题色点：实心档填充（白勾可读），选中白描边+打勾，
 /// 遥控聚焦时白圈放大，和设置行焦点语言一致。
+/// 描边宽度恒定、内圈尺寸恒定，选中/聚焦只动画颜色与光晕：
+/// 旧写法动画描边宽度（1→2.5→3）会让内圈直径随之变化，
+/// 活动边界在动画中一闪一闪。
 class _ThemeColorDot extends StatelessWidget {
   final AppThemeColor color;
   final bool selected;
@@ -1425,7 +1440,14 @@ class _ThemeColorDot extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback? onFocus;
 
-  const _ThemeColorDot({required this.color, required this.selected, required this.remoteFocus, required this.onSelect, this.onFocus});
+  const _ThemeColorDot({
+    super.key,
+    required this.color,
+    required this.selected,
+    required this.remoteFocus,
+    required this.onSelect,
+    this.onFocus,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1435,18 +1457,29 @@ class _ThemeColorDot extends StatelessWidget {
         scale: pressed ? 0.92 : (focused ? 1.15 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
+        child: SizedBox(
           width: size,
           height: size,
-          decoration: BoxDecoration(
-            color: color.bright,
-            shape: BoxShape.circle,
-            border: Border.all(color: focused || selected ? Colors.white : Colors.white24, width: focused ? 3 : (selected ? 2.5 : 1)),
-            boxShadow: focused ? [BoxShadow(color: color.accent.withValues(alpha: 0.55), blurRadius: 14)] : null,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 内圈恒定满尺寸，不随描边状态缩放。
+              DecoratedBox(
+                decoration: BoxDecoration(color: color.bright, shape: BoxShape.circle),
+              ),
+              // 描边叠加在外缘：宽度恒定 2.5，只动画颜色与光晕。
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: focused || selected ? Colors.white : Colors.transparent, width: 2.5),
+                  boxShadow: focused ? [BoxShadow(color: color.accent.withValues(alpha: 0.55), blurRadius: 14)] : null,
+                ),
+              ),
+              if (selected) const Icon(Icons.check, size: 22, color: Colors.white),
+            ],
           ),
-          child: selected ? const Icon(Icons.check, size: 22, color: Colors.white) : null,
         ),
       );
     }
@@ -1463,6 +1496,9 @@ class _ThemeColorDot extends StatelessWidget {
     return DpadFocusable(
       semanticLabel: '主题色 ${color.name}',
       tapToSelect: false,
+      // 色点行自己负责横向跟随滚动；dpad 再自动滚动会双动画抢同一
+      // ScrollPosition，聚焦边界抖动闪烁。
+      autoScroll: false,
       onSelect: onSelect,
       onFocusChange: (focused) {
         if (focused) onFocus?.call();
