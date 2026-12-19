@@ -147,12 +147,12 @@ class MyApp extends StatelessWidget {
             // 效果色显式给主题色（dpad 内部读旧 Theme，material_ui 下默认色不可靠）。
             // 横屏纯沉浸式（隐藏状态栏、内容铺满含刘海区）、竖屏恢复，
             // 由方向统一驱动，覆盖所有路由；TV/桌面不干预。
+            // 官方 example 的飞移高亮搭配：高亮在项之间滑动并跟随
+            // 组件圆角，单项效果只保留轻微放大，不再叠加固定圆角的
+            // 硬边框（圆角与组件不一致、切换时是跳框而非滑动）。
             final dpadTheme = DpadThemeData(
-              effects: [
-                const DpadScaleEffect(scale: 1.05),
-                DpadBorderEffect(color: AppTheme.accent, width: 2.5, borderRadius: const BorderRadius.all(Radius.circular(8))),
-              ],
-              scrollPadding: 24,
+              effects: const [DpadScaleEffect(scale: 1.04, pressedScale: 0.99, duration: Duration(milliseconds: 180))],
+              scrollPadding: 56,
               // 遥控焦点滚动平滑跟随，不瞬间跳过去。
               scrollDuration: const Duration(milliseconds: 300),
               scrollCurve: Curves.easeOutCubic,
@@ -166,6 +166,16 @@ class MyApp extends StatelessWidget {
                   ? Dpad(
                       keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
                       theme: dpadTheme,
+                      highlight: DpadHighlight(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.all(3),
+                        nudgeOffset: 8,
+                        effects: [
+                          DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16),
+                          DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98),
+                        ],
+                      ),
                       debugOverlay: kDebugMode,
                       child: content,
                     )

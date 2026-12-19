@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// 手机/平板频道列表（竖屏在视频下方，横屏为抽屉）。
 /// 与 TV 共用三列面板，触屏点击与键盘/遥控焦点导航都支持。
-/// 横屏为浮动毛玻璃面板：两栏 560 宽，宽屏且有节目单时展开三栏。
+/// 横屏为浮动毛玻璃面板：两栏 600 宽，宽屏且有节目单时展开三栏。
 class ChannelDrawerPage extends StatefulWidget {
   final PlayChannelListModel? channelListModel;
   final bool isLandscape;
@@ -40,11 +40,11 @@ class _ChannelDrawerPageState extends State<ChannelDrawerPage> {
       );
     }
     // 横屏浮动面板：四周留边距，横屏纯沉浸不避安全区。
-    // 两栏小屏保底 340、封顶 560；宽屏（≥960）且节目单有数据时
-    // 展开到 880 三栏，无节目单不占空宽。
+    // 两栏小屏保底 360、封顶 600；宽屏（≥960）且节目单有数据时
+    // 展开到 980 三栏，无节目单不占空宽，文字宽度优先。
     final margin = size.width < 700 || size.height < 430 ? 16.0 : 28.0;
-    final twoColumnWidth = (size.width * 0.55).clamp(340.0, 560.0);
-    final threeColumnWidth = min(880.0, size.width * 0.72);
+    final twoColumnWidth = (size.width * 0.58).clamp(360.0, 600.0);
+    final threeColumnWidth = min(980.0, size.width * 0.78);
     final panelWidth = _showEpg && size.width >= 960 ? threeColumnWidth : twoColumnWidth;
     final width = min(panelWidth, size.width - margin * 2);
     return Container(

@@ -52,7 +52,7 @@ class ChannelListPanel extends StatefulWidget {
 
 class _ChannelListPanelState extends State<ChannelListPanel> {
   static const _itemHeight = 50.0;
-  static const _epgWidth = 260.0;
+  static const _epgWidth = 340.0;
 
   late int _previewGroupIndex;
   List<EpgData>? _epgData;
@@ -247,16 +247,19 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
       builder: (context, constraints) {
         final panelWidth = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
         final textScale = context.read<ThemeProvider>().textScaleFactor;
-        final groupBase = panelWidth < 420 ? 84.0 : (panelWidth > 700 ? 112.0 : 100.0);
-        final groupWidth = (groupBase * textScale).clamp(76.0, 140.0);
-        final epgWidth = panelWidth > 900 ? 300.0 : _epgWidth;
-        final showEpg = panelWidth > groupWidth + 300 + epgWidth && _epgData != null && _epgData!.isNotEmpty;
+        // 文字宽度优先：分组列要容得下 5–6 个汉字（旧 100 宽扣掉
+        // 内边距只剩约 3.5 字），节目单列要容得下完整节目名；
+        // 频道列保底 340，三栏放不下就不展开节目单。
+        final groupBase = panelWidth < 420 ? 96.0 : (panelWidth > 700 ? 140.0 : 124.0);
+        final groupWidth = (groupBase * textScale).clamp(88.0, 168.0);
+        final epgWidth = panelWidth > 980 ? 360.0 : _epgWidth;
+        final showEpg = panelWidth > groupWidth + 340 + epgWidth && _epgData != null && _epgData!.isNotEmpty;
         if (widget.glassStyle) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) widget.onEpgVisibilityChanged?.call(_epgData != null && _epgData!.isNotEmpty);
           });
         }
-        // TV 毛玻璃档：字号/行高放大一档，遥控焦点主题色框（桌面悬停无框）。
+        // TV 毛玻璃档：字号/行高放大一档，遥控焦点由飞移高亮呈现。
         final tvGlass = widget.glassStyle && EnvUtil.isTV();
         final itemHeight = MediaQuery.sizeOf(context).height < 430 ? 46.0 : (tvGlass ? 56.0 : _itemHeight);
         final panelRow = Row(
@@ -277,7 +280,6 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                     final isPlayingGroup = index == _playGroupIndex;
                     return AppFocusable(
                       entry: isPlayingGroup,
-                      highlight: DpadHighlight.none,
                       onFocusChange: (focused) {
                         if (focused) _onGroupFocused(index);
                       },
@@ -287,7 +289,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                         return Container(
                           alignment: Alignment.center,
                           margin: widget.glassStyle ? const EdgeInsets.symmetric(vertical: 3) : null,
-                          padding: widget.glassStyle ? const EdgeInsets.symmetric(horizontal: 8) : null,
+                          padding: widget.glassStyle ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4) : null,
                           decoration: BoxDecoration(
                             borderRadius: widget.glassStyle ? BorderRadius.circular(14) : null,
                             gradient: glassSelected
@@ -298,13 +300,13 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                 ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.6), AppTheme.accent.withValues(alpha: 0.3)])
                                 : null,
                             color: widget.glassStyle && !glassSelected && state.focused
-                                ? (tvGlass ? AppTheme.accent.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.07))
+                                ? (tvGlass ? null : Colors.white.withValues(alpha: 0.07))
                                 : null,
-                            border: tvGlass && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                           ),
                           child: Text(
                             _groups[index].group ?? '',
-                            maxLines: 1,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: widget.glassStyle
@@ -351,7 +353,6 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                             focusNode: _focusNodeOf(channel),
                             autofocus: widget.autofocusPlaying && isPlaying,
                             scrollAlignment: DpadRevealAlignment.center,
-                            highlight: DpadHighlight.none,
                             onFocusChange: (focused) {
                               if (focused) _onChannelFocused(channel);
                             },
@@ -370,21 +371,20 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                       ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.3), Colors.transparent])
                                       : null,
                                   color: widget.glassStyle
-                                      ? (state.focused && tvGlass
-                                            ? AppTheme.accent.withValues(alpha: 0.18)
-                                            : isPlaying
+                                      ? (isPlaying
                                             ? AppTheme.accent.withValues(alpha: 0.16)
-                                            : (state.focused ? Colors.white.withValues(alpha: 0.07) : null))
+                                            : (state.focused && !tvGlass ? Colors.white.withValues(alpha: 0.07) : null))
                                       : null,
-                                  border: tvGlass && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                                 ),
                                 child: Row(
                                   children: [
                                     if (widget.glassStyle)
                                       SizedBox(
-                                        width: 30,
+                                        width: 38,
                                         child: Text(
                                           '${channel.serialNum ?? ''}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             color: isPlaying ? AppTheme.accent : Colors.white.withValues(alpha: 0.4),
                                             fontSize: tvGlass ? 14 : 13,
@@ -451,7 +451,6 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                               final isCurrent = index == _selEPGIndex;
                               return AppFocusable(
                                 entry: isCurrent,
-                                highlight: DpadHighlight.none,
                                 onSelect: null,
                                 builder: (context, state, child) {
                                   if (widget.glassStyle) {
@@ -462,49 +461,44 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                       margin: const EdgeInsets.symmetric(vertical: 3),
                                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                       decoration: BoxDecoration(
-                                        color: state.focused && tvGlass
-                                            ? AppTheme.accent.withValues(alpha: 0.18)
-                                            : isCurrent
-                                            ? AppTheme.accent.withValues(alpha: 0.16)
-                                            : null,
+                                        color: isCurrent ? AppTheme.accent.withValues(alpha: 0.16) : null,
                                         borderRadius: BorderRadius.circular(14),
-                                        border: tvGlass && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                                       ),
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
+                                          // 节目名独占整行宽度（旧排版与时间/正在播放
+                                          // 挤一行，只剩 6–8 字）；时间与状态在上一行。
                                           Row(
                                             children: [
-                                              SizedBox(
-                                                width: 46,
-                                                child: Text(
-                                                  data.start ?? '',
-                                                  style: TextStyle(
-                                                    color: isCurrent ? AppTheme.accent : textColor,
-                                                    fontSize: tvGlass ? 14 : 13,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
+                                              Text(
+                                                data.start ?? '',
+                                                style: TextStyle(
+                                                  color: isCurrent ? AppTheme.accent : textColor,
+                                                  fontSize: tvGlass ? 14 : 13,
+                                                  fontWeight: FontWeight.w600,
                                                 ),
                                               ),
-                                              Expanded(
-                                                child: Text(
-                                                  data.title ?? '',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: textColor,
-                                                    fontSize: tvGlass ? 15 : 14,
-                                                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-                                                  ),
-                                                ),
-                                              ),
+                                              const Spacer(),
                                               if (isCurrent)
                                                 Text(
                                                   S.current.nowPlaying,
                                                   style: TextStyle(color: AppTheme.accent, fontSize: 11, fontWeight: FontWeight.w600),
                                                 ),
                                             ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            data.title ?? '',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: textColor,
+                                              fontSize: tvGlass ? 16 : 15,
+                                              height: 1.25,
+                                              fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                                            ),
                                           ),
                                           if (isCurrent) ...[
                                             const SizedBox(height: 8),

@@ -2,7 +2,6 @@ import 'app_focusable.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
-import '../util/env_util.dart';
 
 /// 基于 dpad 的胶囊按钮：遥控确认键 / 回车 / 空格 / 手柄 A / 点击都能触发，
 /// 焦点由 dpad 统一导航（beam 遍历 + 区域记忆），不再手写按键监听。
@@ -49,7 +48,7 @@ class FocusButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
               decoration: BoxDecoration(
                 color: _backgroundColor(focused),
-                border: Border.all(width: selected || (focused && EnvUtil.isTV()) ? 1.6 : 1, color: _borderColor(focused)),
+                border: Border.all(width: selected ? 1.6 : 1, color: selected ? AppTheme.accent : Colors.transparent),
                 borderRadius: BorderRadius.circular(100),
               ),
               child: Text(
@@ -65,16 +64,10 @@ class FocusButton extends StatelessWidget {
     );
   }
 
-  // 与设置行焦点语言一致：TV 聚焦/选中主题色淡底 + 主题色描边，
-  // 桌面悬停无边框只淡底+放大，未选中深色面板底无白框。
+  // 选中态主题色淡底 + 描边；TV 聚焦由飞移高亮呈现，桌面悬停只淡底+放大。
   Color _backgroundColor(bool focused) {
     if (focused || selected) return AppTheme.accent.withValues(alpha: 0.16);
     return const Color(0xFF161A20);
-  }
-
-  Color _borderColor(bool focused) {
-    if (selected || (focused && EnvUtil.isTV())) return AppTheme.accent;
-    return Colors.transparent;
   }
 
   Color _textColor(bool focused) {

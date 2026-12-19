@@ -780,8 +780,7 @@ class _TopBarAction extends StatelessWidget {
               decoration: BoxDecoration(
                 color: state.focused ? VodColors.surfaceHigh : Colors.transparent,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
-                boxShadow: state.focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
+                boxShadow: state.focused && !form.usesRemoteFocus ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -2125,7 +2124,6 @@ class _PosterMenuOption extends StatelessWidget {
           decoration: BoxDecoration(
             color: state.focused ? VodColors.accent : VodColors.surfaceHigh,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -3212,7 +3210,6 @@ class _CategoryTab extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            border: Border.all(color: focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
             borderRadius: BorderRadius.circular(10),
             color: focused ? VodColors.surfaceHigh : Colors.transparent,
           ),
@@ -3921,8 +3918,7 @@ class _SearchBackButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: state.focused ? VodColors.surfaceHigh : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
-            boxShadow: state.focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
+            boxShadow: state.focused && !form.usesRemoteFocus ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.4), blurRadius: 16)] : null,
           ),
           child: Icon(Icons.arrow_back, size: form.isTv ? 26 : 22, color: Colors.white),
         ),

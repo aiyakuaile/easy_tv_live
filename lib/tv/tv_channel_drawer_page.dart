@@ -25,9 +25,9 @@ class _TVChannelDrawerPageState extends State<TVChannelDrawerPage> {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     const margin = 28.0;
-    // 两栏 520–600，三栏封顶 920 不遮满屏；小屏按屏宽收。
-    final twoColumnWidth = (size.width * 0.42).clamp(520.0, 600.0);
-    final threeColumnWidth = min(920.0, size.width * 0.68);
+    // 两栏 560–640，三栏封顶 1060：分组/频道/节目名都要留够文字宽度。
+    final twoColumnWidth = (size.width * 0.46).clamp(560.0, 640.0);
+    final threeColumnWidth = min(1060.0, size.width * 0.74);
     final panelWidth = _showEpg && size.width >= 960 ? threeColumnWidth : twoColumnWidth;
     final width = min(panelWidth, size.width - margin * 2);
     return Container(

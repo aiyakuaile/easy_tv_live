@@ -651,7 +651,6 @@ class _SettingPageState extends State<SettingPage> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             mainAxisSize: iconOnly ? MainAxisSize.min : MainAxisSize.max,
@@ -706,7 +705,6 @@ class _SettingPageState extends State<SettingPage> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Center(child: _ScanIcon(size: 22, color: focused ? AppTheme.accent : Colors.white)),
         ),
@@ -740,7 +738,6 @@ class _SettingPageState extends State<SettingPage> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Center(child: _GithubIcon(size: 21, color: focused ? AppTheme.accent : Colors.white)),
         ),
@@ -1137,7 +1134,6 @@ class _SideNavItem extends StatelessWidget {
                 ? AppTheme.accent.withValues(alpha: 0.14)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -1295,7 +1291,6 @@ class _SettingRowViewState extends State<_SettingRowView> {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -1438,7 +1433,6 @@ class _OptionRow extends StatelessWidget {
           decoration: BoxDecoration(
             color: focused ? AppTheme.accent.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: focused && EnvUtil.isTV() ? AppTheme.accent : Colors.transparent, width: 2),
           ),
           child: Row(
             children: [
@@ -1672,8 +1666,7 @@ class _ThemeColorDot extends StatelessWidget {
                 curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: focused && remoteFocus ? AppTheme.accent : Colors.transparent, width: 2.5),
-                  boxShadow: focused ? [BoxShadow(color: color.accent.withValues(alpha: 0.55), blurRadius: 14)] : null,
+                  boxShadow: focused && !remoteFocus ? [BoxShadow(color: color.accent.withValues(alpha: 0.55), blurRadius: 14)] : null,
                 ),
               ),
               if (selected) const Icon(Icons.check, size: 22, color: Colors.white),

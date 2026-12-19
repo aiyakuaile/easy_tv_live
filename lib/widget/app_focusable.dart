@@ -111,8 +111,7 @@ class _AppFocusableState extends State<AppFocusable> {
     if (widget.builder != null) {
       content = widget.builder!(context, state, content);
     } else {
-      // 非 TV 悬停不要边框效果（主题默认含 DpadBorderEffect，只给 TV
-      // 遥控焦点）：过滤掉边框，只保留放大等无框效果。
+      // 非 TV 悬停不要边框效果：过滤掉边框类效果，只保留放大等无框效果。
       final effects = (widget.effects ?? DpadTheme.of(context).effects).where((e) => e is! DpadBorderEffect).toList();
       content = DpadEffect.wrap(context, effects, state, content);
     }

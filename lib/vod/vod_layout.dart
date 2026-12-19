@@ -862,9 +862,9 @@ class VodChip extends StatelessWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
-            // 边框只给 TV 遥控焦点（主题色）；桌面悬停无边框，只放大+微光+淡底。
-            border: Border.all(color: focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2),
-            boxShadow: focused ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.45), blurRadius: 18)] : null,
+            boxShadow: focused && !form.usesRemoteFocus
+                ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.45), blurRadius: 18)]
+                : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -993,13 +993,7 @@ class VodFocusShell extends StatelessWidget {
               child: AnimatedContainer(
                 duration: VodMotion.duration(context, VodMotion.normal),
                 curve: VodMotion.curve,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radius),
-                  // 边框只给安卓 TV 遥控焦点（主题色）；
-                  // 桌面鼠标悬停不要边框，只放大 + 上移。
-                  // state.focused 在 TV 是遥控聚焦、桌面是悬停，靠形态区分。
-                  border: Border.all(color: state.focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent, width: 2.5),
-                ),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius)),
                 child: child,
               ),
             ),

@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 回归：白框效果全仓去掉。桌面悬停（非 TV）VodChip / FocusButton
-/// 无边框，只放大+微光/淡底；TV 焦点框走主题色（测试环境非 TV）。
+/// 无边框，只放大+微光/淡底；TV 焦点由飞移高亮呈现（测试环境非 TV）。
 void main() {
   Future<void> hover(WidgetTester tester, Finder finder) async {
     final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -29,7 +29,7 @@ void main() {
       find.descendant(of: find.byType(VodChip), matching: find.byType(AnimatedContainer)),
     );
     final decoration = container.decoration! as BoxDecoration;
-    expect(decoration.border!.top.color, Colors.transparent);
+    expect(decoration.border?.top.color ?? Colors.transparent, Colors.transparent);
     expect(decoration.boxShadow, isNotNull);
     expect(tester.takeException(), isNull);
   });
@@ -45,7 +45,7 @@ void main() {
       find.descendant(of: find.byType(FocusButton), matching: find.byType(AnimatedContainer)),
     );
     final decoration = container.decoration! as BoxDecoration;
-    expect(decoration.border!.top.color, Colors.transparent);
+    expect(decoration.border?.top.color ?? Colors.transparent, Colors.transparent);
     expect(tester.takeException(), isNull);
   });
 }

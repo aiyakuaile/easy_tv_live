@@ -1617,7 +1617,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 控制条统一按钮：一套 Material 图标、统一圆底衬（半透明白），
-  /// 主播放键品牌红大圆；TV 遥控焦点时红底 + 主题色框 + 放大 + 红晕，桌面悬停无框，
+  /// 主播放键品牌红大圆；TV 遥控焦点由飞移高亮呈现，桌面悬停无框，
   /// 一眼可见。竖屏纯触摸（按压缩放），横屏/TV 可遥控聚焦，
   /// 同时保留触摸点击。禁用态不登记进焦点顺序。
   Widget _controlButton({
@@ -1660,12 +1660,6 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           decoration: BoxDecoration(
             color: enabled ? bg : bg.withValues(alpha: 0.30),
             borderRadius: BorderRadius.circular(999),
-            // 边框只给 TV 遥控焦点（主题色）；桌面悬停/手机触摸无边框，
-            // 靠底色变化 + 放大 + 微光呈现。
-            border: Border.all(
-              color: focused && form.usesRemoteFocus ? VodColors.accent : Colors.transparent,
-              width: focused && form.usesRemoteFocus ? 2.5 : 1,
-            ),
             boxShadow: focused || primary
                 ? [
                     BoxShadow(
@@ -2086,12 +2080,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   : [VodColors.surfaceHigh, VodColors.surface],
             ),
             borderRadius: BorderRadius.circular(16),
-            // TV 聚焦主题色框；桌面悬停无边框（选中态主题色描边保留，
-            // 未选中深色分隔线），靠放大 + 微光呈现悬停。
-            border: Border.all(
-              color: (focused && form.usesRemoteFocus) || selected ? VodColors.accent : VodColors.divider,
-              width: focused && form.usesRemoteFocus ? 2 : 1.2,
-            ),
+            // 选中态主题色描边保留；TV 聚焦由飞移高亮呈现，桌面悬停无边框。
+            border: Border.all(color: selected ? VodColors.accent : VodColors.divider, width: selected ? 1.6 : 1.2),
             boxShadow: focused || selected
                 ? [
                     BoxShadow(

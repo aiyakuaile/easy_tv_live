@@ -54,8 +54,8 @@ void main() {
     expect(find.text('频道列表'), findsOneWidget);
     expect(find.text('央视'), findsOneWidget);
     expect(find.text('CCTV-1 综合'), findsOneWidget);
-    // 无节目单数据时保持两栏宽（560 + 左边距 28），不占空宽。
-    expect(tester.getSize(find.byType(ChannelDrawerPage)).width, 588);
+    // 无节目单数据时保持两栏宽（600 + 左边距 28），不占空宽。
+    expect(tester.getSize(find.byType(ChannelDrawerPage)).width, 628);
     expect(tester.takeException(), isNull);
   });
 
@@ -70,8 +70,8 @@ void main() {
     expect(find.byType(LiveGlassPanel), findsOneWidget);
     expect(find.text('频道列表'), findsOneWidget);
     expect(find.text('CCTV-1 综合'), findsOneWidget);
-    // 无节目单数据时保持两栏宽（600 + 左边距 28），不占空宽。
-    expect(tester.getSize(find.byType(TVChannelDrawerPage)).width, 628);
+    // 无节目单数据时保持两栏宽（640 + 左边距 28），不占空宽。
+    expect(tester.getSize(find.byType(TVChannelDrawerPage)).width, 668);
     expect(tester.takeException(), isNull);
   });
 

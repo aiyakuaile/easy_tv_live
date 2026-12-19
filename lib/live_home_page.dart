@@ -602,13 +602,10 @@ class _LiveHomePageState extends State<LiveHomePage> {
                                       height: tv ? 64 : 54,
                                       padding: const EdgeInsets.symmetric(horizontal: 16),
                                       decoration: BoxDecoration(
-                                        color: tv && state.focused
-                                            ? AppTheme.accent.withValues(alpha: 0.18)
-                                            : selected
+                                        color: selected
                                             ? AppTheme.accent.withValues(alpha: 0.16)
                                             : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
                                         borderRadius: BorderRadius.circular(14),
-                                        border: tv && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                                       ),
                                       child: Row(
                                         children: [

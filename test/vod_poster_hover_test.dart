@@ -36,8 +36,8 @@ void main() {
       find.descendant(of: find.byType(VodFocusShell), matching: find.byType(AnimatedContainer)),
     );
     final decoration = container.decoration! as BoxDecoration;
-    // 桌面悬停无边框（TV 焦点框才保留主题色边框）。
-    expect(decoration.border!.top.color, Colors.transparent);
+    // 桌面悬停无边框（TV 焦点由飞移高亮呈现）。
+    expect(decoration.border?.top.color ?? Colors.transparent, Colors.transparent);
     // 不加微光阴影。
     expect(decoration.boxShadow, isNull);
     // 只保留放大 + 向上位移（桌面大屏形态上移 8）。
