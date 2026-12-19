@@ -1,3 +1,4 @@
+import 'package:dpad/dpad.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -552,38 +553,50 @@ class _VodDetailPageState extends State<VodDetailPage> {
               // 栏间距扣掉内容区左侧内边距，视觉间距不变。
               SizedBox(width: form.isTv ? 32 : 16),
               Expanded(
-                child: ListView(
-                  controller: _largeScroll,
-                  physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                  // 左右/上内边距容纳播放钮等焦点放大 1.07 与光晕，
-                  // 否则滚动视口会把贴边按钮左边裁掉一点。
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                  children: [
-                    _titleAndMeta(detail, form),
-                    if (_loadError != null) ...[
-                      const SizedBox(height: 14),
-                      VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
-                    ],
-                    const SizedBox(height: 20),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          VodChip(
-                            title: _playButtonLabel(detail),
-                            icon: Icons.play_arrow,
-                            // 高度翻倍：原约 35(TV)/34，纵向内边距 9→26.5/26。
-                            vPadding: form.isTv ? 26.5 : 26,
-                            autofocus: true,
-                            onTap: () => _play(detail, _currentEpisodeIndex),
-                          ),
-                          const SizedBox(width: 12),
-                          _favoriteCircleButton(detail, iconSize: 28),
-                        ],
+                // 右侧内容自成焦点区域：上移时区域内优先。简介/演职
+                // 这类无焦点区块隔开上下按钮，滚到选集/推荐后播放钮
+                // 等上部按钮已被列表缓存回收、不存在焦点节点，此时
+                // 全局空间导航只剩左侧固定返回钮一个上方候选，焦点
+                // 跳过去、列表却不往上滚，屏幕外按钮永远够不到。
+                // 区域内无候选时 dpad 会先把列表往上滚一截再重试，
+                // 上部按钮重建后落焦；滚到顶才离开区域去返回钮。
+                // 从返回钮进来按几何最近落点，不恢复旧位置。
+                child: DpadRegion(
+                  debugLabel: 'vod-detail-content',
+                  enter: DpadEnterBehavior.nearest,
+                  child: ListView(
+                    controller: _largeScroll,
+                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                    // 左右/上内边距容纳播放钮等焦点放大 1.07 与光晕，
+                    // 否则滚动视口会把贴边按钮左边裁掉一点。
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                    children: [
+                      _titleAndMeta(detail, form),
+                      if (_loadError != null) ...[
+                        const SizedBox(height: 14),
+                        VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
+                      ],
+                      const SizedBox(height: 20),
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            VodChip(
+                              title: _playButtonLabel(detail),
+                              icon: Icons.play_arrow,
+                              // 高度翻倍：原约 35(TV)/34，纵向内边距 9→26.5/26。
+                              vPadding: form.isTv ? 26.5 : 26,
+                              autofocus: true,
+                              onTap: () => _play(detail, _currentEpisodeIndex),
+                            ),
+                            const SizedBox(width: 12),
+                            _favoriteCircleButton(detail, iconSize: 28),
+                          ],
+                        ),
                       ),
-                    ),
-                    ..._detailSections(detail, form),
-                  ],
+                      ..._detailSections(detail, form),
+                    ],
+                  ),
                 ),
               ),
             ],
