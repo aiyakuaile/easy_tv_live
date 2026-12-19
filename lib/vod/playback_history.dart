@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../plugin/plugin_models.dart';
+
 /// 影视播放记录（断点续播 + 后续「观看历史」栏目共用同一份数据）。
 ///
 /// 一条记录对应一部作品（源 + 作品 id 唯一），记录最近一次播放的
@@ -32,6 +34,10 @@ class PlaybackHistoryEntry {
   final String title;
   final String cover;
 
+  /// 封面防盗链头与变换，历史列表显示封面时带上。
+  final Map<String, String> coverHeaders;
+  final VodImageTransform? coverTransform;
+
   /// 最近一次更新时间（毫秒时间戳），历史列表按此倒序。
   final int updatedAt;
 
@@ -50,6 +56,8 @@ class PlaybackHistoryEntry {
     this.durationSec = 0,
     this.title = '',
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
     this.updatedAt = 0,
     this.finished = false,
   });
@@ -88,6 +96,8 @@ class PlaybackHistoryEntry {
     durationSec: durationSec ?? this.durationSec,
     title: title,
     cover: cover,
+    coverHeaders: coverHeaders,
+    coverTransform: coverTransform,
     updatedAt: updatedAt ?? this.updatedAt,
     finished: finished ?? this.finished,
   );
@@ -104,6 +114,8 @@ class PlaybackHistoryEntry {
     'durationSec': durationSec,
     'title': title,
     'cover': cover,
+    'coverHeaders': coverHeaders,
+    if (coverTransform != null) 'coverTransform': coverTransform!.toJson(),
     'updatedAt': updatedAt,
     'finished': finished,
   };
@@ -119,7 +131,13 @@ class PlaybackHistoryEntry {
     positionSec: (json['positionSec'] as num?)?.toInt() ?? 0,
     durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
     title: json['title']?.toString() ?? '',
-    cover: json['cover']?.toString() ?? '',
+    cover: VodImageRef.fromValue(json['cover']).url,
+    coverHeaders: json['coverHeaders'] is Map
+        ? (json['coverHeaders'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()))
+        : VodImageRef.fromValue(json['cover']).headers,
+    coverTransform: json['coverTransform'] is Map
+        ? VodImageTransform.fromJson((json['coverTransform'] as Map).cast<String, dynamic>())
+        : VodImageRef.fromValue(json['cover']).transform,
     updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
     finished: json['finished'] == true,
   );
@@ -134,6 +152,8 @@ class PlaybackHistoryContext {
   final String playlistId;
   final String title;
   final String cover;
+  final Map<String, String> coverHeaders;
+  final VodImageTransform? coverTransform;
 
   const PlaybackHistoryContext({
     required this.sourceId,
@@ -142,6 +162,8 @@ class PlaybackHistoryContext {
     this.playlistId = '',
     this.title = '',
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
   });
 }
 

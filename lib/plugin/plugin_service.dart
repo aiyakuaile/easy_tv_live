@@ -141,7 +141,7 @@ class VodSourceSession {
             title: map['title']?.toString() ?? '',
             items: ((map['items'] as List?) ?? const [])
                 .whereType<Map>()
-                .map((e) => VodItem.fromJson(e.cast<String, dynamic>()))
+                .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
                 .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
                 .toList(),
           );
@@ -256,7 +256,7 @@ class VodSourceSession {
     // 演职：优先 people 数组；插件只给导演/演员字符串时拆开补上
     final people = ((map['people'] as List?) ?? const [])
         .whereType<Map>()
-        .map((e) => VodPerson.fromJson(e.cast<String, dynamic>()))
+        .map((e) => VodPerson.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
         .where((e) => e.name.isNotEmpty)
         .toList();
     if (people.isEmpty) {
@@ -277,11 +277,16 @@ class VodSourceSession {
       final label = season['label']?.toString() ?? '';
       if (number != null && label.isNotEmpty) seasonLabels[number] = label;
     }
+    final mergedItem = item.withDefaultImageHeaders(_runtime.meta.defaultHeaders);
     return VodDetail(
       id: map['id']?.toString() ?? id,
       title: item.title,
-      cover: item.cover,
-      backdrop: item.backdrop,
+      cover: mergedItem.cover,
+      coverHeaders: mergedItem.coverHeaders,
+      coverTransform: mergedItem.coverTransform,
+      backdrop: mergedItem.backdrop,
+      backdropHeaders: mergedItem.backdropHeaders,
+      backdropTransform: mergedItem.backdropTransform,
       type: item.type,
       description: item.description,
       tags: item.tags,
@@ -295,7 +300,7 @@ class VodSourceSession {
       people: people,
       related: ((map['related'] as List?) ?? const [])
           .whereType<Map>()
-          .map((e) => VodItem.fromJson(e.cast<String, dynamic>()))
+          .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
           .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
           .toList(),
       seasonLabels: seasonLabels,
@@ -314,7 +319,7 @@ class VodSourceSession {
         'codecs': ['h264', 'hevc'],
       }, timeout: const Duration(seconds: 45)),
     );
-    return _playback(value);
+    return _resolvePageStreams(_playback(value));
   }
 
   Future<List<VodLiveGroup>> liveGroups() async {
@@ -332,10 +337,13 @@ class VodSourceSession {
         .whereType<Map>()
         .map((raw) {
           final map = raw.cast<String, dynamic>();
+          final logoRef = VodImageRef.fromValue(map['logo']).withDefaultHeaders(_runtime.meta.defaultHeaders);
           return VodLiveChannel(
             id: map['id']?.toString() ?? '',
             name: (map['name'] ?? map['title'] ?? '').toString(),
-            logo: VodItem.fromJson({'cover': map['logo']}).cover,
+            logo: logoRef.url,
+            logoHeaders: logoRef.headers,
+            logoTransform: logoRef.transform,
             now: map['now']?.toString() ?? '',
           );
         })
@@ -353,17 +361,66 @@ class VodSourceSession {
         'reason': 'play',
       }, timeout: const Duration(seconds: 45)),
     );
-    final playback = _playback(value);
+    final playback = await _resolvePageStreams(_playback(value));
     // 直播流统一标记 live，播放页据此不显示进度条
-    return VodPlayback(
-      streams: playback.streams
-          .map((e) => VodStream(url: e.url, format: e.format, kind: e.kind, label: e.label, live: true, headers: e.headers))
-          .toList(),
-      servers: playback.servers,
-    );
+    return VodPlayback(streams: playback.streams.map((e) => e.copyWith(live: true)).toList(), servers: playback.servers);
   }
 
-  VodPlayback _playback(dynamic value) {
+  /// 数据源返回 kind=page（播放页地址）且没有可直接播的 media 流时，
+  /// 在全部已订阅插件里找解析器把它转成 media/external。
+  /// 指定 resolverId 优先，其次按 matches 主机模式匹配；候选逐个尝试，
+  /// 解析器再返回 page 视为无效（不递归解析）。无可用解析器给友好提示。
+  Future<VodPlayback> _resolvePageStreams(VodPlayback playback) async {
+    final hasMedia = playback.streams.any((e) => e.url.isNotEmpty && e.kind == 'media');
+    final page = playback.streams.where((e) => e.url.isNotEmpty && e.kind == 'page').firstOrNull;
+    if (hasMedia || page == null) return playback;
+    final candidates = PluginStore.resolverCandidates(resolverId: page.resolverId, pageUrl: page.url);
+    if (candidates.isEmpty) {
+      LogUtil.v('播放页需要解析器但无匹配: host=${Uri.tryParse(page.url)?.host} resolverId=${page.resolverId}');
+      throw PluginCallException('RESOLVER_REQUIRED', S.current.vodErrorResolverNeeded);
+    }
+    // 传给解析器的头剔除 Authorization/Cookie，避免把数据源的
+    // 登录凭证泄给第三方解析器插件。
+    final safeHeaders = {
+      for (final entry in page.headers.entries)
+        if (!{'authorization', 'cookie'}.contains(entry.key.toLowerCase())) entry.key: entry.value,
+    };
+    Object? lastError;
+    for (final candidate in candidates) {
+      PluginRuntime? runtime;
+      try {
+        final source = await PluginStore.loadPluginSource(candidate);
+        runtime = await PluginRuntime.load(source);
+        if (runtime.meta.kind != 'resolver' || !runtime.hasCapability('resolver')) {
+          throw PluginCallException('UNSUPPORTED', S.current.vodErrorResolverNeeded);
+        }
+        final value = await runtime.call('resolver', 'resolve', {
+          'url': page.url,
+          'headers': safeHeaders,
+          'reason': 'play',
+          'codecs': ['h264', 'hevc'],
+        }, timeout: const Duration(seconds: 45));
+        final resolved = _playbackOf(value, runtime.meta.defaultHeaders);
+        final valid = resolved.streams.where((e) => e.url.isNotEmpty && (e.kind == 'media' || e.kind == 'external')).toList();
+        if (valid.isEmpty) {
+          // 解析器又返回 page（或空流）：不递归，换下一个候选。
+          throw PluginCallException('RESOLVER_INVALID', S.current.vodErrorResolverNeeded);
+        }
+        return VodPlayback(streams: valid, servers: resolved.servers.isNotEmpty ? resolved.servers : playback.servers);
+      } catch (e) {
+        lastError = e;
+        LogUtil.v('解析器 ${candidate.id} 解析失败: $e');
+      } finally {
+        runtime?.dispose();
+      }
+    }
+    if (lastError is PluginCallException) throw lastError;
+    throw PluginCallException('RESOLVER_REQUIRED', S.current.vodErrorResolverNeeded);
+  }
+
+  VodPlayback _playback(dynamic value) => _playbackOf(value, _runtime.meta.defaultHeaders);
+
+  VodPlayback _playbackOf(dynamic value, Map<String, String> defaultHeaders) {
     final map = (value as Map).cast<String, dynamic>();
     final streams = ((map['streams'] as List?) ?? const [])
         .whereType<Map>()
@@ -379,17 +436,14 @@ class VodSourceSession {
         .where((e) => e.id.isNotEmpty)
         .toList();
     // 合并插件默认请求头（防盗链），流自身 headers 优先
-    final merged = streams.map((stream) {
-      final headers = {..._runtime.meta.defaultHeaders, ...stream.headers};
-      return VodStream(url: stream.url, format: stream.format, kind: stream.kind, label: stream.label, live: stream.live, headers: headers);
-    }).toList();
+    final merged = streams.map((stream) => stream.copyWith(headers: {...defaultHeaders, ...stream.headers})).toList();
     return VodPlayback(streams: merged, servers: servers);
   }
 
   VodPage<VodItem> _itemPage(dynamic value) {
     final items = _pageItems(value)
         .whereType<Map>()
-        .map((e) => VodItem.fromJson(e.cast<String, dynamic>()))
+        .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
         .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
         .toList();
     return VodPage(items, _pageNext(value));

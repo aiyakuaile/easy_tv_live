@@ -1006,6 +1006,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
           durationSec: dur.inSeconds > 0 ? dur.inSeconds : episode.durationSec,
           title: ctx.title,
           cover: ctx.cover,
+          coverHeaders: ctx.coverHeaders,
+          coverTransform: ctx.coverTransform,
           finished: finished,
         ),
       ),

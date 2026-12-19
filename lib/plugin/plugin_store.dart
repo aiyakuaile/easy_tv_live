@@ -124,8 +124,9 @@ class PluginStore {
 
   /// 该订阅是否存在成人内容：已确认成人源，或未确认源
   /// （未确认可能含成人内容，开关关闭时隐藏，需显示开关供用户决定）。
-  static bool hasMatureContent(PluginSubscription subscription) =>
-      subscription.sources.any((source) => (source.mature && source.matureKnown) || !source.matureKnown);
+  static bool hasMatureContent(PluginSubscription subscription) => subscription.sources
+      .where((source) => !source.isResolver)
+      .any((source) => (source.mature && source.matureKnown) || !source.matureKnown);
 
   static List<PluginSubscription> loadSubscriptions() {
     final raw = SpUtil.getString(_subscriptionsKey);
@@ -149,6 +150,8 @@ class PluginStore {
     for (final subscription in loadSubscriptions()) {
       if (url.isNotEmpty && subscription.url != url) continue;
       for (final source in subscription.sources) {
+        // 解析器不是影视源，不进源列表/首页。
+        if (source.isResolver) continue;
         if (!isSourceEnabled(subscription.url, source.id)) continue;
         if (!showMatureFor(subscription.url) && (source.mature || !source.matureKnown)) continue;
         sources.add(source);
@@ -171,6 +174,7 @@ class PluginStore {
     final candidates = <({PluginSourceInfo info, String subscriptionUrl, bool enabled, bool visible, int rank})>[];
     for (final subscription in loadSubscriptions()) {
       for (final source in subscription.sources) {
+        if (source.isResolver) continue;
         if (source.id != sourceId) continue;
         final enabled = isSourceEnabled(subscription.url, source.id);
         final visible = showMatureFor(subscription.url) || (!source.mature && source.matureKnown);
@@ -194,6 +198,53 @@ class PluginStore {
     return (info: best.info, subscriptionUrl: best.subscriptionUrl, enabled: best.enabled, visible: best.visible);
   }
 
+  /// 全部已订阅插件中的解析器候选：流指定 resolverId 的排最前，
+  /// 其余按 matches 主机模式匹配度排序（精确 > *.子域 > *）。
+  /// 用户在源设置里关掉的解析器不参与。找不到返回空列表。
+  static List<PluginSourceInfo> resolverCandidates({String resolverId = '', required String pageUrl}) {
+    final host = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    final scored = <({PluginSourceInfo info, int score})>[];
+    for (final subscription in loadSubscriptions()) {
+      for (final source in subscription.sources) {
+        if (!source.isResolver) continue;
+        if (!isSourceEnabled(subscription.url, source.id)) continue;
+        if (resolverId.isNotEmpty && source.id == resolverId) {
+          scored.add((info: source, score: 100000));
+          continue;
+        }
+        var best = -1;
+        for (final pattern in source.matches) {
+          final score = _matchScore(pattern, host);
+          if (score > best) best = score;
+        }
+        if (best >= 0) scored.add((info: source, score: best));
+      }
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    // 同一解析器可能在多个订阅里重复出现，按 id+地址去重保序。
+    final seen = <String>{};
+    return [
+      for (final e in scored)
+        if (seen.add('${e.info.id}|${e.info.url}')) e.info,
+    ];
+  }
+
+  /// 主机模式匹配分：不匹配 -1；* 为 0；*.example.com 按后缀长度；
+  /// 精确主机最高。*.example.com 只匹配任意子域，不含 example.com 本身。
+  static int _matchScore(String rawPattern, String host) {
+    if (host.isEmpty) return -1;
+    var pattern = rawPattern.trim().toLowerCase();
+    pattern = pattern.replaceFirst(RegExp(r'^[a-z][a-z0-9+.-]*://'), '');
+    pattern = pattern.split('/').first.split(':').first;
+    if (pattern.isEmpty) return -1;
+    if (pattern == '*') return 0;
+    if (pattern.startsWith('*.')) {
+      final suffix = pattern.substring(1); // .example.com
+      return host.length > suffix.length && host.endsWith(suffix) ? 1000 + suffix.length : -1;
+    }
+    return host == pattern ? 10000 + pattern.length : -1;
+  }
+
   /// 补齐源的 mature 标记：未确认的源下载插件读 meta 并缓存文件。
   /// 旧订阅添加时没读 meta，成人源会以 mature=false 漏出，靠这里修正。
   /// 多个源最多 4 并发下载：串行时每个源网络失败都要等一轮超时，
@@ -214,7 +265,10 @@ class PluginStore {
       for (var i = 0; i < subscription.sources.length; i++) {
         final source = subscription.sources[i];
         // 已确认源零请求；本次运行已失败过的源也不再重试。
-        if (source.matureKnown || _metaAttemptedThisSession.contains('${subscription.url}|${source.id}|${source.url}')) {
+        // kind 未确认的旧数据也要补读一次 meta（有本地缓存时不发请求），
+        // 否则解析器会以默认 source 漏进源列表。
+        if ((source.matureKnown && source.kindKnown) ||
+            _metaAttemptedThisSession.contains('${subscription.url}|${source.id}|${source.url}')) {
           sources[i] = source;
         } else {
           pending.add(i);
@@ -236,6 +290,9 @@ class PluginStore {
                   localPath: localPath,
                   mature: meta.mature,
                   matureKnown: true,
+                  kind: meta.kind,
+                  matches: meta.matches,
+                  kindKnown: true,
                   name: meta.name,
                   // 保留订阅清单给的版本号：刷新时靠它判断源是否变化，
                   // 被 meta 版本覆盖后两者对不上，全部源会被误判为已更新
@@ -441,6 +498,9 @@ class PluginStore {
                 localPath: localPath,
                 mature: meta.mature,
                 matureKnown: true,
+                kind: meta.kind,
+                matches: meta.matches,
+                kindKnown: true,
                 name: meta.name,
                 version: source.version.isNotEmpty ? source.version : meta.version,
               );
@@ -453,6 +513,9 @@ class PluginStore {
                   localPath: old.localPath,
                   mature: old.mature,
                   matureKnown: old.matureKnown,
+                  kind: old.kind,
+                  matches: old.matches,
+                  kindKnown: old.kindKnown,
                   version: old.version,
                 );
               }
@@ -487,6 +550,9 @@ class PluginStore {
             localPath: localPath,
             mature: meta.mature,
             matureKnown: true,
+            kind: meta.kind,
+            matches: meta.matches,
+            kindKnown: true,
           ),
         ],
       );
@@ -520,6 +586,13 @@ class PluginStore {
           localPath: unchanged ? old.localPath : '',
           mature: unchanged ? old.mature : false,
           matureKnown: unchanged ? old.matureKnown : false,
+          // 清单声明了 kind/matches 就先采信；没声明的等 meta 补齐确认，
+          // 刷新未变化的源保留旧确认结果。
+          kind: map['kind']?.toString() ?? (unchanged ? old.kind : 'source'),
+          matches: map['matches'] is List
+              ? (map['matches'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+              : (unchanged ? old.matches : const []),
+          kindKnown: map['kind'] != null || (unchanged && old.kindKnown),
         ),
       );
     }
@@ -550,6 +623,9 @@ class PluginStore {
         localPath: localPath,
         mature: meta.mature,
         matureKnown: true,
+        kind: meta.kind,
+        matches: meta.matches,
+        kindKnown: true,
         name: meta.name,
         version: source.version.isNotEmpty ? source.version : meta.version,
       ),

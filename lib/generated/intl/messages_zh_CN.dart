@@ -286,6 +286,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodErrorParseFailed": MessageLookupByLibrary.simpleMessage("内容解析失败，该源可能已失效"),
     "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("暂不支持此内容或格式，请切换线路或源重试"),
     "vodErrorNoPlayable": MessageLookupByLibrary.simpleMessage("暂无可播放的地址"),
+    "vodErrorResolverNeeded": MessageLookupByLibrary.simpleMessage("该内容需要解析器插件，请先订阅解析器后重试"),
+    "setResolverPlugin": MessageLookupByLibrary.simpleMessage("解析器插件"),
     "vodErrorInvalidSubscription": MessageLookupByLibrary.simpleMessage("订阅内容无效，请检查链接后重试"),
     "vodErrorResourceNotFound": MessageLookupByLibrary.simpleMessage("资源不存在或已失效，请切换其他源"),
     "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage("该源暂时不可用，请稍后重试或切换其他源"),

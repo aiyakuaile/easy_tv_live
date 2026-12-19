@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:sp_util/sp_util.dart';
 
+import '../plugin/plugin_models.dart';
+
 /// 影视收藏（追剧）：一条记录对应一部作品（源 + 作品 id 唯一）。
 ///
 /// 只存打开详情需要的最小信息：源标识/源名、作品 id、标题、封面，
@@ -18,6 +20,10 @@ class FavoriteEntry {
   final String title;
   final String cover;
 
+  /// 封面防盗链头与变换，收藏列表显示封面时带上。
+  final Map<String, String> coverHeaders;
+  final VodImageTransform? coverTransform;
+
   /// 收藏时间（毫秒时间戳），列表按此倒序（最近收藏在最前）。
   final int addedAt;
 
@@ -28,18 +34,30 @@ class FavoriteEntry {
     required this.mediaId,
     this.title = '',
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
     this.addedAt = 0,
   });
 
   String get key => '$sourceId|$mediaId';
 
-  FavoriteEntry copyWith({int? addedAt, String? title, String? cover, String? sourceName, String? subscriptionUrl}) => FavoriteEntry(
+  FavoriteEntry copyWith({
+    int? addedAt,
+    String? title,
+    String? cover,
+    Map<String, String>? coverHeaders,
+    VodImageTransform? coverTransform,
+    String? sourceName,
+    String? subscriptionUrl,
+  }) => FavoriteEntry(
     sourceId: sourceId,
     sourceName: sourceName ?? this.sourceName,
     subscriptionUrl: subscriptionUrl ?? this.subscriptionUrl,
     mediaId: mediaId,
     title: title ?? this.title,
     cover: cover ?? this.cover,
+    coverHeaders: coverHeaders ?? this.coverHeaders,
+    coverTransform: coverTransform ?? this.coverTransform,
     addedAt: addedAt ?? this.addedAt,
   );
 
@@ -50,6 +68,8 @@ class FavoriteEntry {
     'mediaId': mediaId,
     'title': title,
     'cover': cover,
+    'coverHeaders': coverHeaders,
+    if (coverTransform != null) 'coverTransform': coverTransform!.toJson(),
     'addedAt': addedAt,
   };
 
@@ -59,7 +79,13 @@ class FavoriteEntry {
     subscriptionUrl: json['subscriptionUrl']?.toString() ?? '',
     mediaId: json['mediaId']?.toString() ?? '',
     title: json['title']?.toString() ?? '',
-    cover: json['cover']?.toString() ?? '',
+    cover: VodImageRef.fromValue(json['cover']).url,
+    coverHeaders: json['coverHeaders'] is Map
+        ? (json['coverHeaders'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()))
+        : VodImageRef.fromValue(json['cover']).headers,
+    coverTransform: json['coverTransform'] is Map
+        ? VodImageTransform.fromJson((json['coverTransform'] as Map).cast<String, dynamic>())
+        : VodImageRef.fromValue(json['cover']).transform,
     addedAt: (json['addedAt'] as num?)?.toInt() ?? 0,
   );
 }

@@ -428,7 +428,9 @@ class _SubScribePageState extends State<SubScribePage> {
   Widget _buildVodCard(PluginSubscription subscription, {bool compact = false}) {
     final active = PluginStore.activeState.isVodActive(subscription.url);
     final refreshing = _refreshingUrls.contains(subscription.url);
-    final enabledCount = subscription.sources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
+    // 解析器不是影视源，不计入开启数。
+    final dataSources = subscription.sources.where((e) => !e.isResolver).toList();
+    final enabledCount = dataSources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
     // 只显示创建/更新时间 + 源开启个数，不显示链接；刷新过显示更新时间。
     // 两项分两行展示：一行拼在一起太长，窄卡片放不下会被省略。
     final refreshed = subscription.updatedAt > subscription.addedAt;
@@ -436,7 +438,7 @@ class _SubScribePageState extends State<SubScribePage> {
     final subtitle = [
       if (timeMs > 0)
         '${refreshed ? S.current.updateTime : S.current.createTime}：${DateUtil.formatDateMs(timeMs, format: DateFormats.yMoDHM)}',
-      S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length),
+      S.current.setSourcesEnabledCount(enabledCount, dataSources.length),
     ].join('\n');
     return Container(
       padding: const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 16),
@@ -670,7 +672,13 @@ class _SubScribePageState extends State<SubScribePage> {
                         final hiddenUnconfirmed = !PluginStore.showMatureFor(fresh.url) && !source.matureKnown;
                         return _sourceSwitchRow(
                           title: isMature ? '🔞 ${source.name}' : source.name,
-                          subtitle: hiddenUnconfirmed ? S.current.setAdultHiddenTip : null,
+                          // 解析器在源设置里可见可开关（关掉就不参与解析），
+                          // 但不作为影视源出现在首页源列表。
+                          subtitle: source.isResolver
+                              ? S.current.setResolverPlugin
+                              : hiddenUnconfirmed
+                              ? S.current.setAdultHiddenTip
+                              : null,
                           value: PluginStore.isSourceEnabled(fresh.url, source.id),
                           onChanged: (value) async {
                             await PluginStore.setSourceEnabled(fresh.url, source.id, value);

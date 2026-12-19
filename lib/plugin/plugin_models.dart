@@ -25,7 +25,13 @@ class PluginSubscription {
 
   const PluginSubscription({required this.url, required this.name, required this.sources, required this.addedAt, this._updatedAt});
 
-  Map<String, dynamic> toJson() => {'url': url, 'name': name, 'addedAt': addedAt, 'updatedAt': updatedAt, 'sources': sources.map((e) => e.toJson()).toList()};
+  Map<String, dynamic> toJson() => {
+    'url': url,
+    'name': name,
+    'addedAt': addedAt,
+    'updatedAt': updatedAt,
+    'sources': sources.map((e) => e.toJson()).toList(),
+  };
 
   factory PluginSubscription.fromJson(Map<String, dynamic> json) => PluginSubscription(
     url: json['url']?.toString() ?? '',
@@ -57,6 +63,20 @@ class PluginSourceInfo {
   /// 避免成人源在未下载前以 mature=false 漏出来。
   final bool matureKnown;
 
+  /// 插件类型：source 数据源 / resolver 解析器。解析器不作为影视源
+  /// 出现在源列表与首页，只在播放页流需要解析时被宿主调用。
+  final String kind;
+
+  /// 解析器声明能处理的主机模式：精确主机、*.example.com（任意子域，
+  /// 不含 example.com 本身）、*（任意主机）。数据源为空。
+  final List<String> matches;
+
+  /// kind 是否已确认（读过 meta 或清单声明）。旧数据未确认时
+  /// meta 补齐会重读一次，避免解析器以默认 source 漏进源列表。
+  final bool kindKnown;
+
+  bool get isResolver => kind == 'resolver';
+
   const PluginSourceInfo({
     required this.id,
     required this.name,
@@ -66,19 +86,34 @@ class PluginSourceInfo {
     this.localPath = '',
     this.mature = false,
     this.matureKnown = false,
+    this.kind = 'source',
+    this.matches = const [],
+    this.kindKnown = false,
   });
 
-  PluginSourceInfo copyWith({String? localPath, bool? mature, bool? matureKnown, String? name, String? version, String? description}) =>
-      PluginSourceInfo(
-        id: id,
-        name: name ?? this.name,
-        version: version ?? this.version,
-        url: url,
-        description: description ?? this.description,
-        localPath: localPath ?? this.localPath,
-        mature: mature ?? this.mature,
-        matureKnown: matureKnown ?? this.matureKnown,
-      );
+  PluginSourceInfo copyWith({
+    String? localPath,
+    bool? mature,
+    bool? matureKnown,
+    String? name,
+    String? version,
+    String? description,
+    String? kind,
+    List<String>? matches,
+    bool? kindKnown,
+  }) => PluginSourceInfo(
+    id: id,
+    name: name ?? this.name,
+    version: version ?? this.version,
+    url: url,
+    description: description ?? this.description,
+    localPath: localPath ?? this.localPath,
+    mature: mature ?? this.mature,
+    matureKnown: matureKnown ?? this.matureKnown,
+    kind: kind ?? this.kind,
+    matches: matches ?? this.matches,
+    kindKnown: kindKnown ?? this.kindKnown,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -89,6 +124,9 @@ class PluginSourceInfo {
     'localPath': localPath,
     'mature': mature,
     'matureKnown': matureKnown,
+    'kind': kind,
+    'matches': matches,
+    'kindKnown': kindKnown,
   };
 
   factory PluginSourceInfo.fromJson(Map<String, dynamic> json) => PluginSourceInfo(
@@ -100,6 +138,9 @@ class PluginSourceInfo {
     localPath: json['localPath']?.toString() ?? '',
     mature: json['mature'] == true,
     matureKnown: json['matureKnown'] == true,
+    kind: json['kind']?.toString() ?? 'source',
+    matches: _stringList(json['matches']),
+    kindKnown: json['kindKnown'] == true,
   );
 }
 
@@ -111,6 +152,9 @@ class PluginMeta {
   final int protocol;
   final String description;
   final String kind;
+
+  /// 解析器（kind=resolver）能处理的主机模式，见 [PluginSourceInfo.matches]。
+  final List<String> matches;
   final bool mature;
   final bool allowInsecureHttp;
   final Map<String, String> defaultHeaders;
@@ -123,6 +167,7 @@ class PluginMeta {
     this.protocol = 1,
     this.description = '',
     this.kind = 'source',
+    this.matches = const [],
     this.mature = false,
     this.allowInsecureHttp = false,
     this.defaultHeaders = const {},
@@ -136,6 +181,7 @@ class PluginMeta {
     protocol: (json['protocol'] as num?)?.toInt() ?? 1,
     description: json['description']?.toString() ?? '',
     kind: json['kind']?.toString() ?? 'source',
+    matches: _stringList(json['matches']),
     mature: json['mature'] == true,
     allowInsecureHttp: json['allowInsecureHttp'] == true,
     defaultHeaders: ((json['defaultHeaders'] as Map?) ?? const {}).map((k, v) => MapEntry(k.toString(), v.toString())),
@@ -143,14 +189,82 @@ class PluginMeta {
   );
 }
 
+/// 图片变换声明：目前支持 aes-cbc 解密（key/iv 为 base64，
+/// padding 为 none / pkcs7）。未知 type 原样保留、加载时忽略。
+class VodImageTransform {
+  final String type;
+  final String key;
+  final String iv;
+  final String padding;
+  const VodImageTransform({this.type = '', this.key = '', this.iv = '', this.padding = ''});
+
+  bool get isAesCbc => type.toLowerCase() == 'aes-cbc' && key.isNotEmpty && iv.isNotEmpty;
+
+  factory VodImageTransform.fromJson(Map<String, dynamic> json) => VodImageTransform(
+    type: json['type']?.toString() ?? '',
+    key: json['key']?.toString() ?? '',
+    iv: json['iv']?.toString() ?? '',
+    padding: json['padding']?.toString() ?? '',
+  );
+
+  Map<String, dynamic> toJson() => {'type': type, 'key': key, 'iv': iv, 'padding': padding};
+
+  @override
+  bool operator ==(Object other) =>
+      other is VodImageTransform && type == other.type && key == other.key && iv == other.iv && padding == other.padding;
+
+  @override
+  int get hashCode => Object.hash(type, key, iv, padding);
+}
+
+/// 图片引用：插件可给字符串地址，或 {url, headers, transform} 对象。
+/// headers 是封面防盗链头（Referer/User-Agent 等），加载图片时带上；
+/// 与插件 meta.defaultHeaders 合并时条目 headers 优先（会话层合并）。
+class VodImageRef {
+  final String url;
+  final Map<String, String> headers;
+  final VodImageTransform? transform;
+  const VodImageRef({this.url = '', this.headers = const {}, this.transform});
+
+  factory VodImageRef.fromValue(dynamic value) {
+    if (value is String) return VodImageRef(url: value);
+    if (value is Map) {
+      final map = value.cast<String, dynamic>();
+      final rawTransform = map['transform'];
+      return VodImageRef(
+        url: map['url']?.toString() ?? '',
+        headers: _headersOf(map['headers']),
+        transform: rawTransform is Map ? VodImageTransform.fromJson(rawTransform.cast<String, dynamic>()) : null,
+      );
+    }
+    return const VodImageRef();
+  }
+
+  VodImageRef withDefaultHeaders(Map<String, String> defaults) {
+    if (defaults.isEmpty) return this;
+    return VodImageRef(url: url, headers: {...defaults, ...headers}, transform: transform);
+  }
+}
+
+Map<String, String> _headersOf(dynamic value) => value is Map ? value.map((k, v) => MapEntry(k.toString(), v.toString())) : const {};
+
 /// 影视条目（海报墙一张卡）。字段按内容模型动态呈现，有什么显示什么。
 class VodItem {
   final String id;
   final String title;
   final String cover;
 
+  /// 封面防盗链头与变换（ImageRef 对象形式时才有）。
+  final Map<String, String> coverHeaders;
+  final VodImageTransform? coverTransform;
+
   /// 横版图，详情页头部用；没有时退回竖版封面。
   final String backdrop;
+  final Map<String, String> backdropHeaders;
+  final VodImageTransform? backdropTransform;
+
+  VodImageRef get coverRef => VodImageRef(url: cover, headers: coverHeaders, transform: coverTransform);
+  VodImageRef get backdropRef => VodImageRef(url: backdrop, headers: backdropHeaders, transform: backdropTransform);
   final String type;
   final String badge;
   final String subtitle;
@@ -176,7 +290,11 @@ class VodItem {
     required this.id,
     required this.title,
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
     this.backdrop = '',
+    this.backdropHeaders = const {},
+    this.backdropTransform,
     this.type = '',
     this.badge = '',
     this.subtitle = '',
@@ -191,24 +309,59 @@ class VodItem {
     this.durationSec = 0,
   });
 
-  factory VodItem.fromJson(Map<String, dynamic> json) => VodItem(
-    id: json['id']?.toString() ?? '',
-    title: json['title']?.toString() ?? '',
-    cover: _imageUrl(json['cover'] ?? json['poster']),
-    backdrop: _imageUrl(json['backdrop']),
-    type: json['type']?.toString() ?? '',
-    badge: (json['badge'] ?? json['note'] ?? '').toString(),
-    subtitle: (json['subtitle'] ?? '').toString(),
-    description: (json['description'] ?? json['synopsis'] ?? '').toString(),
-    tags: _stringList(json['tags'] ?? json['genres']),
-    score: (json['score'] as num?)?.toDouble() ?? double.tryParse('${json['score'] ?? ''}') ?? 0,
-    year: (json['year'] as num?)?.toInt() ?? int.tryParse('${json['year'] ?? ''}') ?? 0,
-    region: (json['region'] ?? json['area'] ?? json['country'] ?? '').toString(),
-    status: json['status']?.toString() ?? '',
-    episodeCount: (json['episodeCount'] as num?)?.toInt() ?? 0,
-    totalEpisodes: (json['totalEpisodes'] as num?)?.toInt() ?? 0,
-    durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
-  );
+  factory VodItem.fromJson(Map<String, dynamic> json) {
+    final coverRef = VodImageRef.fromValue(json['cover'] ?? json['poster']);
+    final backdropRef = VodImageRef.fromValue(json['backdrop']);
+    return VodItem(
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      cover: coverRef.url,
+      coverHeaders: coverRef.headers,
+      coverTransform: coverRef.transform,
+      backdrop: backdropRef.url,
+      backdropHeaders: backdropRef.headers,
+      backdropTransform: backdropRef.transform,
+      type: json['type']?.toString() ?? '',
+      badge: (json['badge'] ?? json['note'] ?? '').toString(),
+      subtitle: (json['subtitle'] ?? '').toString(),
+      description: (json['description'] ?? json['synopsis'] ?? '').toString(),
+      tags: _stringList(json['tags'] ?? json['genres']),
+      score: (json['score'] as num?)?.toDouble() ?? double.tryParse('${json['score'] ?? ''}') ?? 0,
+      year: (json['year'] as num?)?.toInt() ?? int.tryParse('${json['year'] ?? ''}') ?? 0,
+      region: (json['region'] ?? json['area'] ?? json['country'] ?? '').toString(),
+      status: json['status']?.toString() ?? '',
+      episodeCount: (json['episodeCount'] as num?)?.toInt() ?? 0,
+      totalEpisodes: (json['totalEpisodes'] as num?)?.toInt() ?? 0,
+      durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// 合并插件默认请求头到封面/横版图（条目 headers 优先）。
+  VodItem withDefaultImageHeaders(Map<String, String> defaults) {
+    if (defaults.isEmpty) return this;
+    return VodItem(
+      id: id,
+      title: title,
+      cover: cover,
+      coverHeaders: {...defaults, ...coverHeaders},
+      coverTransform: coverTransform,
+      backdrop: backdrop,
+      backdropHeaders: {...defaults, ...backdropHeaders},
+      backdropTransform: backdropTransform,
+      type: type,
+      badge: badge,
+      subtitle: subtitle,
+      description: description,
+      tags: tags,
+      score: score,
+      year: year,
+      region: region,
+      status: status,
+      episodeCount: episodeCount,
+      totalEpisodes: totalEpisodes,
+      durationSec: durationSec,
+    );
+  }
 
   /// 类型中文名，未知/未提供返回空。
   String get typeLabel => switch (type) {
@@ -234,12 +387,6 @@ class VodItem {
     if (subtitle.isNotEmpty) return subtitle;
     return [if (year > 0) '$year', typeLabel, statusLabel].where((e) => e.isNotEmpty).join(' · ');
   }
-}
-
-String _imageUrl(dynamic value) {
-  if (value is String) return value;
-  if (value is Map) return value['url']?.toString() ?? '';
-  return '';
 }
 
 List<String> _stringList(dynamic value) {
@@ -325,10 +472,24 @@ class VodPerson {
   final String name;
   final String role;
   final String avatar;
-  const VodPerson({required this.name, this.role = '', this.avatar = ''});
+  final Map<String, String> avatarHeaders;
+  final VodImageTransform? avatarTransform;
+  const VodPerson({required this.name, this.role = '', this.avatar = '', this.avatarHeaders = const {}, this.avatarTransform});
 
-  factory VodPerson.fromJson(Map<String, dynamic> json) =>
-      VodPerson(name: json['name']?.toString() ?? '', role: json['role']?.toString() ?? '', avatar: _imageUrl(json['avatar']));
+  factory VodPerson.fromJson(Map<String, dynamic> json) {
+    final ref = VodImageRef.fromValue(json['avatar']);
+    return VodPerson(
+      name: json['name']?.toString() ?? '',
+      role: json['role']?.toString() ?? '',
+      avatar: ref.url,
+      avatarHeaders: ref.headers,
+      avatarTransform: ref.transform,
+    );
+  }
+
+  VodPerson withDefaultImageHeaders(Map<String, String> defaults) => defaults.isEmpty
+      ? this
+      : VodPerson(name: name, role: role, avatar: avatar, avatarHeaders: {...defaults, ...avatarHeaders}, avatarTransform: avatarTransform);
 }
 
 /// 详情：在条目信息之上增加播放列表、演职、相关推荐。
@@ -336,7 +497,11 @@ class VodDetail {
   final String id;
   final String title;
   final String cover;
+  final Map<String, String> coverHeaders;
+  final VodImageTransform? coverTransform;
   final String backdrop;
+  final Map<String, String> backdropHeaders;
+  final VodImageTransform? backdropTransform;
   final String type;
   final String description;
   final List<String> tags;
@@ -358,7 +523,11 @@ class VodDetail {
     required this.id,
     required this.title,
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
     this.backdrop = '',
+    this.backdropHeaders = const {},
+    this.backdropTransform,
     this.type = '',
     this.description = '',
     this.tags = const [],
@@ -380,7 +549,11 @@ class VodDetail {
     id: id,
     title: title,
     cover: cover,
+    coverHeaders: coverHeaders,
+    coverTransform: coverTransform,
     backdrop: backdrop,
+    backdropHeaders: backdropHeaders,
+    backdropTransform: backdropTransform,
     type: type,
     description: description,
     tags: tags,
@@ -402,7 +575,18 @@ class VodStream {
   final String label;
   final bool live;
   final Map<String, String> headers;
-  const VodStream({required this.url, this.format = '', this.kind = 'media', this.label = '', this.live = false, this.headers = const {}});
+
+  /// kind=page 时数据源指定的解析器插件 id；空表示按主机模式匹配。
+  final String resolverId;
+  const VodStream({
+    required this.url,
+    this.format = '',
+    this.kind = 'media',
+    this.label = '',
+    this.live = false,
+    this.headers = const {},
+    this.resolverId = '',
+  });
 
   factory VodStream.fromJson(Map<String, dynamic> json) => VodStream(
     url: json['url']?.toString() ?? '',
@@ -410,7 +594,18 @@ class VodStream {
     kind: json['kind']?.toString() ?? 'media',
     label: json['label']?.toString() ?? '',
     live: json['live'] == true,
-    headers: ((json['headers'] as Map?) ?? const {}).map((k, v) => MapEntry(k.toString(), v.toString())),
+    headers: _headersOf(json['headers']),
+    resolverId: json['resolverId']?.toString() ?? '',
+  );
+
+  VodStream copyWith({bool? live, Map<String, String>? headers}) => VodStream(
+    url: url,
+    format: format,
+    kind: kind,
+    label: label,
+    live: live ?? this.live,
+    headers: headers ?? this.headers,
+    resolverId: resolverId,
   );
 }
 
@@ -420,7 +615,11 @@ class VodPlayback {
   final List<({String id, String label})> servers;
   const VodPlayback({required this.streams, this.servers = const []});
 
-  VodStream? get firstStream => streams.where((e) => e.url.isNotEmpty && e.kind == 'media').firstOrNull;
+  /// 首选可播放流：media 优先，其次 external；page 是待解析的播放页，
+  /// 不直接播（会话层先经解析器转成 media/external）。
+  VodStream? get firstStream =>
+      streams.where((e) => e.url.isNotEmpty && e.kind == 'media').firstOrNull ??
+      streams.where((e) => e.url.isNotEmpty && e.kind == 'external').firstOrNull;
 }
 
 /// 直播分组与频道（插件 live 能力）。
@@ -434,6 +633,15 @@ class VodLiveChannel {
   final String id;
   final String name;
   final String logo;
+  final Map<String, String> logoHeaders;
+  final VodImageTransform? logoTransform;
   final String now;
-  const VodLiveChannel({required this.id, required this.name, this.logo = '', this.now = ''});
+  const VodLiveChannel({
+    required this.id,
+    required this.name,
+    this.logo = '',
+    this.logoHeaders = const {},
+    this.logoTransform,
+    this.now = '',
+  });
 }

@@ -1,10 +1,18 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import '../widget/app_focusable.dart';
 import '../widget/icon_label.dart';
 
 import 'package:dpad/dpad.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:encrypt/encrypt.dart' as encrypt_pkg;
 import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
+import '../plugin/plugin_models.dart';
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../widget/app_loading.dart';
@@ -1382,6 +1390,12 @@ class VodEmptyState extends StatelessWidget {
 /// 横版大图 1280、头像 120 左右即可）。
 class VodCoverImage extends StatelessWidget {
   final String url;
+
+  /// 封面防盗链头（Referer/User-Agent 等），请求图片时带上。
+  final Map<String, String> headers;
+
+  /// 图片变换（如 aes-cbc 解密），有则走自定义 provider 解密后显示。
+  final VodImageTransform? transform;
   final BoxFit fit;
   final double? width;
   final double? height;
@@ -1393,6 +1407,8 @@ class VodCoverImage extends StatelessWidget {
   const VodCoverImage({
     super.key,
     required this.url,
+    this.headers = const {},
+    this.transform,
     this.fit = BoxFit.cover,
     this.width,
     this.height,
@@ -1452,31 +1468,109 @@ class VodCoverImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (url.isEmpty) return _placeholder(failed: true);
+    final imageTransform = transform;
+    if (imageTransform != null && imageTransform.isAesCbc) {
+      final provider = _AesCbcImageProvider(url: url, headers: headers, transform: imageTransform);
+      return Image(
+        image: cacheWidth == null ? provider : ResizeImage(provider, width: cacheWidth),
+        fit: fit,
+        width: width,
+        height: height,
+        // 首帧没到之前显示渐变占位，到了淡入，不硬蹦。
+        frameBuilder: _frameBuilder,
+        errorBuilder: (_, _, _) => _placeholder(failed: true),
+      );
+    }
     return Image.network(
       url,
+      headers: headers.isEmpty ? null : headers,
       fit: fit,
       width: width,
       height: height,
       cacheWidth: cacheWidth,
-      // 首帧没到之前显示渐变占位，到了淡入，不硬蹦。
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded) return child;
-        return Stack(
-          fit: StackFit.passthrough,
-          children: [
-            Positioned.fill(child: _placeholder(failed: false)),
-            AnimatedOpacity(
-              opacity: frame == null ? 0 : 1,
-              duration: VodMotion.duration(context, VodMotion.normal),
-              curve: VodMotion.curve,
-              child: child,
-            ),
-          ],
-        );
-      },
+      frameBuilder: _frameBuilder,
       errorBuilder: (_, _, _) => _placeholder(failed: true),
     );
   }
+
+  Widget _frameBuilder(BuildContext context, Widget child, int? frame, bool wasSynchronouslyLoaded) {
+    if (wasSynchronouslyLoaded) return child;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(child: _placeholder(failed: false)),
+        AnimatedOpacity(
+          opacity: frame == null ? 0 : 1,
+          duration: VodMotion.duration(context, VodMotion.normal),
+          curve: VodMotion.curve,
+          child: child,
+        ),
+      ],
+    );
+  }
+}
+
+/// aes-cbc 加密封面：带防盗链头下载密文，解密后交给图片解码。
+/// key/iv 为 base64，padding none 不去填充、pkcs7（默认）去填充。
+class _AesCbcImageProvider extends ImageProvider<_AesCbcImageProvider> {
+  final String url;
+  final Map<String, String> headers;
+  final VodImageTransform transform;
+  const _AesCbcImageProvider({required this.url, required this.headers, required this.transform});
+
+  @override
+  Future<_AesCbcImageProvider> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_AesCbcImageProvider key, ImageDecoderCallback decode) {
+    return MultiFrameImageStreamCompleter(codec: _loadCodec(decode), scale: 1);
+  }
+
+  Future<ui.Codec> _loadCodec(ImageDecoderCallback decode) async {
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      headers.forEach(request.headers.set);
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException('封面下载失败 ${response.statusCode}', uri: Uri.parse(url));
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response) {
+        builder.add(chunk);
+      }
+      final plain = _decrypt(builder.takeBytes());
+      final buffer = await ui.ImmutableBuffer.fromUint8List(plain);
+      return await decode(buffer);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Uint8List _decrypt(Uint8List data) {
+    Uint8List decodeBase64(String text) {
+      final normalized = text.trim().replaceAll('-', '+').replaceAll('_', '/');
+      final remainder = normalized.length % 4;
+      return base64Decode(remainder == 0 ? normalized : normalized + '=' * (4 - remainder));
+    }
+
+    final padding = transform.padding.toLowerCase() == 'none' ? null : 'PKCS7';
+    final encrypter = encrypt_pkg.Encrypter(
+      encrypt_pkg.AES(encrypt_pkg.Key(decodeBase64(transform.key)), mode: encrypt_pkg.AESMode.cbc, padding: padding),
+    );
+    return Uint8List.fromList(encrypter.decryptBytes(encrypt_pkg.Encrypted(data), iv: encrypt_pkg.IV(decodeBase64(transform.iv))));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _AesCbcImageProvider &&
+      url == other.url &&
+      transform == other.transform &&
+      headers.length == other.headers.length &&
+      headers.entries.every((e) => other.headers[e.key] == e.value);
+
+  @override
+  int get hashCode => Object.hash(url, transform, Object.hashAll(headers.entries.map((e) => Object.hash(e.key, e.value))));
 }
 
 /// 滚动预加载相邻封面：列表构建到哪就提前解码后面几张，
@@ -1486,12 +1580,16 @@ abstract final class VodCoverPrecache {
   static final Set<String> _done = {};
   static const int _cap = 240;
 
-  static void precache(BuildContext context, Iterable<String> urls, {int cacheWidth = 360}) {
-    for (final url in urls) {
-      if (url.isEmpty || _done.contains(url)) continue;
+  static void precache(BuildContext context, Iterable<VodImageRef> refs, {int cacheWidth = 360}) {
+    for (final ref in refs) {
+      if (ref.url.isEmpty || _done.contains(ref.url)) continue;
       if (_done.length >= _cap) _done.clear();
-      _done.add(url);
-      precacheImage(ResizeImage(NetworkImage(url), width: cacheWidth), context, onError: (_, _) {});
+      _done.add(ref.url);
+      final transform = ref.transform;
+      final ImageProvider provider = transform != null && transform.isAesCbc
+          ? _AesCbcImageProvider(url: ref.url, headers: ref.headers, transform: transform)
+          : NetworkImage(ref.url, headers: ref.headers.isEmpty ? null : ref.headers);
+      precacheImage(ResizeImage(provider, width: cacheWidth), context, onError: (_, _) {});
     }
   }
 }
@@ -1521,6 +1619,7 @@ String vodFriendlyError(Object error) {
     return S.current.vodErrorLoginRequired;
   }
   if (has(['RATE_LIMIT', 'too many requests', '请求过于频繁', '访问频繁'])) return S.current.vodErrorRateLimited;
+  if (has(['RESOLVER_REQUIRED', 'RESOLVER_INVALID', '需要解析器'])) return S.current.vodErrorResolverNeeded;
   if (has([
     'UPSTREAM_CHANGED',
     'PARSE',

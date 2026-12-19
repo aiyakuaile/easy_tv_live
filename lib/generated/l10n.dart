@@ -798,6 +798,14 @@ class S {
     return Intl.message('暂无可播放的地址', name: 'vodErrorNoPlayable', desc: '', args: []);
   }
 
+  String get vodErrorResolverNeeded {
+    return Intl.message('该内容需要解析器插件，请先订阅解析器后重试', name: 'vodErrorResolverNeeded', desc: '', args: []);
+  }
+
+  String get setResolverPlugin {
+    return Intl.message('解析器插件', name: 'setResolverPlugin', desc: '', args: []);
+  }
+
   String get vodErrorInvalidSubscription {
     return Intl.message('订阅内容无效，请检查链接后重试', name: 'vodErrorInvalidSubscription', desc: '', args: []);
   }
@@ -1108,8 +1116,6 @@ class S {
     return Intl.message('字体', name: 'setFont', desc: '', args: []);
   }
 
-
-
   /// `播放与网络`
   String get setPlaybackNetwork {
     return Intl.message('播放与网络', name: 'setPlaybackNetwork', desc: '', args: []);
@@ -1346,7 +1352,6 @@ class S {
   String get setSyncFontSettings {
     return Intl.message('同步字体设置', name: 'setSyncFontSettings', desc: '', args: []);
   }
-
 
   /// `已开启 {enabled}/{total} 个源`
   String setSourcesEnabledCount(Object enabled, Object total) {

@@ -1954,7 +1954,12 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
       resume = null;
     }
     final title = detail.title.isEmpty ? item.title : detail.title;
-    final cover = detail.cover.isNotEmpty ? detail.cover : item.cover;
+    final coverRef = detail.cover.isNotEmpty
+        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+        : item.coverRef;
+    final effectiveCover = coverRef.url.isNotEmpty
+        ? coverRef
+        : VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform);
     await Navigator.of(context).push(
       VodPageRoute(
         builder: (_) => VodPlayerPage(
@@ -1969,7 +1974,9 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
             mediaId: detail.id,
             playlistId: playlist.id,
             title: title,
-            cover: cover.isNotEmpty ? cover : detail.backdrop,
+            cover: effectiveCover.url,
+            coverHeaders: effectiveCover.headers,
+            coverTransform: effectiveCover.transform,
           ),
           resolve: (index, serverId) => session.resolvePlayback(
             mediaId: detail.id,
@@ -2039,9 +2046,11 @@ Future<void> openSavedVodItem(
   required String mediaId,
   required String title,
   required String cover,
+  Map<String, String> coverHeaders = const {},
+  VodImageTransform? coverTransform,
   String subscriptionUrl = '',
 }) {
-  final item = VodItem(id: mediaId, title: title, cover: cover);
+  final item = VodItem(id: mediaId, title: title, cover: cover, coverHeaders: coverHeaders, coverTransform: coverTransform);
   return _withSavedSession(
     context,
     currentSession: currentSession,
@@ -2059,9 +2068,11 @@ Future<void> playSavedVodItem(
   required String mediaId,
   required String title,
   required String cover,
+  Map<String, String> coverHeaders = const {},
+  VodImageTransform? coverTransform,
   String subscriptionUrl = '',
 }) {
-  final item = VodItem(id: mediaId, title: title, cover: cover);
+  final item = VodItem(id: mediaId, title: title, cover: cover, coverHeaders: coverHeaders, coverTransform: coverTransform);
   return _withSavedSession(
     context,
     currentSession: currentSession,
@@ -2098,7 +2109,15 @@ Future<void> showVodPosterMenu(
           label: favorite ? S.current.vodUnfavorite : S.current.vodFavorite,
           action: () async {
             final now = await VodFavorites.toggle(
-              FavoriteEntry(sourceId: session!.info.id, sourceName: session.name, mediaId: item.id, title: item.title, cover: item.cover),
+              FavoriteEntry(
+                sourceId: session!.info.id,
+                sourceName: session.name,
+                mediaId: item.id,
+                title: item.title,
+                cover: item.cover,
+                coverHeaders: item.coverHeaders,
+                coverTransform: item.coverTransform,
+              ),
             );
             if (context.mounted) {
               showVodToast(
@@ -2292,7 +2311,13 @@ class VodPosterCard extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      VodCoverImage(url: item.cover, cacheWidth: 360, fallbackText: item.title),
+                      VodCoverImage(
+                        url: item.cover,
+                        headers: item.coverHeaders,
+                        transform: item.coverTransform,
+                        cacheWidth: 360,
+                        fallbackText: item.title,
+                      ),
                       const Positioned(
                         left: 0,
                         right: 0,
@@ -2391,7 +2416,13 @@ class VodPosterCard extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      VodCoverImage(url: item.cover, cacheWidth: 420, fallbackText: item.title),
+                      VodCoverImage(
+                        url: item.cover,
+                        headers: item.coverHeaders,
+                        transform: item.coverTransform,
+                        cacheWidth: 420,
+                        fallbackText: item.title,
+                      ),
                       // 底部渐变托住角标文字
                       const Positioned(
                         left: 0,
@@ -2598,7 +2629,7 @@ class _PosterGridState extends State<_PosterGrid> {
           // 预加载下一行相邻封面，滑下去不白等（去重+封顶在工具里）。
           VodCoverPrecache.precache(
             context,
-            widget.items.skip(index + columns).take(columns).map((e) => e.cover),
+            widget.items.skip(index + columns).take(columns).map((e) => e.coverRef),
             cacheWidth: form.isPortrait ? 360 : 420,
           );
           return VodFadeSlideIn(
@@ -2730,13 +2761,33 @@ List<VodSection> _savedSections() {
       VodSection(
         id: '__favorites__',
         title: S.current.vodMyFavorites,
-        items: [for (final e in favorites) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: e.sourceName)],
+        items: [
+          for (final e in favorites)
+            VodItem(
+              id: e.mediaId,
+              title: e.title,
+              cover: e.cover,
+              coverHeaders: e.coverHeaders,
+              coverTransform: e.coverTransform,
+              subtitle: e.sourceName,
+            ),
+        ],
       ),
     if (history.isNotEmpty)
       VodSection(
         id: '__history__',
         title: S.current.vodWatchHistory,
-        items: [for (final e in history) VodItem(id: e.mediaId, title: e.title, cover: e.cover, subtitle: _historySubtitle(e))],
+        items: [
+          for (final e in history)
+            VodItem(
+              id: e.mediaId,
+              title: e.title,
+              cover: e.cover,
+              coverHeaders: e.coverHeaders,
+              coverTransform: e.coverTransform,
+              subtitle: _historySubtitle(e),
+            ),
+        ],
       ),
   ];
 }
@@ -2940,6 +2991,8 @@ class _FavoritesViewState extends State<_FavoritesView> {
       mediaId: item.id,
       title: item.title,
       cover: item.cover,
+      coverHeaders: item.coverHeaders,
+      coverTransform: item.coverTransform,
       subscriptionUrl: meta.subscriptionUrl,
     );
   }
@@ -2965,6 +3018,8 @@ class _FavoritesViewState extends State<_FavoritesView> {
             mediaId: item.id,
             title: item.title,
             cover: item.cover,
+            coverHeaders: item.coverHeaders,
+            coverTransform: item.coverTransform,
             subscriptionUrl: meta.subscriptionUrl,
           ),
         ),
@@ -3190,7 +3245,7 @@ class _FavoritesViewState extends State<_FavoritesView> {
                     itemCount: section.items.length,
                     separatorBuilder: (_, _) => SizedBox(width: metrics.gridSpacing),
                     itemBuilder: (context, itemIndex) {
-                      VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.cover), cacheWidth: 420);
+                      VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.coverRef), cacheWidth: 420);
                       return SizedBox(
                         width: cardWidth,
                         child: _card(
@@ -3354,7 +3409,7 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                   itemCount: section.items.length,
                   separatorBuilder: (_, _) => SizedBox(width: metrics.gridSpacing),
                   itemBuilder: (context, itemIndex) {
-                    VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.cover), cacheWidth: 420);
+                    VodCoverPrecache.precache(context, section.items.skip(itemIndex + 1).take(4).map((e) => e.coverRef), cacheWidth: 420);
                     return SizedBox(
                       width: cardWidth,
                       child: VodFadeSlideIn(
@@ -3453,7 +3508,7 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
                               itemBuilder: (context, itemIndex) {
                                 VodCoverPrecache.precache(
                                   context,
-                                  section.items.skip(itemIndex + 1).take(3).map((e) => e.cover),
+                                  section.items.skip(itemIndex + 1).take(3).map((e) => e.coverRef),
                                   cacheWidth: 360,
                                 );
                                 return SizedBox(
@@ -5109,7 +5164,7 @@ class _SourceResultRowState extends State<_SourceResultRow> with AutomaticKeepAl
           final item = state.items[index];
           VodCoverPrecache.precache(
             context,
-            state.items.skip(index + 1).take(3).map((e) => e.cover),
+            state.items.skip(index + 1).take(3).map((e) => e.coverRef),
             cacheWidth: form.isPortrait ? 360 : 420,
           );
           return SizedBox(
@@ -5294,6 +5349,8 @@ class _LiveViewState extends State<_LiveView> {
     if (channel.logo.isEmpty) return VodOwlMark(size: height * 0.8, opacity: 0.85);
     return VodCoverImage(
       url: channel.logo,
+      headers: channel.logoHeaders,
+      transform: channel.logoTransform,
       width: width,
       height: height,
       fit: BoxFit.contain,

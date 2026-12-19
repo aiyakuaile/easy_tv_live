@@ -304,6 +304,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodErrorParseFailed": MessageLookupByLibrary.simpleMessage("Couldn't parse the content. This source may no longer be available."),
     "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("This content or format isn't supported. Try another line or source."),
     "vodErrorNoPlayable": MessageLookupByLibrary.simpleMessage("No playable address available"),
+    "vodErrorResolverNeeded": MessageLookupByLibrary.simpleMessage("This content needs a resolver plugin. Subscribe to one and try again."),
+    "setResolverPlugin": MessageLookupByLibrary.simpleMessage("Resolver plugin"),
     "vodErrorInvalidSubscription": MessageLookupByLibrary.simpleMessage("Invalid subscription. Check the link and try again."),
     "vodErrorResourceNotFound": MessageLookupByLibrary.simpleMessage("This resource no longer exists. Try another source."),
     "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage(

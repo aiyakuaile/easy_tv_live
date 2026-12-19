@@ -111,14 +111,21 @@ class _VodDetailPageState extends State<VodDetailPage> {
         return;
       }
     }
-    final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
+    final coverRef = detail.cover.isNotEmpty
+        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+        : widget.item.coverRef;
+    final effectiveCover = coverRef.url.isNotEmpty
+        ? coverRef
+        : VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform);
     final now = await VodFavorites.toggle(
       FavoriteEntry(
         sourceId: widget.session.info.id,
         sourceName: widget.session.name,
         mediaId: detail.id,
         title: detail.title.isEmpty ? widget.item.title : detail.title,
-        cover: cover.isNotEmpty ? cover : detail.backdrop,
+        cover: effectiveCover.url,
+        coverHeaders: effectiveCover.headers,
+        coverTransform: effectiveCover.transform,
       ),
     );
     if (!mounted) return;
@@ -181,7 +188,12 @@ class _VodDetailPageState extends State<VodDetailPage> {
     setState(() => _currentEpisodeIndex = episodeIndex);
     // 点的正是上次那一集才断点续播到秒，点其他集从头播。
     final resume = _historyMatchesCurrent(detail) && _history!.isResumable ? Duration(seconds: _history!.positionSec) : null;
-    final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
+    final coverRef = detail.cover.isNotEmpty
+        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+        : widget.item.coverRef;
+    final effectiveCover = coverRef.url.isNotEmpty
+        ? coverRef
+        : VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform);
     try {
       await Navigator.of(context).push(
         VodPageRoute(
@@ -197,7 +209,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
               mediaId: detail.id,
               playlistId: playlist.id,
               title: detail.title.isEmpty ? widget.item.title : detail.title,
-              cover: cover.isNotEmpty ? cover : detail.backdrop,
+              cover: effectiveCover.url,
+              coverHeaders: effectiveCover.headers,
+              coverTransform: effectiveCover.transform,
             ),
             // 自动下一集/手动切集后同步当前集高亮
             onEpisodeChanged: (index) {
@@ -301,8 +315,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
   // ---------- 竖屏 ----------
 
   Widget _buildPortrait(VodDetail detail) {
-    final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
-    final backdrop = detail.backdrop.isNotEmpty ? detail.backdrop : cover;
+    final coverRef = detail.cover.isNotEmpty
+        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+        : widget.item.coverRef;
+    final backdropRef = detail.backdrop.isNotEmpty
+        ? VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform)
+        : coverRef;
+    final backdrop = backdropRef.url;
     final width = MediaQuery.sizeOf(context).width;
     final topPadding = MediaQuery.paddingOf(context).top;
     // 大图展开高度约 320；没有横版图时封面放大裁切打底。
@@ -350,7 +369,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
                     child: Transform.translate(
                       // 视差：大图慢速跟随滚动；下拉由 stretch 放大。
                       offset: Offset(0, _scrollOffset.clamp(0, collapseRange) * 0.28),
-                      child: VodCoverImage(url: backdrop, cacheWidth: 1080, fallbackText: title),
+                      child: VodCoverImage(
+                        url: backdrop,
+                        headers: backdropRef.headers,
+                        transform: backdropRef.transform,
+                        cacheWidth: 1080,
+                        fallbackText: title,
+                      ),
                     ),
                   ),
                   const DecoratedBox(
@@ -495,13 +520,25 @@ class _VodDetailPageState extends State<VodDetailPage> {
   // ---------- 横屏 / TV ----------
 
   Widget _buildLarge(VodDetail detail, VodForm form) {
-    final cover = detail.cover.isNotEmpty ? detail.cover : widget.item.cover;
-    final backdrop = detail.backdrop.isNotEmpty ? detail.backdrop : cover;
+    final coverRef = detail.cover.isNotEmpty
+        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+        : widget.item.coverRef;
+    final cover = coverRef.url;
+    final backdropRef = detail.backdrop.isNotEmpty
+        ? VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform)
+        : coverRef;
+    final backdrop = backdropRef.url;
     return Stack(
       fit: StackFit.expand,
       children: [
         if (backdrop.isNotEmpty) ...[
-          VodCoverImage(url: backdrop, cacheWidth: 1600, fallbackText: detail.title),
+          VodCoverImage(
+            url: backdrop,
+            headers: backdropRef.headers,
+            transform: backdropRef.transform,
+            cacheWidth: 1600,
+            fallbackText: detail.title,
+          ),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -543,6 +580,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
                     borderRadius: BorderRadius.circular(14),
                     child: VodCoverImage(
                       url: cover,
+                      headers: coverRef.headers,
+                      transform: coverRef.transform,
                       width: form.isTv ? 220 : 160,
                       height: form.isTv ? 312 : 227,
                       cacheWidth: 480,
@@ -859,6 +898,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
                     ClipOval(
                       child: VodCoverImage(
                         url: person.avatar,
+                        headers: person.avatarHeaders,
+                        transform: person.avatarTransform,
                         width: form.isTv ? 60 : 48,
                         height: form.isTv ? 60 : 48,
                         cacheWidth: 120,
@@ -944,7 +985,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
             itemCount: detail.related.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
-              VodCoverPrecache.precache(context, detail.related.skip(index + 1).take(3).map((e) => e.cover), cacheWidth: 420);
+              VodCoverPrecache.precache(context, detail.related.skip(index + 1).take(3).map((e) => e.coverRef), cacheWidth: 420);
               return SizedBox(
                 width: form.isTv ? 164 : 118,
                 child: VodFadeSlideIn(
@@ -1085,12 +1126,12 @@ class _VodDetailSkeleton extends StatelessWidget {
 
   /// backdrop 大图：条目已知图打底 + 底部渐变融入背景；
   /// 无图时用复古电视横版占位图打底。
-  Widget _backdrop({required String url, int cacheWidth = 1080}) {
+  Widget _backdrop({required VodImageRef ref, int cacheWidth = 1080}) {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (url.isNotEmpty)
-          VodCoverImage(url: url, cacheWidth: cacheWidth, fallbackText: item.title)
+        if (ref.url.isNotEmpty)
+          VodCoverImage(url: ref.url, headers: ref.headers, transform: ref.transform, cacheWidth: cacheWidth, fallbackText: item.title)
         else
           const VodPlaceholderImage(asset: VodPlaceholders.videoLoading, cacheWidth: 800),
         const DecoratedBox(
@@ -1228,14 +1269,14 @@ class _VodDetailSkeleton extends StatelessWidget {
     // 总高度 = expandedHeight + 状态栏高，骨架少了状态栏那截的话，
     // 加载完成时标题以下整块会下移一个状态栏高度（肉眼一抖）。
     final headerHeight = (width * 0.82).clamp(300.0, 340.0) + MediaQuery.paddingOf(context).top;
-    final backdrop = item.backdrop.isNotEmpty ? item.backdrop : item.cover;
+    final backdropRef = item.backdrop.isNotEmpty ? item.backdropRef : item.coverRef;
     return ListView(
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.only(bottom: 32 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         SizedBox(
           height: headerHeight,
-          child: _backdrop(url: backdrop),
+          child: _backdrop(ref: backdropRef),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -1289,12 +1330,12 @@ class _VodDetailSkeleton extends StatelessWidget {
   }
 
   Widget _buildLarge(BuildContext context) {
-    final backdrop = item.backdrop.isNotEmpty ? item.backdrop : item.cover;
+    final backdropRef = item.backdrop.isNotEmpty ? item.backdropRef : item.coverRef;
     return Stack(
       fit: StackFit.expand,
       children: [
         // backdrop 全幅打底 + 左深右浅渐变，与真实横屏/TV 详情一致。
-        _backdrop(url: backdrop, cacheWidth: 1600),
+        _backdrop(ref: backdropRef, cacheWidth: 1600),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -1335,7 +1376,13 @@ class _VodDetailSkeleton extends StatelessWidget {
                         fit: StackFit.expand,
                         children: [
                           if (item.cover.isNotEmpty)
-                            VodCoverImage(url: item.cover, cacheWidth: 480, fallbackText: item.title)
+                            VodCoverImage(
+                              url: item.cover,
+                              headers: item.coverHeaders,
+                              transform: item.coverTransform,
+                              cacheWidth: 480,
+                              fallbackText: item.title,
+                            )
                           else
                             _block(radius: 14, warm: true),
                         ],

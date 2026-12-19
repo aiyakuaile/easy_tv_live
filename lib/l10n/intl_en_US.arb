@@ -612,6 +612,8 @@
   "vodErrorParseFailed": "Couldn't parse the content. This source may no longer be available.",
   "vodErrorUnsupported": "This content or format isn't supported. Try another line or source.",
   "vodErrorNoPlayable": "No playable address available",
+  "vodErrorResolverNeeded": "This content needs a resolver plugin. Subscribe to one and try again.",
+  "setResolverPlugin": "Resolver plugin",
   "vodErrorInvalidSubscription": "Invalid subscription. Check the link and try again.",
   "vodErrorResourceNotFound": "This resource no longer exists. Try another source.",
   "vodErrorSourceUnavailable": "This source is unavailable right now. Try again later or switch sources.",
