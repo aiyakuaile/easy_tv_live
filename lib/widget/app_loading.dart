@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
@@ -276,7 +277,7 @@ abstract final class AppLoading {
   static OverlayEntry? _entry;
   static int _count = 0;
   static String? _status;
-  static bool _retryScheduled = false;
+  static bool _syncScheduled = false;
 
   static void show({String? status}) {
     _count++;
@@ -291,6 +292,24 @@ abstract final class AppLoading {
   }
 
   static void _sync() {
+    // show/dismiss 可能在 build 期被调用（如字体页 initState 里发请求，
+    // HttpUtil 同步 show）：此时 insert/remove/markNeedsBuild 都会对
+    // Overlay 做 build 期 setState 而抛错。非空闲阶段一律延后到帧后
+    // 再同步，计数与文案已先记下，帧后按最新状态呈现；
+    // 期间 show/dismiss 抵消到 0 就不再弹。postFrameCallbacks 阶段
+    // 本身在帧后，允许直接同步，避免回调里再排一帧死循环。
+    final phase = WidgetsBinding.instance.schedulerPhase;
+    if (phase != SchedulerPhase.idle && phase != SchedulerPhase.postFrameCallbacks) {
+      if (!_syncScheduled) {
+        _syncScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncScheduled = false;
+          _sync();
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
+      return;
+    }
     if (_count == 0) {
       _entry?.remove();
       _entry = null;
@@ -305,10 +324,10 @@ abstract final class AppLoading {
     if (overlay == null) {
       // Navigator 还没就绪（启动早期）：等下一帧重试，
       // 期间 dismiss 到 0 就不再弹。
-      if (!_retryScheduled) {
-        _retryScheduled = true;
+      if (!_syncScheduled) {
+        _syncScheduled = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          _retryScheduled = false;
+          _syncScheduled = false;
           _sync();
         });
       }

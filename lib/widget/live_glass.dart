@@ -25,10 +25,10 @@ class LiveGlassPanel extends StatelessWidget {
       child: ClipRRect(
         borderRadius: borderRadius,
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: Container(
             padding: padding,
-            decoration: BoxDecoration(color: const Color(0xFF0B0F14).withValues(alpha: 0.82), borderRadius: borderRadius),
+            decoration: BoxDecoration(color: const Color(0xFF0B0F14).withValues(alpha: 0.45), borderRadius: borderRadius),
             child: child,
           ),
         ),

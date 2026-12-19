@@ -7,6 +7,8 @@ import 'package:easy_tv_live/setting/qr_scan_page.dart';
 import 'package:easy_tv_live/setting/reward_page.dart';
 import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/setting_remote.dart';
+import 'package:easy_tv_live/setting/phone_assist_overlay.dart';
+import 'package:easy_tv_live/setting/phone_assist_service.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/app_version.dart';
@@ -20,6 +22,7 @@ import 'package:easy_tv_live/util/system_ui_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
+import 'package:tv_textfield/tv_textfield.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -33,6 +36,7 @@ import 'setting/setting_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initializeTvTextField();
   LogUtil.init(isDebug: kDebugMode, tag: 'EasyTV');
   await SpUtil.getInstance();
   // 单包手机+电视：启动时识别设备类型（或读用户手动设置的显示模式）
@@ -56,6 +60,7 @@ Future<void> main() async {
   unawaited(WakelockPlus.enable());
   // 双内核：桌面 fvp，安卓/iOS 默认原生，播放时按源协议动态切换（见 PlayerKernelUtil）
   PlayerKernelUtil.registerInitial();
+  if (EnvUtil.isTV()) unawaited(PhoneAssistService.instance.start());
   runApp(
     MultiProvider(
       providers: [
@@ -157,29 +162,54 @@ class MyApp extends StatelessWidget {
               scrollDuration: const Duration(milliseconds: 300),
               scrollCurve: Curves.easeOutCubic,
             );
+            // TV 聚焦定版：微光 + 放大。1.06 放大 + 主题色 Glow 微光
+            // 外晕，不堆阴影/tint。同色按钮（如红色 Play）焦点环与
+            // 底色同色分不出，靠微光外晕 + 放大区分；桌面悬停仍用
+            // 上面的 1.04 微放大不变。
+            final tvDpadTheme = dpadTheme.copyWith(
+              effects: [
+                const DpadScaleEffect(scale: 1.06, pressedScale: 0.99, duration: Duration(milliseconds: 180)),
+                // 微光只贴 Focus 框外一圈：小 blur、零 spread、低透明，
+                // 不要一大片红晕（blur 22/opacity 0.5 观感过头）。
+                DpadGlowEffect(
+                  color: AppTheme.accent,
+                  blurRadius: 8,
+                  spreadRadius: 0,
+                  opacity: 0.35,
+                  borderRadius: const BorderRadius.all(Radius.circular(14)),
+                  duration: const Duration(milliseconds: 180),
+                ),
+              ],
+            );
             final content = MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
-              child: child ?? const SizedBox.shrink(),
+              child: TvTextFieldScope(child: child ?? const SizedBox.shrink()),
             );
-            return LandscapeImmersive(
-              child: EnvUtil.isTV()
-                  ? Dpad(
-                      keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
-                      theme: dpadTheme,
-                      highlight: DpadHighlight(
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutCubic,
-                        padding: const EdgeInsets.all(3),
-                        nudgeOffset: 8,
-                        effects: [
-                          DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16),
-                          DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98),
-                        ],
-                      ),
-                      debugOverlay: kDebugMode,
-                      child: content,
-                    )
-                  : DpadTheme(data: dpadTheme, child: content),
+            return DefaultTextStyle(
+              style: const TextStyle(decoration: TextDecoration.none),
+              child: LandscapeImmersive(
+                child: EnvUtil.isTV()
+                    ? Dpad(
+                        keySet: const DpadKeySet().copyWith(back: [LogicalKeyboardKey.browserBack, ...DpadKeySet.defaultBack]),
+                        theme: tvDpadTheme,
+                        // 焦点框统一外扩 1 包住内容：内缩 -2 会让框切进
+                        // 放大后的组件内部（按钮框在里面、海报四角跑出）。
+                        // 外扩 1 让 2px 环骑在内容边缘，全仓同一样式。
+                        highlight: DpadHighlight(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.all(1),
+                          nudgeOffset: 8,
+                          effects: [
+                            DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16),
+                            DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98),
+                          ],
+                        ),
+                        debugOverlay: false,
+                        child: PhoneAssistOverlay(child: content),
+                      )
+                    : DpadTheme(data: dpadTheme, child: content),
+              ),
             );
           },
         );

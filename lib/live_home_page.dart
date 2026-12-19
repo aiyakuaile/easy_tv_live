@@ -283,13 +283,14 @@ class _LiveHomePageState extends State<LiveHomePage> {
   void didUpdateWidget(LiveHomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active && !widget.active) {
-      // 设置/订阅页到前台：立即暂停，订阅页期间不出声。
-      unawaited(_playerController?.pause().catchError((_) {}));
+      // 设置/订阅页到前台：只静音保活不暂停，暂停会让直播流
+      // 回首页时重新拉流，看起来像首页重新获取数据。
+      unawaited(_playerController?.setVolume(0).catchError((_) {}));
     } else if (!oldWidget.active && widget.active) {
-      // 回首页恢复：有控制器直接续播，没有则重新起播当前频道。
       final controller = _playerController;
       if (controller != null && controller.value.isInitialized) {
-        unawaited(controller.play());
+        unawaited(controller.setVolume(1).catchError((_) {}));
+        if (!controller.value.isPlaying) unawaited(controller.play());
       } else if (_currentChannel != null) {
         unawaited(_playVideo('回首页恢复播放'));
       }
@@ -594,6 +595,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: AppFocusable(
                                   autofocus: tv && selected,
+                                  // 线路条目圆角 14，焦点框同圆角。
+                                  focusRadius: 14,
                                   onSelect: selected ? null : () => Navigator.pop(context, index),
                                   builder: (context, state, child) {
                                     return AnimatedContainer(
@@ -697,13 +700,13 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   Future<void> _pushSettingPage(BuildContext context) async {
     LogUtil.v('设置：：：：');
-    _playerController?.pause();
+    _playerController?.setVolume(0);
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
     if (isChange) {
       unawaited(_parseData());
     } else {
-      _playerController?.play();
+      _playerController?.setVolume(1);
     }
   }
 
@@ -713,3 +716,4 @@ class _LiveHomePageState extends State<LiveHomePage> {
     Scaffold.of(context).openDrawer();
   }
 }
+

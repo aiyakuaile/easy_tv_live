@@ -8,6 +8,7 @@ import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../util/http_util.dart';
 import 'setting_pane_style.dart';
+import '../widget/app_focusable.dart';
 
 /// 赞赏页视觉与设置页统一：黑底、深色玻璃面板、主题色细描边微光。
 const _panelRadius = 20.0;
@@ -22,7 +23,8 @@ BoxDecoration _panelDecoration() {
   );
 }
 
-/// 名单行：解析「名字 金额元」为名字左、金额右；其余行作说明文字。
+/// 名单行：解析「名字 金额元」只展示名字，金额各端都不显示；
+/// 其余行作说明文字。
 class _RewardList extends StatelessWidget {
   final String rewardText;
 
@@ -47,32 +49,19 @@ class _RewardList extends StatelessWidget {
           ),
         );
       } else {
-        final amount = double.parse(match.group(2)!);
-        final amountText = amount == amount.roundToDouble() ? amount.toInt().toString() : amount.toString();
         if (flat && children.isNotEmpty) children.add(const SettingPaneDivider(indent: 12));
         children.add(
           Padding(
             padding: EdgeInsets.symmetric(horizontal: flat ? 12 : 0, vertical: flat ? 10 : 7),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    match.group(1)!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: flat ? 16 : 15,
-                      fontWeight: flat ? FontWeight.normal : FontWeight.w500,
-                      color: flat ? Colors.white : Colors.white70,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Text(
-                  '¥ $amountText',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.accent),
-                ),
-              ],
+            child: Text(
+              match.group(1)!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: flat ? 16 : 15,
+                fontWeight: flat ? FontWeight.normal : FontWeight.w500,
+                color: flat ? Colors.white : Colors.white70,
+              ),
             ),
           ),
         );
@@ -106,6 +95,27 @@ class _AppreciateImage extends StatelessWidget {
   }
 }
 
+/// 赞赏名单进程内缓存：设置右栏 AnimatedSwitcher 切页会销毁/重建
+/// 赞赏页（左栏聚焦分组预览、切其它入口页再回来），initState 重跑
+/// 就会重复请求 reward.txt。缓存后重建直接用已有文本；
+/// TV 赞赏页与普通赞赏页共用同一份。
+class RewardTextCache {
+  static String? _text;
+  static Future<String?>? _future;
+
+  static String? get cached => _text;
+
+  static Future<String?> load() async {
+    if (_text != null) return _text;
+    final res = await (_future ??= HttpUtil().getRequest(EnvUtil.rewardLink(), isShowLoading: false));
+    if (res == null || res == '') {
+      _future = null; // 失败不缓存，下次进入重试。
+      return null;
+    }
+    return _text = res.toString();
+  }
+}
+
 class RewardPage extends StatefulWidget {
   /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
   final bool embedded;
@@ -116,7 +126,7 @@ class RewardPage extends StatefulWidget {
 }
 
 class _RewardPageState extends State<RewardPage> {
-  String rewardText = '';
+  String rewardText = RewardTextCache.cached ?? '';
 
   @override
   void initState() {
@@ -125,11 +135,9 @@ class _RewardPageState extends State<RewardPage> {
   }
 
   Future<void> _loadReward() async {
-    final res = await HttpUtil().getRequest(EnvUtil.rewardLink(), isShowLoading: false);
-    if (mounted && res != null && res != '') {
-      setState(() {
-        rewardText = res.toString();
-      });
+    final text = await RewardTextCache.load();
+    if (mounted && text != null && text != rewardText) {
+      setState(() => rewardText = text);
     }
   }
 
@@ -269,15 +277,19 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: IconButton(
-          onPressed: () => _scrollBy(delta),
-          icon: Icon(icon, size: 26),
-          color: Colors.white70,
-          focusColor: AppTheme.accent.withValues(alpha: 0.22),
-          hoverColor: AppTheme.accent.withValues(alpha: 0.14),
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        child: TvFocusEffect(
+          focusRadius: 13,
+          onSelect: () => _scrollBy(delta),
+          child: IconButton(
+            onPressed: () => _scrollBy(delta),
+            icon: Icon(icon, size: 26),
+            color: Colors.white70,
+            focusColor: AppTheme.accent.withValues(alpha: 0.22),
+            hoverColor: AppTheme.accent.withValues(alpha: 0.14),
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.transparent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+            ),
           ),
         ),
       ),

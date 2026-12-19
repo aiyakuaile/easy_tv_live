@@ -26,8 +26,15 @@ class SettingFontPage extends StatefulWidget {
 }
 
 class _SettingFontPageState extends State<SettingFontPage> {
+  // 字体列表进程内缓存：设置右栏靠 AnimatedSwitcher 切页，左栏聚焦
+  // 分组预览 / 切到其它入口页都会销毁本页，焦点回来又重建、initState
+  // 重跑。无缓存时每次重建都重新请求 font.json（离开字体页在左栏
+  // 移动焦点也会触发），缓存后重建直接用已有列表、不再发请求。
+  static List<FontModel>? _cachedFontList;
+  static Future<List<FontModel>?>? _fontListFuture;
+
   final _fontLink = EnvUtil.fontLink();
-  final _fontList = <FontModel>[];
+  final _fontList = <FontModel>[...?_cachedFontList];
   final _fontScales = [1.0, 1.2, 1.4, 1.6, 1.8, 2.0];
 
   /// 字号一行横滑的滚动控制与条目定位：选中/聚焦项自动滚到可见区，
@@ -84,16 +91,32 @@ class _SettingFontPageState extends State<SettingFontPage> {
   }
 
   Future<void> _loadFontList() async {
+    if (_cachedFontList != null) return;
+    // 并发重建共用同一次请求，不重复发。
+    final list = await (_fontListFuture ??= _fetchFontList());
+    if (list == null) {
+      _fontListFuture = null; // 失败不缓存，下次进入重试。
+      return;
+    }
+    _cachedFontList = list;
+    if (mounted) {
+      setState(() {
+        _fontList
+          ..clear()
+          ..addAll(list);
+      });
+    }
+  }
+
+  Future<List<FontModel>?> _fetchFontList() async {
     final res = await HttpUtil().getRequest('$_fontLink/font.json');
-    if (res != null) {
-      try {
-        _fontList.clear();
-        List val = json.decode(res);
-        _fontList.addAll(val.map((e) => FontModel.fromJson(e)).toList());
-        if (mounted) setState(() {});
-      } catch (e) {
-        LogUtil.e(e);
-      }
+    if (res == null) return null;
+    try {
+      final List val = json.decode(res);
+      return val.map((e) => FontModel.fromJson(e)).toList();
+    } catch (e) {
+      LogUtil.e(e);
+      return null;
     }
   }
 
@@ -148,7 +171,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
                         WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
                       },
                       onFocusChange: (bool isFocus) {
-                        if (isFocus) _ensureScaleVisible(index, animate: true);
+                        if (isFocus) WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
                       },
                       fontSize: 15,
                       title: '${_fontScales[index]}',
@@ -216,7 +239,16 @@ class _SettingFontPageState extends State<SettingFontPage> {
                     : S.current.setUse,
                 onFocusChange: (bool isFocus) {
                   if (isFocus) {
-                    Scrollable.ensureVisible(context, alignment: 0.5, duration: const Duration(milliseconds: 300), curve: Curves.easeIn);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (context.mounted) {
+                        Scrollable.ensureVisible(
+                          context,
+                          alignment: 0.5,
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeIn,
+                        );
+                      }
+                    });
                   }
                 },
               );

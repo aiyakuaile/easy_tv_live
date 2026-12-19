@@ -338,6 +338,11 @@ class S {
   }
 
   /// `编辑`
+  /// `链接主体`
+  String get editLinkBase {
+    return Intl.message('链接主体', name: 'editLinkBase', desc: '', args: []);
+  }
+
   String get edit {
     return Intl.message('编辑', name: 'edit', desc: '', args: []);
   }
@@ -380,6 +385,11 @@ class S {
   /// `立即播放`
   String get vodPlayNow {
     return Intl.message('立即播放', name: 'vodPlayNow', desc: '', args: []);
+  }
+
+  /// `继续播放`
+  String get vodContinuePlaying {
+    return Intl.message('继续播放', name: 'vodContinuePlaying', desc: '', args: []);
   }
 
   /// `选集`
@@ -627,6 +637,36 @@ class S {
     return Intl.message('已删除记录', name: 'vodRecordDeleted', desc: '', args: []);
   }
 
+  /// `清空收藏`
+  String get vodClearFavorites {
+    return Intl.message('清空收藏', name: 'vodClearFavorites', desc: '', args: []);
+  }
+
+  /// `清空历史`
+  String get vodClearWatchHistory {
+    return Intl.message('清空历史', name: 'vodClearWatchHistory', desc: '', args: []);
+  }
+
+  /// `确定清空全部收藏吗？此操作不可恢复。`
+  String get vodClearFavoritesConfirm {
+    return Intl.message('确定清空全部收藏吗？此操作不可恢复。', name: 'vodClearFavoritesConfirm', desc: '', args: []);
+  }
+
+  /// `确定清空全部观看历史吗？此操作不可恢复。`
+  String get vodClearWatchHistoryConfirm {
+    return Intl.message('确定清空全部观看历史吗？此操作不可恢复。', name: 'vodClearWatchHistoryConfirm', desc: '', args: []);
+  }
+
+  /// `已清空收藏`
+  String get vodFavoritesCleared {
+    return Intl.message('已清空收藏', name: 'vodFavoritesCleared', desc: '', args: []);
+  }
+
+  /// `已清空观看历史`
+  String get vodWatchHistoryCleared {
+    return Intl.message('已清空观看历史', name: 'vodWatchHistoryCleared', desc: '', args: []);
+  }
+
   /// `还没有收藏和观看记录 在首页长按海报即可收藏，播放过的作品会出现在这里`
   String get vodNoFavoritesOrHistory {
     return Intl.message('还没有收藏和观看记录\n在首页长按海报即可收藏，播放过的作品会出现在这里', name: 'vodNoFavoritesOrHistory', desc: '', args: []);
@@ -675,6 +715,26 @@ class S {
   /// `输入片名搜索`
   String get vodSearchHint {
     return Intl.message('输入片名搜索', name: 'vodSearchHint', desc: '', args: []);
+  }
+
+  /// `空格`
+  ///
+  /// In zh_CN, this message translates to:
+  /// **'空格'**
+  String get vodSearchKeySpace {
+    return Intl.message('空格', name: 'vodSearchKeySpace', desc: '', args: []);
+  }
+
+  String get vodSearchPhoneInput {
+    return Intl.message('手机输入', name: 'vodSearchPhoneInput', desc: '', args: []);
+  }
+
+  String get vodSearchKeyInput {
+    return Intl.message('按键输入', name: 'vodSearchKeyInput', desc: '', args: []);
+  }
+
+  String get vodSearchPhoneRecommend {
+    return Intl.message('推荐使用手机扫码输入更便捷', name: 'vodSearchPhoneRecommend', desc: '', args: []);
   }
 
   /// `暂无频道`
@@ -1064,6 +1124,35 @@ class S {
   }
 
   /// `远程配置`
+  /// `手机协助`
+  String get setPhoneAssistConnected {
+    return Intl.message('协助已连接', name: 'setPhoneAssistConnected', desc: '', args: []);
+  }
+
+  String get setPhoneAssist {
+    return Intl.message('手机协助', name: 'setPhoneAssist', desc: '', args: []);
+  }
+
+  /// `手机扫码协助电视完成配置`
+  String get setPhoneAssistTip {
+    return Intl.message('手机扫码协助电视完成配置', name: 'setPhoneAssistTip', desc: '', args: []);
+  }
+
+  /// `任意手机扫码打开网页，可推送订阅链接和远程配置链接；装了极简TV 的手机扫码可同步订阅与设置到电视。请确保手机与电视在同一 Wi-Fi 网络。`
+  String get setPhoneAssistDesc {
+    return Intl.message(
+      '任意手机扫码打开网页，可推送订阅链接和远程配置链接；装了极简TV 的手机扫码可同步订阅与设置到电视。请确保手机与电视在同一 Wi-Fi 网络。',
+      name: 'setPhoneAssistDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `手机扫码打开输入网页，发送后内容会填入当前输入框。请确保手机与电视在同一 Wi-Fi 网络。`
+  String get setPhoneAssistFillTip {
+    return Intl.message('手机扫码打开输入网页，发送后内容会填入当前输入框。请确保手机与电视在同一 Wi-Fi 网络。', name: 'setPhoneAssistFillTip', desc: '', args: []);
+  }
+
   String get setRemoteConfig {
     return Intl.message('远程配置', name: 'setRemoteConfig', desc: '', args: []);
   }

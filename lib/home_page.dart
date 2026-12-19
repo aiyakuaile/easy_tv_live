@@ -93,7 +93,7 @@ class _HomePageState extends State<HomePage> {
               // 前台是设置/订阅页：保持原首页（直播暂停），切源只记待办。
               if (_shown != null && _shown != current) _pendingSwitch = true;
               _shown ??= current;
-              return _buildChild(_shown!, covered: true);
+              return TvBackScope(enabled: false, child: _buildChild(_shown!, covered: true));
             }
             if (_pendingSwitch) {
               // 回首页才切换；直播切直播也要重建，加载新源频道。
@@ -111,3 +111,4 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
+

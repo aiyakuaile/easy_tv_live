@@ -120,7 +120,11 @@ class _VodDetailPageState extends State<VodDetailPage> {
     );
     if (!mounted) return;
     setState(() => _isFavorite = now);
-    showVodToast(context, now ? S.current.vodFavorited : S.current.vodFavoriteRemoved, kind: now ? AppToastKind.success : AppToastKind.info);
+    showVodToast(
+      context,
+      now ? S.current.vodFavorited : S.current.vodFavoriteRemoved,
+      kind: now ? AppToastKind.success : AppToastKind.info,
+    );
   }
 
   /// 读取续播记录并定位当前集。集 id 对不上时按 id 在各线路里找，
@@ -390,7 +394,12 @@ class _VodDetailPageState extends State<VodDetailPage> {
                                 key: ValueKey(_playButtonLabel(detail)),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1,
+                                  leadingDistribution: TextLeadingDistribution.even,
+                                ),
                               ),
                             ),
                           ),
@@ -408,7 +417,15 @@ class _VodDetailPageState extends State<VodDetailPage> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                           icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, size: 22),
-                          label: Text(_isFavorite ? S.current.vodFavorited : S.current.vodFavorite, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                          label: Text(
+                            _isFavorite ? S.current.vodFavorited : S.current.vodFavorite,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              height: 1,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -567,7 +584,6 @@ class _VodDetailPageState extends State<VodDetailPage> {
                         VodChip(
                           title: _playButtonLabel(detail),
                           icon: Icons.play_arrow,
-                          selected: true,
                           autofocus: true,
                           onTap: () => _play(detail, _currentEpisodeIndex),
                         ),
@@ -626,10 +642,20 @@ class _VodDetailPageState extends State<VodDetailPage> {
     return '${name.substring(0, 9)}…${name.substring(name.length - 6)}';
   }
 
+  /// 集名本身就是「立即播放 / 播放 / Play Now」这类通用词时，
+  /// 再拼「播放 / 继续播放」会重复（icon + 播放 立即播放），按无集名处理。
+  bool _isGenericPlayLabel(String name) {
+    final normalized = name.trim().toLowerCase();
+    return normalized.isEmpty || normalized == '立即播放' || normalized == '播放' || normalized == 'play' || normalized == 'play now';
+  }
+
   String _playButtonLabel(VodDetail detail) {
     final playlist = detail.playlists[_playlistIndex.clamp(0, detail.playlists.length - 1)];
     final episode = playlist.episodes[_currentEpisodeIndex.clamp(0, playlist.episodes.length - 1)];
-    final name = _episodeDisplayName(episode.label);
+    final rawName = _episodeDisplayName(episode.label);
+    final generic = _isGenericPlayLabel(rawName);
+    // 通用词/空集名在多集时按「第 N 集」显示，续播文案不丢集号。
+    final name = generic && playlist.episodes.length > 1 ? S.current.vodEpisodeNumber('${_currentEpisodeIndex + 1}') : rawName;
     if (_historyMatchesCurrent(detail)) {
       final entry = _history!;
       if (entry.isResumable) {
@@ -637,10 +663,13 @@ class _VodDetailPageState extends State<VodDetailPage> {
         return playlist.episodes.length <= 1 ? S.current.vodContinuePlayingAt(at) : S.current.vodContinuePlayingEpisodeAt(name, at);
       }
       // 上一集已看完、记录指向本集开头。
-      if (entry.positionSec < 5 && _currentEpisodeIndex > 0) return S.current.vodContinuePlayingEpisode(name);
+      if (entry.positionSec < 5 && _currentEpisodeIndex > 0) {
+        return S.current.vodContinuePlayingEpisode(name);
+      }
     }
-    if (playlist.episodes.length <= 1) return S.current.vodPlayNow;
-    return _currentEpisodeIndex == 0 ? S.current.vodPlayEpisode(name) : S.current.vodContinuePlayingEpisode(name);
+    // 首次播放只显示「立即播放」，不再拼「播放 + 集名」。
+    if (playlist.episodes.length <= 1 || _currentEpisodeIndex == 0) return S.current.vodPlayNow;
+    return S.current.vodContinuePlayingEpisode(name);
   }
 
   String _formatClock(int seconds) {
@@ -815,7 +844,11 @@ class _VodDetailPageState extends State<VodDetailPage> {
             child: VodSectionHeader(title: S.current.vodEpisodes, count: playlist.episodes.length),
           ),
           if (playlist.episodes.length > 1) ...[
-            VodChip(title: S.current.vodLocateCurrentEpisode, icon: Icons.my_location_outlined, onTap: () => _locateCurrentEpisode(playlist)),
+            VodChip(
+              title: S.current.vodLocateCurrentEpisode,
+              icon: Icons.my_location_outlined,
+              onTap: () => _locateCurrentEpisode(playlist),
+            ),
             const SizedBox(width: 10),
             VodChip(
               title: _episodeDescending ? S.current.vodDescending : S.current.vodAscending,
@@ -835,6 +868,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
         SizedBox(
           height: form.isTv ? 300 : 216,
           child: ListView.separated(
+            // 聚焦放大 1.06 后卡片上下溢出行高，不裁切，
+            // 否则卡顶/底被视口切平、与焦点框之间露黑边缝隙。
+            clipBehavior: Clip.none,
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
             itemCount: detail.related.length,
@@ -876,7 +912,9 @@ class _VodDetailPageState extends State<VodDetailPage> {
         choices: [
           for (final (index, episode) in entries)
             VodEpisodeChoice(
-              label: episode.label,
+              // 源可能把每集都命名为「立即播放」等通用词（或空集名），
+              // 选集里一律显示「第 N 集」，真集名保留原样。
+              label: _isGenericPlayLabel(episode.label) ? S.current.vodEpisodeNumber('${index + 1}') : episode.label.trim(),
               current: index == _currentEpisodeIndex,
               locked: episode.locked,
               onTap: () => _play(detail, index),

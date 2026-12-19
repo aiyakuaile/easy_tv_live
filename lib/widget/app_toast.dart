@@ -157,7 +157,7 @@ class _AppToastState extends State<_AppToast> with SingleTickerProviderStateMixi
                       Flexible(
                         child: Text(
                           widget.message,
-                          style: TextStyle(color: Colors.white, fontSize: isTv ? 21 : 15, fontWeight: FontWeight.w600, height: 1.3),
+                          style: TextStyle(color: Colors.white, fontSize: isTv ? 21 : 15, fontWeight: FontWeight.w600, height: 1.3, decoration: TextDecoration.none),
                         ),
                       ),
                     ],

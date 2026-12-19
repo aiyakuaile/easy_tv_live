@@ -13,6 +13,7 @@ import 'env_util.dart';
 import 'http_util.dart';
 import 'log_util.dart';
 import '../widget/app_toast.dart';
+import '../widget/app_focusable.dart';
 
 class CheckVersionUtil {
   /// 当前版本读平台实际 versionName（见 AppVersion），不写死。
@@ -110,11 +111,15 @@ class CheckVersionUtil {
                     ),
                     Positioned(
                       right: 0,
-                      child: IconButton(
-                        onPressed: () {
-                          Navigator.of(context).pop(false);
-                        },
-                        icon: const Icon(Icons.close),
+                      child: TvFocusEffect(
+                        focusRadius: 999,
+                        onSelect: () => Navigator.of(context).pop(false),
+                        child: IconButton(
+                          onPressed: () {
+                            Navigator.of(context).pop(false);
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
                       ),
                     ),
                   ],

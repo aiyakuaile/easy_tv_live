@@ -38,12 +38,12 @@ class ActiveSubscriptionState {
   bool isVodActive(String subscriptionUrl) => kind == ActiveSubscriptionKind.vod && vodUrl == subscriptionUrl;
 }
 
-/// 影视插件订阅的本地存储与下载：订阅列表、插件文件缓存、成人内容开关。
+/// 影视插件订阅的本地存储与下载：订阅列表、插件文件缓存、每订阅成人内容开关。
 class PluginStore {
   PluginStore._();
 
   static const _subscriptionsKey = 'vod_plugin_subscriptions';
-  static const _showMatureKey = 'vod_show_mature';
+  static const _showMatureBySubscriptionKey = 'vod_show_mature_by_subscription';
   static const _activeTypeKey = 'active_subscription_type'; // live / vod
   static const _activeVodUrlKey = 'active_vod_subscription_url';
   static const _sourceEnabledKey = 'vod_source_enabled';
@@ -101,11 +101,31 @@ class PluginStore {
     activeNotifier.value++;
   }
 
-  static bool get showMature => SpUtil.getBool(_showMatureKey, defValue: false) ?? false;
-
-  static Future<void> setShowMature(bool value) async {
-    await SpUtil.putBool(_showMatureKey, value);
+  /// 每订阅独立的成人内容开关，默认关闭；旧全局开关不迁移继承，
+  /// 安全默认关闭，用户在各订阅源设置里逐个打开。
+  static Map<String, bool> _showMatureBySubscription() {
+    final raw = SpUtil.getString(_showMatureBySubscriptionKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      return (jsonDecode(raw) as Map).map((k, v) => MapEntry(k.toString(), v == true));
+    } catch (_) {
+      return {};
+    }
   }
+
+  static bool showMatureFor(String subscriptionUrl) => _showMatureBySubscription()[subscriptionUrl] ?? false;
+
+  static Future<void> setShowMatureFor(String subscriptionUrl, bool value) async {
+    final map = _showMatureBySubscription();
+    map[subscriptionUrl] = value;
+    await SpUtil.putString(_showMatureBySubscriptionKey, jsonEncode(map));
+    activeNotifier.value++;
+  }
+
+  /// 该订阅是否存在成人内容：已确认成人源，或未确认源
+  /// （未确认可能含成人内容，开关关闭时隐藏，需显示开关供用户决定）。
+  static bool hasMatureContent(PluginSubscription subscription) =>
+      subscription.sources.any((source) => (source.mature && source.matureKnown) || !source.matureKnown);
 
   static List<PluginSubscription> loadSubscriptions() {
     final raw = SpUtil.getString(_subscriptionsKey);
@@ -130,7 +150,7 @@ class PluginStore {
       if (url.isNotEmpty && subscription.url != url) continue;
       for (final source in subscription.sources) {
         if (!isSourceEnabled(subscription.url, source.id)) continue;
-        if (!showMature && (source.mature || !source.matureKnown)) continue;
+        if (!showMatureFor(subscription.url) && (source.mature || !source.matureKnown)) continue;
         sources.add(source);
       }
     }
@@ -153,7 +173,7 @@ class PluginStore {
       for (final source in subscription.sources) {
         if (source.id != sourceId) continue;
         final enabled = isSourceEnabled(subscription.url, source.id);
-        final visible = showMature || (!source.mature && source.matureKnown);
+        final visible = showMatureFor(subscription.url) || (!source.mature && source.matureKnown);
         var rank = 2;
         if (subscription.url == activeVodUrl) rank = 1;
         if (preferredSubscriptionUrl != null && preferredSubscriptionUrl.isNotEmpty && subscription.url == preferredSubscriptionUrl) {
@@ -311,6 +331,52 @@ class PluginStore {
     return loadSubscriptions().firstWhere((e) => e.url == trimmed, orElse: () => subscription);
   }
 
+  /// 编辑影视订阅链接：影视源仅支持修改 tl（订阅名称），调用方已校验
+  /// 除 tl 外主体与参数不变。这里只更新地址与显示名，不重新拉取解析，
+  /// 源列表/开关/添加时间原样保留；激活中的同步切换激活地址。
+  static Future<void> editSubscriptionUrl(String oldUrl, String newUrl) async {
+    final trimmed = newUrl.trim();
+    if (!trimmed.startsWith('http')) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.enterSubscriptionUrl);
+    }
+    final subscriptions = loadSubscriptions();
+    final index = subscriptions.indexWhere((e) => e.url == oldUrl);
+    if (index < 0) throw PluginCallException('INVALID_ARGUMENT', S.current.tvParsePushError);
+    if (trimmed == oldUrl) return;
+    if (subscriptions.any((e) => e.url == trimmed)) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.subscriptionAlreadyAdded);
+    }
+    final old = subscriptions[index];
+    final tl = _tlOf(trimmed);
+    subscriptions[index] = PluginSubscription(
+      url: trimmed,
+      // tl 即订阅名称；清空 tl 时保留原名称，不重新拉取解析。
+      name: tl ?? old.name,
+      addedAt: old.addedAt,
+      updatedAt: old.updatedAt,
+      sources: old.sources,
+    );
+    await saveSubscriptions(subscriptions);
+    // 源开关 key 带订阅地址，迁移到新链接。
+    final enabled = _sourceEnabled();
+    final migrated = <String, bool>{};
+    enabled.forEach((key, value) {
+      migrated[key.startsWith('$oldUrl|') ? '$trimmed|${key.substring(oldUrl.length + 1)}' : key] = value;
+    });
+    await SpUtil.putString(_sourceEnabledKey, jsonEncode(migrated));
+    if (isVodActive && activeVodUrl == oldUrl) {
+      await SpUtil.putString(_activeVodUrlKey, trimmed);
+      subscriptionsRevision++;
+      activeNotifier.value++;
+    }
+  }
+
+  /// 链接里的 tl（订阅名称），没有返回 null。
+  static String? _tlOf(String url) {
+    final tl = Uri.tryParse(url.trim())?.queryParameters['tl']?.trim();
+    return tl == null || tl.isEmpty ? null : tl;
+  }
+
   static Future<void> removeSubscription(String url) async {
     final subscriptions = loadSubscriptions()..removeWhere((e) => e.url == url);
     await saveSubscriptions(subscriptions);
@@ -409,7 +475,7 @@ class PluginStore {
       final localPath = await _cachePluginFile(meta.id, content);
       return PluginSubscription(
         url: url,
-        name: meta.name,
+        name: _tlOf(url) ?? meta.name,
         addedAt: DateTime.now().millisecondsSinceEpoch,
         sources: [
           PluginSourceInfo(
@@ -462,7 +528,7 @@ class PluginStore {
     }
     return PluginSubscription(
       url: url,
-      name: decoded['name']?.toString() ?? S.current.vodSubscription,
+      name: _tlOf(url) ?? decoded['name']?.toString() ?? S.current.vodSubscription,
       addedAt: DateTime.now().millisecondsSinceEpoch,
       sources: sources,
     );

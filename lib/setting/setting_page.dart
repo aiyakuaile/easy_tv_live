@@ -1,18 +1,18 @@
 import 'package:dpad/dpad.dart';
 
 import '../widget/app_focusable.dart';
+import '../widget/icon_label.dart';
 
 import 'package:easy_tv_live/router_keys.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/setting/reward_page.dart';
+import 'package:easy_tv_live/setting/phone_assist_page.dart';
 import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/github_proxy.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:easy_tv_live/plugin/plugin_store.dart';
 import 'package:easy_tv_live/tv/tv_appreciate_page.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +20,7 @@ import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
+import '../widget/ambient_background.dart';
 import '../provider/theme_provider.dart';
 
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
@@ -57,20 +58,61 @@ class _SettingPageState extends State<SettingPage> {
 
   VersionEntity? _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
 
-  /// 双栏形态当前选中的分组下标（成人内容永远是最后一组）。
+  /// 双栏形态当前选中的分组下标。
   int _selectedGroupIndex = 0;
+
+  /// 用户真正选中过的最后一个分组下标（null 表示从未选过分组，
+  /// 如进设置默认赞赏后直接去了订阅管理）。从内嵌页返回切回分组
+  /// 时只能落到这里；从未选过分组就直接退出设置，绝不默认落到
+  /// 下标 0 的「外观」——旧写法返回时 setState 清 _sidePage，
+  /// 右栏便按 _selectedGroupIndex 的默认值 0 显示外观，等于
+  /// 自动选中了用户从没选过的外观。
+  int? _lastSelectedGroupIndex;
 
   /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体/远程配置）；
   /// null 表示右栏显示选中分组。选中入口不 push 新页，右栏直接切换，
   /// 返回或再选分组切回分组内容。
   /// 桌面端默认选中左栏第一项「赞赏榜」，不落到第一个分组「外观」；
   /// TV / 手机横屏仍默认第一个分组（TV 初始焦点也在该分组）。
-  _SidePage? _sidePage = (!EnvUtil.isMobile && !EnvUtil.isTV()) ? _SidePage.donate : null;
+  _SidePage? _sidePage = (!EnvUtil.isMobile || EnvUtil.isTV()) ? _SidePage.donate : null;
 
   /// 当前内嵌页是否为进入设置时的默认选中（桌面默认赞赏榜）：
   /// 默认页按返回直接退出设置，不先切回分组；用户主动选中的入口页
   /// 仍按原行为返回先切回分组内容。
-  bool _sidePageIsDefault = !EnvUtil.isMobile && !EnvUtil.isTV();
+  bool _sidePageIsDefault = !EnvUtil.isMobile || EnvUtil.isTV();
+
+  /// 左栏初始 autofocus 只在进页首帧有效，之后立即关闭。
+  /// 若常驻：选中订阅管理后 _sidePageIsDefault 变 false，「外观」
+  /// 条目的 autofocus 随之变 true，源设置弹窗关闭、焦点域恢复时
+  /// 它会重新抢焦，其 onFocus 又把右栏切到外观，闪一下才回订阅管理。
+  bool _initialNavAutofocus = true;
+
+  /// 左栏分组聚焦预览的分组下标（null 表示无预览，右栏显示当前选中页）。
+  /// 预览与选中分离：聚焦分组只预览右栏，不改 [_sidePage] /
+  /// [_selectedGroupIndex]。弹窗关闭、焦点恢复时焦点可能瞬时落到
+  /// 「外观」再回订阅管理，旧写法 onFocus 直接 _selectGroup 会把
+  /// 选中页永久切成外观、内容区也停在外观；现在瞬时聚焦只产生
+  /// 预览，焦点回到订阅管理（入口项聚焦清预览）即恢复原页。
+  /// 确认键选中、或右移进入内容区，才把预览提交为选中。
+  int? _previewGroupIndex;
+
+  /// 右栏已访问过的页面 key（分组 / 入口页）：懒保活——首次显示才
+  /// 构建，之后切走只 Offstage 隐藏、不销毁 State。旧写法右栏靠
+  /// AnimatedSwitcher 切页，左栏聚焦分组预览、切其它入口页都会把
+  /// 当前页销毁，焦点回来重建、initState 重跑，字体/赞赏/订阅等
+  /// 所有右栏页都会重新发请求。保活后切页不重建、不重请求，
+  /// 滚动位置也保留；未访问的页不构建，进设置不会预发全部请求。
+  final Set<String> _visitedRightPanes = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _initialNavAutofocus) {
+        setState(() => _initialNavAutofocus = false);
+      }
+    });
+  }
 
   /// 左栏分组导航自己的滚动控制器：只有导航列表滚动，
   /// 返回栏在滚动区之外固定，不随导航滚动。
@@ -83,20 +125,51 @@ class _SettingPageState extends State<SettingPage> {
   }
 
   void _selectGroup(int index) {
-    if (_selectedGroupIndex == index && _sidePage == null) return;
+    if (_selectedGroupIndex == index && _sidePage == null && _previewGroupIndex == null) return;
     setState(() {
       _selectedGroupIndex = index;
+      _lastSelectedGroupIndex = index;
       _sidePage = null;
       _sidePageIsDefault = false;
+      _previewGroupIndex = null;
     });
   }
 
   void _selectSidePage(_SidePage page) {
-    if (_sidePage == page) return;
+    if (_sidePage == page && _previewGroupIndex == null) return;
     setState(() {
       _sidePage = page;
       _sidePageIsDefault = false;
+      _previewGroupIndex = null;
     });
+  }
+
+  /// 分组聚焦只预览，不改变当前选中页（见 [_previewGroupIndex]）。
+  void _previewGroup(int index) {
+    final preview = (_sidePage == null && _selectedGroupIndex == index) ? null : index;
+    if (_previewGroupIndex == preview) return;
+    setState(() => _previewGroupIndex = preview);
+  }
+
+  /// 从内嵌入口页返回：只有用户真正选过分组时才切回那个分组；
+  /// 从未选过分组（如默认赞赏→订阅管理）返回即退出设置，
+  /// 不 setState 清 _sidePage 落到默认下标 0 的「外观」。
+  /// 返回 true 表示已切回分组、不要再 pop 设置页。
+  bool _backFromSidePage() {
+    final lastGroup = _lastSelectedGroupIndex;
+    if (_sidePage == null || _sidePageIsDefault || lastGroup == null) return false;
+    setState(() {
+      _selectedGroupIndex = lastGroup;
+      _sidePage = null;
+      _previewGroupIndex = null;
+    });
+    return true;
+  }
+
+  /// 焦点回到入口项 / 返回栏：清掉分组预览，右栏恢复当前选中页。
+  void _clearPreview() {
+    if (_previewGroupIndex == null) return;
+    setState(() => _previewGroupIndex = null);
   }
 
   @override
@@ -117,69 +190,76 @@ class _SettingPageState extends State<SettingPage> {
     if (!twoPane) {
       return Scaffold(
         backgroundColor: Colors.black,
-        body: CustomScrollView(
-          // 每次进入都从顶部起始，不恢复上次滚动位置。
-          primary: false,
-          slivers: [
-            _buildImmersiveHeader(context, showScan: showMobileEntries),
-            SliverToBoxAdapter(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Transform.translate(
-                    // 分组区圆角上浮压住头部底边，沉浸式衔接。
-                    offset: const Offset(0, -20),
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        color: Colors.black,
-                        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                      ),
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 56),
-                      child: Column(
-                        children: [for (final group in groups) _SettingGroup(group: group, remoteFocus: focusable)],
+        // 底色氛围：深色渐变 + 主题色/暖色微光晕染（静态渐变）。
+        body: AmbientBackground(
+          child: CustomScrollView(
+            // 每次进入都从顶部起始，不恢复上次滚动位置。
+            primary: false,
+            slivers: [
+              _buildImmersiveHeader(context, showScan: showMobileEntries),
+              SliverToBoxAdapter(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: Transform.translate(
+                      // 分组区圆角上浮压住头部底边，沉浸式衔接。
+                      offset: const Offset(0, -20),
+                      child: Container(
+                        // 半透明深底：氛围光晕透出一点，分组卡片仍可读。
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B0D12).withValues(alpha: 0.55),
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 56),
+                        child: Column(
+                          children: [for (final group in groups) _SettingGroup(group: group, remoteFocus: focusable)],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
     return PopScope(
-      // 右栏内嵌入口页时，返回先切回分组内容，再按返回才退出设置；
-      // 桌面默认选中的赞赏榜是设置首页，返回直接退出。
-      canPop: _sidePage == null || _sidePageIsDefault,
+      // 右栏内嵌入口页且用户选过分组时，返回先切回那个分组；
+      // 默认页、或从未选过分组时返回直接退出设置，不默认落「外观」。
+      canPop: _sidePage == null || _sidePageIsDefault || _lastSelectedGroupIndex == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _sidePage != null && !_sidePageIsDefault) {
-          setState(() => _sidePage = null);
-        }
+        // 上面还压着弹窗（如源设置）时，这次返回是关弹窗的，
+        // 不是退出内嵌页，绝不能在这里 setState 切页。
+        if (didPop || ModalRoute.of(context)?.isCurrent != true) return;
+        _backFromSidePage();
       },
       child: Scaffold(
-        // 与右栏同底色：限宽居中后大屏两侧留白与内容区无色差断层。
         backgroundColor: Colors.black,
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // 桌面窗口铺满（键鼠操作，居中留空浪费宽度）；
-              // TV/手机横屏保持限宽居中，遥控/触摸视线集中。
-              final isDesktop = !EnvUtil.isMobile && !EnvUtil.isTV();
-              final contentWidth = isDesktop || constraints.maxWidth < _twoPaneMaxWidth ? constraints.maxWidth : _twoPaneMaxWidth;
-              return Center(
-                child: SizedBox(
-                  width: contentWidth,
-                  height: constraints.maxHeight,
-                  child: _buildTwoPane(
-                    groups,
-                    Size(contentWidth, constraints.maxHeight),
-                    showScan: showMobileEntries,
-                    focusable: focusable,
+        // 底色氛围铺满整屏（含限宽居中两侧留白），无色差断层。
+        body: AmbientBackground(
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 桌面窗口铺满（键鼠操作，居中留空浪费宽度）；
+                // TV/手机横屏保持限宽居中，遥控/触摸视线集中。
+                final isDesktop = !EnvUtil.isMobile && !EnvUtil.isTV();
+                final contentWidth = isDesktop || constraints.maxWidth < _twoPaneMaxWidth ? constraints.maxWidth : _twoPaneMaxWidth;
+                return Center(
+                  child: SizedBox(
+                    width: contentWidth,
+                    height: constraints.maxHeight,
+                    child: _buildTwoPane(
+                      groups,
+                      Size(contentWidth, constraints.maxHeight),
+                      showScan: showMobileEntries,
+                      focusable: focusable,
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -193,10 +273,6 @@ class _SettingPageState extends State<SettingPage> {
     final res = await navigator.pushNamed(RouterKeys.settingQrScan);
     if (!context.mounted || res == null || res == '') return;
     final uri = Uri.parse(res.toString());
-    if (uri.host.contains('9928')) {
-      launchUrl(uri, mode: LaunchMode.externalApplication);
-      return;
-    }
     await navigator.push(
       MaterialPageRoute(
         settings: const RouteSettings(name: RouterKeys.subScribe),
@@ -240,7 +316,7 @@ class _SettingPageState extends State<SettingPage> {
   }
 
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
-  /// 成人内容单独成组放最后。行不设 autofocus——双栏初始焦点落左栏
+  /// 行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
   List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool twoPane}) {
     return [
@@ -319,6 +395,15 @@ class _SettingPageState extends State<SettingPage> {
                 Navigator.pushNamed(context, RouterKeys.settingRemote);
               },
             ),
+          // 手机协助仅 TV：单列时在此 push 打开，双栏时在左栏内嵌。
+          if (!twoPane && EnvUtil.isTV())
+            _SettingRow(
+              icon: Icons.phone_android_outlined,
+              title: S.current.setPhoneAssist,
+              onTap: () {
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdaptiveSubPage(child: const PhoneAssistPage())));
+              },
+            ),
           _SettingRow(
             icon: Icons.hub_outlined,
             title: S.current.setDataProxy,
@@ -343,8 +428,8 @@ class _SettingPageState extends State<SettingPage> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (AppVersion.fullDisplay.isNotEmpty) ...[
-                  Text(AppVersion.fullDisplay, style: const TextStyle(fontSize: 13, color: Colors.white54)),
+                if (AppVersion.display.isNotEmpty) ...[
+                  Text(AppVersion.display, style: const TextStyle(fontSize: 13, color: Colors.white54)),
                   const SizedBox(width: 8),
                 ],
                 if (_latestVersionEntity != null) ...[
@@ -388,24 +473,6 @@ class _SettingPageState extends State<SettingPage> {
           ),
         ],
       ),
-      // 成人内容单独成组，放最后。
-      _SettingGroupDef(
-        title: S.current.setAdultContent,
-        icon: Icons.no_adult_content_outlined,
-        rows: [
-          _SettingRow(
-            icon: Icons.no_adult_content_outlined,
-            title: S.current.setShowAdultSources,
-            subtitle: S.current.setShowAdultSourcesSubtitle,
-            trailing: _SettingSwitch(value: PluginStore.showMature),
-            onTap: () async {
-              await PluginStore.setShowMature(!PluginStore.showMature);
-              PluginStore.activeNotifier.value++;
-              setState(() {});
-            },
-          ),
-        ],
-      ),
     ];
   }
 
@@ -431,7 +498,10 @@ class _SettingPageState extends State<SettingPage> {
         ? 20.0
         : 32.0;
     final selectedIndex = _selectedGroupIndex.clamp(0, groups.length - 1);
-    final selectedGroup = groups[selectedIndex];
+    // 右栏显示：有分组预览时显示预览组，否则显示当前选中页。
+    final previewIndex = _previewGroupIndex?.clamp(0, groups.length - 1);
+    final showGroup = previewIndex != null || _sidePage == null;
+    final contentGroupIndex = previewIndex ?? selectedIndex;
 
     // 分组划分与竖屏完全一致（同一份 groups）；横屏只是左栏选组、
     // 右栏平铺该组行，不再大标题 + 卡片多层嵌套。
@@ -443,9 +513,10 @@ class _SettingPageState extends State<SettingPage> {
             SizedBox(
               width: leftWidth,
               child: Container(
-                decoration: const BoxDecoration(
-                  color: Color(0xFF11151B),
-                  border: Border(right: BorderSide(color: Color(0xFF232830))),
+                // 半透明左栏：氛围光晕透出，导航文字仍在深底上可读。
+                decoration: BoxDecoration(
+                  color: const Color(0xFF11151B).withValues(alpha: 0.42),
+                  border: Border(right: BorderSide(color: const Color(0xFF232830).withValues(alpha: 0.7))),
                 ),
                 child: _buildSideNavigation(
                   groups,
@@ -464,39 +535,23 @@ class _SettingPageState extends State<SettingPage> {
                 leftEdge: DpadEdgeBehavior.leave,
                 rightEdge: DpadEdgeBehavior.stop,
                 verticalEdge: DpadEdgeBehavior.stop,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  layoutBuilder: (currentChild, previousChildren) =>
-                      Stack(fit: StackFit.expand, children: [...previousChildren, ?currentChild]),
-                  transitionBuilder: (child, animation) {
-                    final content = FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(begin: const Offset(0.02, 0), end: Offset.zero).animate(animation),
-                        child: child,
-                      ),
-                    );
-                    // 退场中的旧内容不占焦点、不响应点按，避免遥控落到已切换走的行上。
-                    return child.key == _rightPaneKey(selectedIndex) ? content : ExcludeFocus(child: IgnorePointer(child: content));
-                  },
-                  child: _sidePage == null
-                      ? ListView(
-                          key: _rightPaneKey(selectedIndex),
-                          primary: false,
-                          padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
-                          children: [_SettingGroup(group: selectedGroup, remoteFocus: focusable, flat: true)],
-                        )
-                      // 内嵌页与分组页同一套边距：各页只出小标题头 + 平铺内容，
-                      // 不再自带大标题栏 / 特殊卡片，避免右栏切换时风格突兀。
-                      : KeyedSubtree(
-                          key: _rightPaneKey(selectedIndex),
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(contentPadding, compact ? 20 : 36, contentPadding, 36),
-                            child: _buildSidePage(_sidePage!),
-                          ),
-                        ),
+                // 右移进入内容区即提交分组预览为选中，左移回左栏时
+                // 入口落点（entry）随之指向该分组，不再跳回旧选中页。
+                onFocusChange: (focused) {
+                  final preview = _previewGroupIndex;
+                  if (focused && preview != null) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _previewGroupIndex == preview) _selectGroup(preview);
+                    });
+                  }
+                },
+                child: _buildRightPanes(
+                  groups,
+                  contentGroupIndex: contentGroupIndex,
+                  showGroup: showGroup,
+                  contentPadding: contentPadding,
+                  compact: compact,
+                  focusable: focusable,
                 ),
               ),
             ),
@@ -506,8 +561,78 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  ValueKey<String> _rightPaneKey(int selectedIndex) =>
-      _sidePage == null ? ValueKey('group-$selectedIndex') : ValueKey('side-${_sidePage!.name}');
+  /// 右栏保活栈：所有已访问页面都在树里，只有当前页可见/可聚焦，
+  /// 其余 Offstage + ExcludeFocus + IgnorePointer + TickerMode 关闭
+  /// （不占焦点、不响应点按、不跑动画，State 与滚动位置保留）。
+  /// 切换只改可见性，不销毁重建，initState 不重跑、不重复请求。
+  Widget _buildRightPanes(
+    List<_SettingGroupDef> groups, {
+    required int contentGroupIndex,
+    required bool showGroup,
+    required double contentPadding,
+    required bool compact,
+    required bool focusable,
+  }) {
+    final currentKey = showGroup ? 'group-$contentGroupIndex' : 'side-${_sidePage!.name}';
+    // 懒构建：当前页首次显示才加入保活栈（build 内只登记 key、
+    // 不 setState，本帧随即按登记结果构建该页）。
+    _visitedRightPanes.add(currentKey);
+    final topPadding = compact ? 20.0 : 36.0;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < groups.length; i++)
+          _keepAlivePane(
+            paneKey: 'group-$i',
+            active: currentKey == 'group-$i',
+            child: ListView(
+              primary: false,
+              padding: EdgeInsets.fromLTRB(contentPadding, topPadding, contentPadding, 36),
+              children: [_SettingGroup(group: groups[i], remoteFocus: focusable, flat: true)],
+            ),
+          ),
+        for (final page in _SidePage.values)
+          _keepAlivePane(
+            paneKey: 'side-${page.name}',
+            active: currentKey == 'side-${page.name}',
+            // 内嵌页与分组页同一套边距：各页只出小标题头 + 平铺内容，
+            // 不再自带大标题栏 / 特殊卡片，避免右栏切换时风格突兀。
+            child: Padding(padding: EdgeInsets.fromLTRB(contentPadding, topPadding, contentPadding, 36), child: _buildSidePage(page)),
+          ),
+      ],
+    );
+  }
+
+  Widget _keepAlivePane({required String paneKey, required bool active, required Widget child}) {
+    return Positioned.fill(
+      key: ValueKey(paneKey),
+      child: Offstage(
+        offstage: !active,
+        child: ExcludeFocus(
+          excluding: !active,
+          child: IgnorePointer(
+            ignoring: !active,
+            child: TickerMode(
+              enabled: active,
+              // 切入淡入 + 轻微右滑（原 AnimatedSwitcher 的过渡）；
+              // 隐藏页动画停在起点，切回时重新播入场。
+              child: AnimatedOpacity(
+                opacity: active ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                child: AnimatedSlide(
+                  offset: active ? Offset.zero : const Offset(0.02, 0),
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  child: _visitedRightPanes.contains(paneKey) ? child : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   /// 右栏内嵌的左栏入口页：不 push 新页，直接占右栏内容区；
   /// 各页 embedded 模式不显示返回键，标题栏作内容区头。
@@ -517,6 +642,7 @@ class _SettingPageState extends State<SettingPage> {
       _SidePage.subscription => SubScribePage(isTV: EnvUtil.isTV(), embedded: true),
       _SidePage.font => const SettingFontPage(embedded: true),
       _SidePage.remote => const SettingRemote(embedded: true),
+      _SidePage.phoneAssist => const PhoneAssistPage(embedded: true),
     };
   }
 
@@ -562,8 +688,12 @@ class _SettingPageState extends State<SettingPage> {
                     ] else
                       Expanded(child: _buildBackButton(compact)),
                     if (showScan) ...[SizedBox(width: compact ? 6 : 8), _buildScanButton(compact ? 42 : 48)],
-                    SizedBox(width: compact ? 6 : 8),
-                    _buildGithubButton(compact ? (showScan ? 42 : 44) : 48),
+                    // TV 无浏览器跳转场景，不展示 GitHub 主页入口。
+                    if (!EnvUtil.isTV()) ...[SizedBox(width: compact ? 6 : 8), _buildGithubButton(compact ? (showScan ? 42 : 44) : 48)],
+                    if (AppVersion.display.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Text(AppVersion.display, style: const TextStyle(fontSize: 12, color: Colors.white38)),
+                    ],
                   ],
                 ),
               ],
@@ -585,6 +715,8 @@ class _SettingPageState extends State<SettingPage> {
                   title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
                   compact: compact,
                   selected: _sidePage == _SidePage.donate,
+                  autofocus: focusable && _initialNavAutofocus && _sidePageIsDefault,
+                  onFocus: focusable ? _clearPreview : null,
                   onSelect: () => _selectSidePage(_SidePage.donate),
                 ),
                 const SizedBox(height: 6),
@@ -593,14 +725,28 @@ class _SettingPageState extends State<SettingPage> {
                   title: S.current.setSubscriptionManagement,
                   compact: compact,
                   selected: _sidePage == _SidePage.subscription,
+                  onFocus: focusable ? _clearPreview : null,
                   onSelect: () => _selectSidePage(_SidePage.subscription),
                 ),
+                // 手机协助仅 TV 有：一个码统一扫码推送与 App 同步。
+                if (EnvUtil.isTV()) ...[
+                  const SizedBox(height: 6),
+                  _SideNavItem(
+                    icon: Icons.phone_android_outlined,
+                    title: S.current.setPhoneAssist,
+                    compact: compact,
+                    selected: _sidePage == _SidePage.phoneAssist,
+                    onFocus: focusable ? _clearPreview : null,
+                    onSelect: () => _selectSidePage(_SidePage.phoneAssist),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 _SideNavItem(
                   icon: Icons.font_download_outlined,
                   title: S.current.setFont,
                   compact: compact,
                   selected: _sidePage == _SidePage.font,
+                  onFocus: focusable ? _clearPreview : null,
                   onSelect: () => _selectSidePage(_SidePage.font),
                 ),
                 const SizedBox(height: 6),
@@ -609,6 +755,7 @@ class _SettingPageState extends State<SettingPage> {
                   title: S.current.setRemoteConfig,
                   compact: compact,
                   selected: _sidePage == _SidePage.remote,
+                  onFocus: focusable ? _clearPreview : null,
                   onSelect: () => _selectSidePage(_SidePage.remote),
                 ),
                 const SizedBox(height: 6),
@@ -620,9 +767,9 @@ class _SettingPageState extends State<SettingPage> {
                     selected: _sidePage == null && i == selectedIndex,
                     // TV/桌面初始焦点落第一个分组导航，不落返回按钮；
                     // 手机/平板触摸点选，不抢焦点、不做聚焦预览。
-                    autofocus: focusable && i == 0,
+                    autofocus: focusable && _initialNavAutofocus && !_sidePageIsDefault && i == 0,
                     compact: compact,
-                    onFocus: focusable ? () => _selectGroup(i) : null,
+                    onFocus: focusable ? () => _previewGroup(i) : null,
                     onSelect: () => _selectGroup(i),
                   ),
                 ],
@@ -640,7 +787,7 @@ class _SettingPageState extends State<SettingPage> {
   Widget _buildBackButton(bool compact, {bool iconOnly = false}) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
+        scale: pressed ? 0.98 : (focused && !EnvUtil.isTV() ? 1.02 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -675,12 +822,15 @@ class _SettingPageState extends State<SettingPage> {
     }
 
     final button = AppFocusable(
+      focusRadius: 13,
       semanticLabel: S.current.setBack,
+      onFocusChange: (focused) {
+        if (focused) _clearPreview();
+      },
       onSelect: () {
-        // 默认选中的赞赏榜按返回直接退出设置；主动选中的入口页先切回分组。
-        if (_sidePage != null && !_sidePageIsDefault) {
-          setState(() => _sidePage = null);
-        } else {
+        // 与系统返回同一逻辑：选过分组才切回该分组，否则退出设置，
+        // 不默认落「外观」。
+        if (!_backFromSidePage()) {
           Navigator.of(context).maybePop();
         }
       },
@@ -694,7 +844,7 @@ class _SettingPageState extends State<SettingPage> {
   Widget _buildScanButton(double size) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.94 : (focused ? 1.05 : 1.0),
+        scale: pressed ? 0.94 : (focused && !EnvUtil.isTV() ? 1.05 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -714,6 +864,7 @@ class _SettingPageState extends State<SettingPage> {
     return Tooltip(
       message: S.current.setScan,
       child: AppFocusable(
+        focusRadius: 13,
         semanticLabel: S.current.setScan,
         onSelect: () => _openScan(context),
         builder: (context, state, child) => content(state.focused, state.pressed),
@@ -727,7 +878,7 @@ class _SettingPageState extends State<SettingPage> {
   Widget _buildGithubButton(double size) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.94 : (focused ? 1.05 : 1.0),
+        scale: pressed ? 0.94 : (focused && !EnvUtil.isTV() ? 1.05 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -747,6 +898,7 @@ class _SettingPageState extends State<SettingPage> {
     return Tooltip(
       message: S.current.homePage,
       child: AppFocusable(
+        focusRadius: 13,
         semanticLabel: S.current.homePage,
         onSelect: () => CheckVersionUtil.launchBrowserUrl(CheckVersionUtil.homeLink),
         builder: (context, state, child) => content(state.focused, state.pressed),
@@ -950,7 +1102,12 @@ class _SettingPageState extends State<SettingPage> {
         color: Colors.black.withValues(alpha: 0.28),
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
-        child: IconButton(tooltip: tooltip, onPressed: onPressed, icon: child),
+        child: TvFocusEffect(
+          focusRadius: 999,
+          onSelect: onPressed,
+          semanticLabel: tooltip,
+          child: IconButton(tooltip: tooltip, onPressed: onPressed, icon: child),
+        ),
       ),
     );
   }
@@ -1076,7 +1233,7 @@ class _SettingPageState extends State<SettingPage> {
 }
 
 /// 双栏右栏可内嵌的左栏入口页。
-enum _SidePage { donate, subscription, font, remote }
+enum _SidePage { donate, subscription, font, remote, phoneAssist }
 
 /// 一个分组的定义（纯数据）：竖屏渲染成卡片，双栏左栏导航 + 右栏内容共用。
 class _SettingGroupDef {
@@ -1119,7 +1276,7 @@ class _SideNavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
+        scale: pressed ? 0.98 : (focused && !EnvUtil.isTV() ? 1.02 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -1137,15 +1294,6 @@ class _SideNavItem extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Container(
-                width: 4,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: focused || selected ? AppTheme.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              SizedBox(width: compact ? 6 : 10),
               Icon(icon, size: compact ? 20 : 22, color: focused || selected ? AppTheme.accent : Colors.white70),
               SizedBox(width: compact ? 8 : 12),
               Expanded(
@@ -1153,10 +1301,12 @@ class _SideNavItem extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: focused ? Colors.white : (selected ? AppTheme.accent : Colors.white70),
-                    fontWeight: focused || selected ? FontWeight.w600 : FontWeight.normal,
+                  style: IconLabel.textStyle(
+                    TextStyle(
+                      fontSize: 16,
+                      color: focused ? Colors.white : (selected ? AppTheme.accent : Colors.white70),
+                      fontWeight: focused || selected ? FontWeight.w600 : FontWeight.normal,
+                    ),
                   ),
                 ),
               ),
@@ -1170,6 +1320,7 @@ class _SideNavItem extends StatelessWidget {
     }
 
     return AppFocusable(
+      focusRadius: 14,
       autofocus: autofocus,
       // 右栏左移回左栏时落到当前选中导航，不按行位置乱对齐。
       entry: selected,
@@ -1280,7 +1431,7 @@ class _SettingRowViewState extends State<_SettingRowView> {
     final row = widget.row;
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.99 : (focused ? 1.015 : 1.0),
+        scale: pressed ? 0.99 : (focused && !widget.remoteFocus ? 1.015 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -1322,6 +1473,7 @@ class _SettingRowViewState extends State<_SettingRowView> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AppFocusable(
+        focusRadius: 13,
         entry: widget.entry,
         // 触摸走内层 InkWell，避免一次点击触发两次；开关/值等子件不单独占焦点。
         tapToSelect: false,
@@ -1422,7 +1574,7 @@ class _OptionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget content(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.98 : (focused ? 1.02 : 1.0),
+        scale: pressed ? 0.98 : (focused && !remoteFocus ? 1.02 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -1462,6 +1614,7 @@ class _OptionRow extends StatelessWidget {
     }
 
     return AppFocusable(
+      focusRadius: 13,
       autofocus: selected,
       tapToSelect: false,
       onSelect: onTap,
@@ -1647,7 +1800,7 @@ class _ThemeColorDot extends StatelessWidget {
     Widget dot(bool focused, bool pressed) {
       final size = remoteFocus ? 42.0 : 38.0;
       return AnimatedScale(
-        scale: pressed ? 0.92 : (focused ? 1.15 : 1.0),
+        scale: pressed ? 0.92 : (focused && !remoteFocus ? 1.15 : 1.0),
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
         child: SizedBox(
@@ -1683,8 +1836,19 @@ class _ThemeColorDot extends StatelessWidget {
       child: Tooltip(message: color.name, child: dot(false, false)),
     );
     return AppFocusable(
+      focusRadius: 999,
       semanticLabel: S.current.setThemeColorName(color.name),
       tapToSelect: false,
+      // 色点是圆形，焦点环跟随圆形并用该色点颜色，不用主题色方框。
+      highlight: DpadHighlight(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.all(3),
+        effects: [
+          DpadHighlightSpotlightEffect(color: color.accent, opacity: 0.22),
+          DpadHighlightRingEffect(color: color.accent, width: 2.5, borderRadius: 999, pressedScale: 0.98),
+        ],
+      ),
       // 色点行自己负责横向跟随滚动；dpad 再自动滚动会双动画抢同一
       // ScrollPosition，聚焦边界抖动闪烁。
       autoScroll: false,

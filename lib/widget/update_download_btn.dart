@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
+import 'app_focusable.dart';
 
 class UpdateDownloadBtn extends StatefulWidget {
   final String apkUrl;
@@ -58,13 +59,8 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
       child: MouseRegion(
         onEnter: (_) => setState(() => _isFocusDownload = true),
         onExit: (_) => setState(() => _isFocusDownload = false),
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            fixedSize: Size(btnWidth, 44),
-            backgroundColor: _isFocusDownload ? AppTheme.bright : AppTheme.bright.withValues(alpha: 0.3),
-            elevation: _isFocusDownload ? 10 : 0,
-            overlayColor: Colors.transparent,
-          ),
+        child: TvFocusEffect(
+          focusRadius: 999,
           autofocus: EnvUtil.isTV(),
           onFocusChange: (bool isFocus) {
             if (!EnvUtil.isTV()) return;
@@ -72,14 +68,36 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
               _isFocusDownload = isFocus;
             });
           },
-          onPressed: () {
+          onSelect: () {
             if (Platform.isAndroid) {
               context.read<DownloadProvider>().downloadApk(widget.apkUrl);
             } else {
               Navigator.of(context).pop(true);
             }
           },
-          child: Text(S.current.update, style: const TextStyle(color: Colors.white)),
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              fixedSize: Size(btnWidth, 44),
+              backgroundColor: _isFocusDownload ? AppTheme.bright : AppTheme.bright.withValues(alpha: 0.3),
+              elevation: _isFocusDownload ? 10 : 0,
+              overlayColor: Colors.transparent,
+            ),
+            autofocus: EnvUtil.isTV(),
+            onFocusChange: (bool isFocus) {
+              if (!EnvUtil.isTV()) return;
+              setState(() {
+                _isFocusDownload = isFocus;
+              });
+            },
+            onPressed: () {
+              if (Platform.isAndroid) {
+                context.read<DownloadProvider>().downloadApk(widget.apkUrl);
+              } else {
+                Navigator.of(context).pop(true);
+              }
+            },
+            child: Text(S.current.update, style: const TextStyle(color: Colors.white)),
+          ),
         ),
       ),
     );

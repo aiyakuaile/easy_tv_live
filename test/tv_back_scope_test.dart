@@ -80,4 +80,51 @@ void main() {
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('再按一次返回退出'), findsNothing);
   });
+
+  testWidgets('enabled 切换不重挂载子组件（进设置不重拉首页数据）', (tester) async {
+    var initCount = 0;
+    Widget tree(bool enabled) {
+      return MaterialApp(
+        navigatorKey: AppToast.navigatorKey,
+        locale: const Locale('zh', 'CN'),
+        localizationsDelegates: [S.delegate, ...GlobalMaterialLocalizations.delegates],
+        supportedLocales: S.delegate.supportedLocales,
+        home: TvBackScope(
+          enabled: enabled,
+          child: _InitCounter(onInit: () => initCount++),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(tree(true));
+    await tester.pump();
+    expect(initCount, 1);
+
+    // 设置/订阅页覆盖首页时 enabled 变 false，回首页变回 true；
+    // 两次切换都不能让子组件重新 initState（否则首页整表重拉）。
+    await tester.pumpWidget(tree(false));
+    await tester.pump();
+    await tester.pumpWidget(tree(true));
+    await tester.pump();
+    expect(initCount, 1);
+  });
+}
+
+class _InitCounter extends StatefulWidget {
+  final void Function() onInit;
+  const _InitCounter({required this.onInit});
+
+  @override
+  State<_InitCounter> createState() => _InitCounterState();
+}
+
+class _InitCounterState extends State<_InitCounter> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: Center(child: Text('首页')));
 }

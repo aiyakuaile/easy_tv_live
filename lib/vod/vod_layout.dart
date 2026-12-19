@@ -1,5 +1,7 @@
 import '../widget/app_focusable.dart';
+import '../widget/icon_label.dart';
 
+import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
@@ -163,8 +165,8 @@ class VodLandscapeMetrics {
           compactHeight: false,
           brandSize: 36,
           pagePadding: 36,
-          sourceBarHeight: 70,
-          chipBarHeight: 64,
+          sourceBarHeight: 56,
+          chipBarHeight: 54,
           chipFontSize: 15,
           chipHPadding: 18,
           actionIconSize: 26,
@@ -185,8 +187,8 @@ class VodLandscapeMetrics {
           compactHeight: false,
           brandSize: 40,
           pagePadding: 44,
-          sourceBarHeight: 72,
-          chipBarHeight: 66,
+          sourceBarHeight: 58,
+          chipBarHeight: 56,
           chipFontSize: 16,
           chipHPadding: 20,
           actionIconSize: 28,
@@ -206,8 +208,8 @@ class VodLandscapeMetrics {
         compactHeight: false,
         brandSize: 44,
         pagePadding: 52,
-        sourceBarHeight: 80,
-        chipBarHeight: 68,
+        sourceBarHeight: 62,
+        chipBarHeight: 60,
         chipFontSize: 17,
         chipHPadding: 22,
         actionIconSize: 30,
@@ -252,8 +254,8 @@ class VodLandscapeMetrics {
         compactHeight: true,
         brandSize: 28,
         pagePadding: 16,
-        sourceBarHeight: 62,
-        chipBarHeight: 60,
+        sourceBarHeight: 52,
+        chipBarHeight: 50,
         chipFontSize: 13,
         chipHPadding: 13,
         actionIconSize: 20,
@@ -274,8 +276,8 @@ class VodLandscapeMetrics {
         compactHeight: false,
         brandSize: 30,
         pagePadding: 20,
-        sourceBarHeight: 68,
-        chipBarHeight: 62,
+        sourceBarHeight: 56,
+        chipBarHeight: 54,
         chipFontSize: 14,
         chipHPadding: 15,
         actionIconSize: 22,
@@ -295,8 +297,8 @@ class VodLandscapeMetrics {
       compactHeight: false,
       brandSize: 34,
       pagePadding: 28,
-      sourceBarHeight: 68,
-      chipBarHeight: 62,
+      sourceBarHeight: 56,
+      chipBarHeight: 54,
       chipFontSize: 14,
       chipHPadding: 16,
       actionIconSize: 24,
@@ -606,7 +608,7 @@ class VodSkeleton extends StatelessWidget {
       final gap = form.isPortrait ? 6.0 : 8.0;
       final bottom = form.isPortrait ? 0.0 : 6.0;
       final blockTotal = textHeight - gap - 4 - bottom;
-      return Column(
+      final column = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(child: _block(radius: form.isPortrait ? 8 : 12)),
@@ -625,6 +627,12 @@ class VodSkeleton extends StatelessWidget {
           ),
           if (bottom > 0) SizedBox(height: bottom),
         ],
+      );
+      // 大屏与真实卡同底面，加载完成不跳底色。
+      if (form.isPortrait) return column;
+      return DecoratedBox(
+        decoration: BoxDecoration(color: VodColors.surface, borderRadius: BorderRadius.circular(12)),
+        child: ClipRRect(borderRadius: BorderRadius.circular(12), child: column),
       );
     }
 
@@ -787,19 +795,25 @@ class VodIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return VodPressable(
-      pressedScale: 0.88,
-      enabled: onPressed != null,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: AnimatedSwitcher(
-          duration: VodMotion.duration(context, VodMotion.fast),
-          transitionBuilder: (child, animation) => ScaleTransition(
-            scale: animation,
-            child: FadeTransition(opacity: animation, child: child),
+    return TvFocusEffect(
+      // IconButton 圆形钮：微光/高亮走圆形框，不用固定 14 矩形框。
+      focusRadius: 999,
+      onSelect: onPressed,
+      semanticLabel: tooltip,
+      child: VodPressable(
+        pressedScale: 0.88,
+        enabled: onPressed != null,
+        child: IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: AnimatedSwitcher(
+            duration: VodMotion.duration(context, VodMotion.fast),
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: animation,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: Icon(icon, key: ValueKey(icon), size: size, color: color),
           ),
-          child: Icon(icon, key: ValueKey(icon), size: size, color: color),
         ),
       ),
     );
@@ -812,12 +826,23 @@ class VodChip extends StatelessWidget {
   final String title;
   final bool selected;
   final bool autofocus;
+
+  /// 区域入口项：从区域外进入时显式落焦到它（如内容区走到顶
+  /// 上移落回选中的源 Tab，而不是上方就近的 Tab）。
+  final bool entry;
+
+  /// 外部焦点节点（清理后把焦点落回剩余入口等场景）；竖屏触摸不占焦点，忽略。
+  final FocusNode? focusNode;
   final bool enabled;
   final IconData? icon;
   final VoidCallback? onTap;
 
   /// 大屏遥控焦点变化回调（源 Tab 居中滚动用）；竖屏不触发。
   final ValueChanged<bool>? onFocusChange;
+
+  /// TV 方向键拦截（返回 true 表示已处理）：标题行右侧按钮等
+  /// 空间导航够不到的位置，靠显式落焦与相邻行互通。
+  final bool Function(TraversalDirection direction)? onDirection;
 
   /// 横屏首页按屏幕档位传字号/横向内边距；不传走旧默认（详情/播放页不变）。
   final double? fontSize;
@@ -827,10 +852,13 @@ class VodChip extends StatelessWidget {
     required this.title,
     this.selected = false,
     this.autofocus = false,
+    this.entry = false,
+    this.focusNode,
     this.enabled = true,
     this.icon,
     this.onTap,
     this.onFocusChange,
+    this.onDirection,
     this.fontSize,
     this.hPadding,
   });
@@ -852,7 +880,9 @@ class VodChip extends StatelessWidget {
           ? Colors.white
           : VodColors.textSecondary;
       return AnimatedScale(
-        scale: pressed ? 0.94 : (focused ? 1.07 : 1.0),
+        // TV 遥控焦点由飞移高亮贴边呈现，组件不再自放大，
+        // 否则组件长出高亮框、高亮内缩成双层（详情 Play 钮）。
+        scale: pressed ? 0.94 : (focused && !form.usesRemoteFocus ? 1.07 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 180)),
         curve: VodMotion.curve,
         child: AnimatedContainer(
@@ -866,29 +896,16 @@ class VodChip extends StatelessWidget {
                 ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.45), blurRadius: 18)]
                 : null,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: fg),
-                  duration: VodMotion.duration(context, VodMotion.normal),
-                  builder: (context, color, child) => Icon(icon, size: 16, color: color),
-                ),
-                const SizedBox(width: 6),
-              ],
-              AnimatedDefaultTextStyle(
-                duration: VodMotion.duration(context, VodMotion.normal),
-                curve: VodMotion.curve,
-                style: TextStyle(
-                  color: fg,
-                  fontSize: fontSize ?? (form.isTv ? 17 : 14),
-                  height: 1.3,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                ),
-                child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-            ],
+          child: IconLabel(
+            icon: icon,
+            iconSize: 16,
+            label: title,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: fg,
+              fontSize: fontSize ?? (form.isTv ? 17 : 14),
+              fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+            ),
           ),
         ),
       );
@@ -902,9 +919,14 @@ class VodChip extends StatelessWidget {
       );
     }
     return AppFocusable(
+      // 胶囊本体 999 圆角：微光容器同圆角，高亮贴胶囊边。
+      focusRadius: 999,
       autofocus: autofocus,
+      entry: entry,
+      focusNode: focusNode,
       tapToSelect: false,
       onFocusChange: onFocusChange,
+      onDirection: onDirection,
       onSelect: enabled ? onTap : null,
       builder: (context, state, child) => GestureDetector(onTap: enabled ? onTap : null, child: chip(state.focused, state.pressed)),
       child: GestureDetector(onTap: enabled ? onTap : null, child: chip(false)),
@@ -917,6 +939,12 @@ class VodChip extends StatelessWidget {
 class VodFocusShell extends StatelessWidget {
   final bool autofocus;
   final VoidCallback? onTap;
+
+  /// 外部焦点节点（显式落焦回首张卡等场景）；竖屏触摸忽略。
+  final FocusNode? focusNode;
+
+  /// TV 方向键拦截（返回 true 表示已处理），见 [VodChip.onDirection]。
+  final bool Function(TraversalDirection direction)? onDirection;
 
   /// 长按（触摸长按 / 安卓 TV 遥控长按确认键）回调，如海报快捷菜单。
   /// 传入后遥控确认改为松手触发（dpad 区分短按/长按的既有机制），
@@ -933,6 +961,8 @@ class VodFocusShell extends StatelessWidget {
     super.key,
     this.autofocus = false,
     this.onTap,
+    this.focusNode,
+    this.onDirection,
     this.onLongPress,
     this.radius = 12,
     this.reserveFocusScaleSpace = false,
@@ -950,6 +980,9 @@ class VodFocusShell extends StatelessWidget {
   /// 放大上移后顶边正好落在格子边界内，不被视口/相邻格子裁剪。
   /// 骨架屏共用同一计算，加载完成不跳动。
   static EdgeInsets focusReserveInsets({required double width, required double height, required VodForm form}) {
+    // TV 遥控聚焦不自放大/上移（飞移高亮贴边），不再预留内缩，
+    // 否则海报卡比焦点框小一圈、框内留缝；桌面悬停放大仍预留。
+    if (form.usesRemoteFocus) return EdgeInsets.zero;
     final insetX = width.isFinite ? width * (focusScale - 1) / (focusScale + 1) : 0.0;
     if (!height.isFinite) return EdgeInsets.symmetric(horizontal: insetX);
     final insetBottom = height * (focusScale - 1) / (focusScale + 1);
@@ -969,7 +1002,27 @@ class VodFocusShell extends StatelessWidget {
       );
     }
     return AppFocusable(
+      // 微光容器与卡片同圆角（显式 highlight 另按放大后同心圆角），
+      // 高亮形状探测先命中微光轮廓时也贴卡片边。
+      focusRadius: radius,
       autofocus: autofocus,
+      focusNode: focusNode,
+      onDirection: onDirection,
+      // 与全局一致外扩 1 包住内容（2px 环骑在放大后卡片边缘，
+      // 上下左右均匀贴合无缝隙）；这里只额外按放大后卡片圆角
+      // + 外扩量给同心圆角，四角不跑出。
+      highlight: form.usesRemoteFocus
+          ? DpadHighlight(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.all(1),
+              nudgeOffset: 8,
+              effects: [
+                DpadHighlightSpotlightEffect(color: VodColors.accent, opacity: 0.16, borderRadius: radius * 1.06 + 1),
+                DpadHighlightRingEffect(color: VodColors.accent, width: 2, pressedScale: 0.98, borderRadius: radius * 1.06 + 1),
+              ],
+            )
+          : null,
       // 触摸走内层 GestureDetector，避免一次点击触发两次叠页。
       tapToSelect: false,
       onSelect: onTap,
@@ -979,12 +1032,14 @@ class VodFocusShell extends StatelessWidget {
         // 动画只保留放大 + 向上位移，不加微光阴影；
         // TV 遥控聚焦与桌面鼠标悬停一致（state.focused 两种含义同效）。
         final scaled = TweenAnimationBuilder<double>(
-          tween: Tween(end: state.focused && !state.pressed ? -focusLift(form) : 0.0),
+          // TV 同 VodChip：飞移高亮贴边，组件不自放大/上移，
+          // 否则剧集卡长出高亮框、焦点框内缩圆角不一致。
+          tween: Tween(end: state.focused && !state.pressed && !form.usesRemoteFocus ? -focusLift(form) : 0.0),
           duration: duration,
           curve: VodMotion.curve,
           builder: (context, lift, child) => Transform.translate(offset: Offset(0, lift), child: child),
           child: AnimatedScale(
-            scale: state.pressed ? 0.97 : (state.focused ? focusScale : 1.0),
+            scale: state.pressed ? 0.97 : (state.focused && !form.usesRemoteFocus ? focusScale : 1.0),
             duration: duration,
             curve: VodMotion.curve,
             child: GestureDetector(
@@ -1288,7 +1343,7 @@ class VodEmptyState extends StatelessWidget {
             ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 20),
-              VodChip(title: actionLabel!, selected: true, autofocus: true, onTap: onAction),
+              VodChip(title: actionLabel!, autofocus: true, onTap: onAction),
             ],
           ],
         ),
@@ -1366,7 +1421,7 @@ class VodCoverImage extends StatelessWidget {
                   );
           }
           // 海报统一占位图铺满整个封面区，加载/失败/无图都不叠首字。
-          return const VodPlaceholderImage(asset: VodPlaceholders.poster, cacheWidth: 400);
+          return const SizedBox.expand(child: VodPlaceholderImage(asset: VodPlaceholders.poster, width: double.infinity, height: double.infinity, cacheWidth: 400));
         },
       ),
     );
@@ -1563,7 +1618,7 @@ class VodErrorState extends StatelessWidget {
             ],
             if (onRetry != null) ...[
               const SizedBox(height: 22),
-              VodChip(title: S.current.vodRetry, icon: Icons.refresh, selected: true, autofocus: true, onTap: onRetry),
+              VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, onTap: onRetry),
             ],
           ],
         ),

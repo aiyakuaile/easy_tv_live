@@ -55,6 +55,7 @@ dependencies:
   file_picker: ^13.6.3
   path: ^1.9.1
   dpad: ^3.3.0
+  tv_textfield: ^1.0.2
   material_ui: ^1.14.0
   flutter_qjs_next: ^1.6.0
   html: ^0.15.8

@@ -16,7 +16,6 @@ import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:flutter/services.dart';
 import 'package:easy_tv_live/widget/app_loading.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
 
 import '../generated/l10n.dart';
@@ -115,13 +114,13 @@ class _TvPageState extends State<TvPage> {
     if (_busy) return;
     _busy = true;
     try {
-      widget.controller?.pause();
+      widget.controller?.setVolume(0);
       await M3uUtil.openAddSource(context);
-      final m3uData = SpUtil.getString('m3u_cache', defValue: '')!;
-      if (m3uData == '') {
+      // 只有订阅链接真变了才重新拉数据，进出设置本身不触发。
+      if (await M3uUtil.isChangeChannelLink()) {
         widget.onChangeSubSource?.call();
       } else {
-        widget.controller?.play();
+        widget.controller?.setVolume(1);
       }
     } finally {
       _busy = false;
@@ -328,3 +327,4 @@ class _TvPageState extends State<TvPage> {
     );
   }
 }
+

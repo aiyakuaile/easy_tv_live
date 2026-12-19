@@ -1,29 +1,35 @@
-import 'dart:convert';
-
 import 'dart:io';
 
 import 'package:easy_tv_live/util/app_theme.dart';
-import 'package:easy_tv_live/tv/html_string.dart';
 import 'package:easy_tv_live/util/date_util.dart';
 import 'package:easy_tv_live/util/device_sync_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
+import 'package:easy_tv_live/util/subscription_add_util.dart';
+import 'package:easy_tv_live/setting/phone_assist_button.dart';
+import 'package:easy_tv_live/setting/phone_assist_page.dart';
+import 'package:easy_tv_live/setting/phone_assist_service.dart';
 import 'package:easy_tv_live/plugin/plugin_host.dart';
 import 'package:easy_tv_live/plugin/plugin_models.dart';
 import 'package:easy_tv_live/plugin/plugin_store.dart';
 import 'package:easy_tv_live/widget/focus_card.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart' as fm;
+import 'package:tv_textfield/tv_textfield.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
+
+import 'package:easy_tv_live/widget/app_focusable.dart';
+
 import '../widget/adaptive_sub_page.dart';
 import '../util/env_util.dart';
 import '../widget/app_loading.dart';
@@ -49,12 +55,9 @@ class _SubScribePageState extends State<SubScribePage> {
   List<SubScribeModel> _m3uList = <SubScribeModel>[];
   List<PluginSubscription> _vodSubscriptions = <PluginSubscription>[];
 
-  HttpServer? _server;
-
-  String? _address;
   String? _ip;
   late String? _remoteIP = widget.remoteIp;
-  final _port = 8828;
+  final _port = PhoneAssistPage.port;
 
   final _scrollController = ScrollController();
 
@@ -67,7 +70,9 @@ class _SubScribePageState extends State<SubScribePage> {
   @override
   void initState() {
     super.initState();
-    _localNet();
+    _initRemote();
+    // 手机协助网页推订阅/编辑链接、App 同步后重读列表，TV 上立即刷新。
+    PhoneAssistService.instance.subscriptionsVersion.addListener(_onSubscriptionsChanged);
     _getData();
     _pasteClipboard();
     _addLifecycleListen();
@@ -148,106 +153,12 @@ class _SubScribePageState extends State<SubScribePage> {
     }
   }
 
-  Future<void> _localNet() async {
+  /// 手机端扫手机协助码后进入本页：记录本机 IP 并向 TV 绑定互联，
+  /// 同步走手机协助端口；TV 端本页不再起扫码服务（统一在手机协助页）。
+  Future<void> _initRemote() async {
+    if (EnvUtil.isTV() || _remoteIP == null || _remoteIP == '') return;
     _ip = await RemoteUtil.getCurrentIP();
-    if (_ip == null || _ip == '') {
-      AppToast.error(S.current.setGetLocalIpFailed);
-      return;
-    }
     await _bindRemoteIP();
-    _server = await HttpServer.bind(_ip, _port);
-    _address = 'http://$_ip:$_port';
-    setState(() {});
-    await for (HttpRequest request in _server!) {
-      if (request.method == 'GET') {
-        request.response
-          ..headers.contentType = ContentType.html
-          ..write(getHtmlString(_address!))
-          ..close();
-      } else if (request.method == 'POST') {
-        String content = await utf8.decoder.bind(request).join();
-        Map<String, dynamic> data = jsonDecode(content);
-        switch (request.uri.path) {
-          case '/':
-            _handleRootPost(request, data);
-            break;
-          case '/sync':
-            _handleSyncPost(request, data);
-            break;
-          case '/ip':
-            _handleIpPost(request, data);
-            break;
-          case '/exit':
-            _handleIpExitPost();
-            request.response
-              ..statusCode = HttpStatus.ok
-              ..headers.contentType = ContentType.json
-              ..write(json.encode({'msg': 'exit success!!!'}))
-              ..close();
-            break;
-          default:
-            request.response
-              ..statusCode = HttpStatus.notFound
-              ..write('Not found')
-              ..close();
-        }
-      } else {
-        request.response
-          ..statusCode = HttpStatus.methodNotAllowed
-          ..write('Unsupported request: ${request.method}. Only POST requests are allowed.')
-          ..close();
-      }
-    }
-  }
-
-  Future<void> _handleRootPost(HttpRequest request, Map<String, dynamic> data) async {
-    String rMsg = S.current.tvParseParma;
-    if (data.containsKey('url')) {
-      final url = data['url'] as String?;
-      if (url == '' || url == null || !url.startsWith('http')) {
-        AppToast.error(S.current.tvParsePushError);
-        rMsg = S.current.tvParsePushError;
-      } else {
-        rMsg = S.current.tvParseSuccess;
-        _pareUrl(url);
-      }
-    } else {
-      LogUtil.v('Missing parameters');
-    }
-
-    final responseData = {'message': rMsg};
-
-    request.response
-      ..statusCode = HttpStatus.ok
-      ..headers.contentType = ContentType.json
-      ..write(json.encode(responseData))
-      ..close();
-  }
-
-  Future<void> _handleSyncPost(HttpRequest request, Map<String, dynamic> data) async {
-    request.response
-      ..statusCode = HttpStatus.ok
-      ..headers.contentType = ContentType.json
-      ..write(json.encode({'msg': '同步成功'}))
-      ..close();
-    await DeviceSyncUtil.applyAllSettings(context, data);
-    _getData();
-  }
-
-  Future<void> _handleIpPost(HttpRequest request, Map<String, dynamic> data) async {
-    _remoteIP = data['ip'] as String?;
-    setState(() {});
-    request.response
-      ..statusCode = HttpStatus.ok
-      ..headers.contentType = ContentType.json
-      ..write(json.encode({'msg': 'bind Ip success'}))
-      ..close();
-  }
-
-  void _handleIpExitPost() {
-    _remoteIP = null;
-    setState(() {});
-    AppToast.show(S.current.setConnectionDisconnected);
   }
 
   Future<void> _getData() async {
@@ -273,12 +184,16 @@ class _SubScribePageState extends State<SubScribePage> {
     });
   }
 
+  void _onSubscriptionsChanged() {
+    if (mounted) _getData();
+  }
+
   @override
   void dispose() {
+    PhoneAssistService.instance.subscriptionsVersion.removeListener(_onSubscriptionsChanged);
     if (_remoteIP != null) HttpUtil().postRequest('http://$_remoteIP:$_port/exit', data: {'ip': _ip}, isShowLoading: false);
     _appLifecycleListener?.dispose();
     _scrollController.dispose();
-    _server?.close(force: true);
     super.dispose();
   }
 
@@ -296,8 +211,12 @@ class _SubScribePageState extends State<SubScribePage> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextButton(style: _headerButtonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
-                TextButton(style: _headerButtonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
+                if (!widget.isTV) TextButton(style: _headerButtonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
+                TvFocusEffect(
+                  focusRadius: 13,
+                  onSelect: _addM3uSource,
+                  child: TextButton(style: _headerButtonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
+                ),
               ],
             ),
           ),
@@ -314,8 +233,12 @@ class _SubScribePageState extends State<SubScribePage> {
         centerTitle: false,
         leading: widget.isTV ? const SizedBox.shrink() : null,
         actions: [
-          TextButton(style: _buttonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
-          TextButton(style: _buttonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
+          if (!widget.isTV) TextButton(style: _buttonStyle(), onPressed: _addLocalM3u, child: Text(S.current.setAddLocal)),
+          TvFocusEffect(
+            focusRadius: 13,
+            onSelect: _addM3uSource,
+            child: TextButton(style: _buttonStyle(), onPressed: _addM3uSource, child: Text(S.current.setAddOnline)),
+          ),
         ],
       ),
       body: body,
@@ -340,125 +263,14 @@ class _SubScribePageState extends State<SubScribePage> {
             ),
           ),
         Flexible(
-          // 按实际可用宽度分栏（内嵌右栏时不是整屏宽）：够宽且 TV/桌面
-          // 才显示右侧扫码/同步区；否则列表占满。横屏订阅条目按列表
-          // 实际可用宽度适配 1/2/3 列（见 _subscriptionColumns），
-          // 右侧区收窄定宽给列表留宽度；竖屏一行一条、原 45% 分栏。
+          // 扫码配置已统一到手机协助页，本页列表占满宽度；
+          // 横屏按可用宽度适配 1/2 列。
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = MediaQuery.sizeOf(context);
               final landscape = size.width > size.height;
-              final showSidePanel = (widget.isTV || !EnvUtil.isMobile) && constraints.maxWidth >= 640;
-              final listWidth = !showSidePanel
-                  ? constraints.maxWidth
-                  : landscape
-                  ? constraints.maxWidth - (constraints.maxWidth * 0.36).clamp(240.0, 320.0) - 1
-                  : constraints.maxWidth * 0.45;
-              // 内嵌且扫码栏显示时，列表右侧留间距不贴分割线。
-              final listRightGap = showSidePanel && widget.embedded ? 16.0 : 0.0;
-              // 列表内边距占掉的宽度不算可用宽度（内嵌时边距由设置页给）。
-              final columns = landscape ? _subscriptionColumns(listWidth - listRightGap - (widget.embedded ? 0 : 32)) : 1;
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: listWidth,
-                    child: _buildSubscriptionList(columns: columns, rightPadding: listRightGap),
-                  ),
-                  if (showSidePanel) const VerticalDivider(width: 1, thickness: 1, color: SettingPaneStyle.dividerColor),
-                  if (showSidePanel && (_remoteIP == null || _remoteIP == ''))
-                    Expanded(
-                      // 扫码栏在右区水平居中、上下居中：左右对称边距，
-                      // 内容限宽 300，标题/二维码/说明同一中轴对齐；
-                      // 高度不够时可滚动，不裁切。
-                      child: LayoutBuilder(
-                        builder: (context, sideConstraints) {
-                          return SingleChildScrollView(
-                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(minHeight: sideConstraints.maxHeight > 32 ? sideConstraints.maxHeight - 32 : 0),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 300),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          const SettingIconBadge(icon: Icons.qr_code_2_outlined),
-                                          const SizedBox(width: 16),
-                                          Flexible(
-                                            child: Text(
-                                              S.current.tvScanTip,
-                                              style: const TextStyle(fontSize: 16, color: Colors.white),
-                                              textAlign: TextAlign.center,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 18),
-                                      Center(
-                                        child: Container(
-                                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                                          padding: const EdgeInsets.all(16),
-                                          width: 178,
-                                          child: _address == null ? const SizedBox(height: 150) : PrettyQrView.data(data: _address!),
-                                        ),
-                                      ),
-                                      if (_address != null) ...[
-                                        const SizedBox(height: 16),
-                                        Text(
-                                          S.current.pushAddress(_address ?? ''),
-                                          style: const TextStyle(fontSize: 12.5, color: Colors.white38),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                      ],
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        S.current.tvPushContent,
-                                        style: const TextStyle(fontSize: 13, height: 1.45, color: Colors.white54),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  if (showSidePanel && widget.isTV && (_remoteIP != null && _remoteIP != ''))
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.only(left: 24),
-                        children: [
-                          SettingPaneRow(icon: Icons.sync_outlined, title: S.current.setDeviceConnectedSyncListTip),
-                          const SettingPaneDivider(),
-                          for (final (index, label) in [
-                            (0, S.current.setSyncAllSettings),
-                            (1, S.current.setSyncSubscriptions),
-                            (2, S.current.setSyncFontSettings),
-                            (3, S.current.setSyncBackgroundSettings),
-                          ]) ...[
-                            if (index > 0) const SettingPaneDivider(),
-                            InkWell(
-                              onTap: () => _syncData(index),
-                              borderRadius: BorderRadius.circular(13),
-                              child: SettingPaneRow(
-                                icon: Icons.sync_alt_outlined,
-                                title: label,
-                                trailing: const Icon(Icons.chevron_right, size: 22, color: Colors.white38),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                ],
-              );
+              final columns = landscape ? _subscriptionColumns(constraints.maxWidth - (widget.embedded ? 0 : 32)) : 1;
+              return _buildSubscriptionList(columns: columns);
             },
           ),
         ),
@@ -475,8 +287,8 @@ class _SubScribePageState extends State<SubScribePage> {
   /// 标题行右侧按钮：紧凑高度，让标题行与分组标题行同高。
   ButtonStyle _headerButtonStyle() {
     return _buttonStyle(compact: true).copyWith(
-      minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
-      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
     );
   }
 
@@ -494,7 +306,18 @@ class _SubScribePageState extends State<SubScribePage> {
       // 裸 TextStyle、非 emphasized 时给 null（回落 labelLarge），
       // 使用中切换时 Material 内部 AnimatedDefaultTextStyle 插值会因
       // inherit 不一致报错。派生样式 inherit 两端一致且保留主题字体。
-      textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500),
+      textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+        fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500,
+        height: 1,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
+    ).copyWith(
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused) || states.contains(WidgetState.hovered)
+            ? AppTheme.accent.withValues(alpha: 0.16)
+            : Colors.transparent,
+      ),
+      shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(13)))),
     );
   }
 
@@ -569,9 +392,9 @@ class _SubScribePageState extends State<SubScribePage> {
         setState(() {});
       },
       onEdit: (val) async {
-        model.link = val;
-        await M3uUtil.saveLocalData(_m3uList);
-        setState(() {});
+        final error = await SubscriptionAddUtil.editSubscriptionLink(model.link ?? '', val);
+        if (error != null) AppToast.error(error);
+        await _getData();
       },
     );
   }
@@ -660,36 +483,61 @@ class _SubScribePageState extends State<SubScribePage> {
               alignment: WrapAlignment.end,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                TextButton.icon(
-                  style: _buttonStyle(compact: compact),
-                  onPressed: refreshing ? null : () => _refreshVodSubscription(subscription),
-                  icon: refreshing ? const AppLoadingIndicator(size: 16, strokeWidth: 2) : const Icon(Icons.refresh, size: 18),
-                  label: Text(S.current.refresh),
+                TvFocusEffect(
+                  focusRadius: 13,
+                  onSelect: refreshing ? null : () => _refreshVodSubscription(subscription),
+                  child: TextButton.icon(
+                    style: _buttonStyle(compact: compact),
+                    onPressed: refreshing ? null : () => _refreshVodSubscription(subscription),
+                    icon: refreshing ? const AppLoadingIndicator(size: 16, strokeWidth: 2) : const Icon(Icons.refresh, size: 18),
+                    label: Text(S.current.refresh),
+                  ),
                 ),
-                TextButton(
-                  style: _buttonStyle(compact: compact),
-                  onPressed: () => _showSourceSettings(subscription),
-                  child: Text(S.current.setSourceSettings),
+                TvFocusEffect(
+                  focusRadius: 13,
+                  onSelect: () => _showSourceSettings(subscription),
+                  child: TextButton(
+                    style: _buttonStyle(compact: compact),
+                    onPressed: () => _showSourceSettings(subscription),
+                    child: Text(S.current.setSourceSettings),
+                  ),
                 ),
-                TextButton(
-                  style: _buttonStyle(compact: compact),
-                  onPressed: () async {
+                TvFocusEffect(
+                  focusRadius: 13,
+                  onSelect: () async {
                     await PluginStore.removeSubscription(subscription.url);
                     await _getData();
                   },
-                  child: Text(S.current.delete),
+                  child: TextButton(
+                    style: _buttonStyle(compact: compact),
+                    onPressed: () async {
+                      await PluginStore.removeSubscription(subscription.url);
+                      await _getData();
+                    },
+                    child: Text(S.current.delete),
+                  ),
                 ),
-                TextButton(
-                  // 使用中是当前选中态：主题色加粗，与普通按钮区分。
-                  style: _buttonStyle(compact: compact, emphasized: active),
-                  onPressed: active
+                TvFocusEffect(
+                  focusRadius: 13,
+                  onSelect: active
                       ? () {}
                       : () async {
                           await PluginStore.activateVod(subscription.url);
                           setState(() {});
                           AppToast.show(S.current.setSwitchedToVodHome);
                         },
-                  child: Text(active ? S.current.inUse : S.current.setDefault),
+                  child: TextButton(
+                    // 使用中是当前选中态：主题色加粗，与普通按钮区分。
+                    style: _buttonStyle(compact: compact, emphasized: active),
+                    onPressed: active
+                        ? () {}
+                        : () async {
+                            await PluginStore.activateVod(subscription.url);
+                            setState(() {});
+                            AppToast.show(S.current.setSwitchedToVodHome);
+                          },
+                    child: Text(active ? S.current.inUse : S.current.setDefault),
+                  ),
                 ),
               ],
             ),
@@ -699,7 +547,79 @@ class _SubScribePageState extends State<SubScribePage> {
     );
   }
 
-  /// 源设置：逐个开启/关闭订阅里的源，成人源受成人开关叠加控制。
+  /// 源设置整行开关的弱化高亮：整行宽 spotlight 淡填充（0.08），
+  /// 环圆角跟随行卡 14，不整行红填充。
+  DpadHighlight get _sourceRowHighlight => DpadHighlight(
+    duration: const Duration(milliseconds: 240),
+    curve: Curves.easeOutCubic,
+    padding: const EdgeInsets.all(1),
+    effects: [
+      DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.08),
+      DpadHighlightRingEffect(color: AppTheme.accent, width: 2, borderRadius: 14, pressedScale: 0.98),
+    ],
+  );
+
+  /// 源设置开关行：自定义行高/间距，不用 SwitchListTile
+  /// （其行高在弹窗里会与下一行叠在一起、开关被裁）。
+  Widget _sourceSwitchRow({
+    required String title,
+    String? subtitle,
+    IconData? icon,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
+      child: TvFocusEffect(
+        focusRadius: 14,
+        focusScale: false,
+        highlight: _sourceRowHighlight,
+        onSelect: () => onChanged(!value),
+        child: Material(
+          color: Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onChanged(!value),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 64),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  if (icon != null) ...[Icon(icon, size: 24), const SizedBox(width: 14)],
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 3),
+                          Text(subtitle, style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.6))),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Switch(
+                    activeTrackColor: AppTheme.bright,
+                    activeThumbColor: Colors.white,
+                    inactiveTrackColor: Colors.white24,
+                    inactiveThumbColor: Colors.white70,
+                    trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+                    value: value,
+                    onChanged: onChanged,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 源设置：逐个开启/关闭订阅里的源；含成人内容时顶部有本订阅独立成人开关。
   Future<void> _showSourceSettings(PluginSubscription subscription) async {
     await PluginStore.ensureSourceMeta(subscriptionUrl: subscription.url);
     if (!mounted) return;
@@ -724,6 +644,18 @@ class _SubScribePageState extends State<SubScribePage> {
                     centerTitle: true,
                     automaticallyImplyLeading: false,
                   ),
+                  if (PluginStore.hasMatureContent(fresh))
+                    _sourceSwitchRow(
+                      icon: Icons.no_adult_content_outlined,
+                      title: S.current.setShowAdultSources,
+                      subtitle: S.current.setShowAdultSourcesSubtitle,
+                      value: PluginStore.showMatureFor(fresh.url),
+                      onChanged: (value) async {
+                        await PluginStore.setShowMatureFor(fresh.url, value);
+                        setSheetState(() {});
+                        setState(() {});
+                      },
+                    ),
                   Flexible(
                     child: ListView.builder(
                       shrinkWrap: true,
@@ -734,16 +666,10 @@ class _SubScribePageState extends State<SubScribePage> {
                         final isMature = source.mature && source.matureKnown;
                         // 成人源去掉子标题描述；未确认源在开关关闭时仍保留提示，
                         // 说明它为何暂时不显示。
-                        final hiddenUnconfirmed = !PluginStore.showMature && !source.matureKnown;
-                        return SwitchListTile(
-                          // 开关跟随主题色，与设置页开关同款，不用默认杂色。
-                          activeTrackColor: AppTheme.bright,
-                          activeThumbColor: Colors.white,
-                          inactiveTrackColor: Colors.white24,
-                          inactiveThumbColor: Colors.white70,
-                          trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-                          title: Text(isMature ? '🔞 ${source.name}' : source.name, overflow: TextOverflow.ellipsis),
-                          subtitle: hiddenUnconfirmed ? Text(S.current.setAdultHiddenTip) : null,
+                        final hiddenUnconfirmed = !PluginStore.showMatureFor(fresh.url) && !source.matureKnown;
+                        return _sourceSwitchRow(
+                          title: isMature ? '🔞 ${source.name}' : source.name,
+                          subtitle: hiddenUnconfirmed ? S.current.setAdultHiddenTip : null,
                           value: PluginStore.isSourceEnabled(fresh.url, source.id),
                           onChanged: (value) async {
                             await PluginStore.setSourceEnabled(fresh.url, source.id, value);
@@ -806,52 +732,87 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   Future<void> _addM3uSource() async {
+    if (widget.isTV) {
+      await PhoneAssistButton.showPhoneAssistQrDialog(context, (text) {
+        if (text.isNotEmpty) _pareUrl(text);
+      }, tab: PhoneAssistTab.push);
+      return;
+    }
     final textController = TextEditingController();
+    final focusNode = FocusNode();
+    Future.delayed(const Duration(milliseconds: 400), () {
+      if (focusNode.canRequestFocus) focusNode.requestFocus();
+    });
     final res = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       constraints: BoxConstraints(maxWidth: AdaptiveSubPage.sheetMaxWidthFor(MediaQuery.sizeOf(context)) ?? double.infinity),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(10))),
+      showDragHandle: false,
+      backgroundColor: SettingPaneStyle.panelColor,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (context) {
         return SingleChildScrollView(
           child: LayoutBuilder(
             builder: (context, _) {
-              return SizedBox(
-                height: 120 + MediaQuery.of(context).viewInsets.bottom,
+              return Padding(
+                padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox.fromSize(
-                      size: const Size.fromHeight(44),
-                      child: AppBar(
-                        elevation: 0,
-                        backgroundColor: Colors.transparent,
-                        title: Text(S.current.addDataSource),
-                        centerTitle: true,
-                        automaticallyImplyLeading: false,
-                        actions: [
-                          TextButton(
-                            style: _buttonStyle(),
-                            onPressed: () {
-                              Navigator.pop(context, textController.text);
-                            },
-                            child: Text(S.current.dialogConfirm),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            S.current.addDataSource,
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
                           ),
-                        ],
-                      ),
+                        ),
+                        PhoneAssistButton(tab: PhoneAssistTab.push, onFill: (text) => Navigator.pop(context, text)),
+                        TextButton(
+                          style: _buttonStyle().copyWith(
+                            minimumSize: const WidgetStatePropertyAll(Size(72, 44)),
+                            padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 18, vertical: 10)),
+                          ),
+                          onPressed: () => Navigator.pop(context, textController.text),
+                          child: Text(S.current.dialogConfirm),
+                        ),
+                      ],
                     ),
-                    Flexible(
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 20),
-                        child: TextField(
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 56,
+                      child: DpadHighlightTheme(
+                        data: DpadHighlight.none,
+                        child: TvTextField(
                           controller: textController,
-                          autofocus: true,
-                          cursorColor: AppTheme.accent,
+                          focusNode: focusNode,
+                          keyboardType: TextInputType.url,
                           maxLines: 1,
-                          decoration: InputDecoration(hintText: S.current.addFiledHintText, border: InputBorder.none),
+                          textInputAction: TextInputAction.none,
+                          onSubmitted: (_) {},
+                          style: const TextStyle(color: Colors.white),
+                          decoration: fm.InputDecoration(
+                            hintText: S.current.addFiledHintText,
+                            hintStyle: const TextStyle(color: Colors.white38),
+                            filled: true,
+                            fillColor: Colors.white.withValues(alpha: 0.06),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                            constraints: const BoxConstraints(minHeight: 56),
+                            border: fm.OutlineInputBorder(borderSide: BorderSide.none, borderRadius: BorderRadius.circular(13)),
+                            enabledBorder: fm.OutlineInputBorder(
+                              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            focusedBorder: fm.OutlineInputBorder(
+                              borderSide: BorderSide(color: AppTheme.accent, width: 2),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            disabledBorder: fm.OutlineInputBorder(borderSide: BorderSide.none, borderRadius: BorderRadius.circular(13)),
+                          ),
                         ),
                       ),
                     ),
-                    SizedBox(height: MediaQuery.of(context).padding.bottom + 20),
                   ],
                 ),
               );
@@ -865,56 +826,8 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   Future<void> _pareUrl(String res) async {
-    LogUtil.v('添加网络订阅源::::：$res');
-    // 同一个添加入口自动识别：影视订阅（插件列表/单个插件），
-    // 其余按直播订阅处理。识别/解析/保存任一步失败（网络超时、异常、
-    // 解析失败）都必须关掉 loading 并给友好提示，不能让转圈一直挂着。
-    try {
-      if (res.startsWith('http')) {
-        AppLoading.show(status: S.current.setIdentifyingSubscription);
-        final isVod = await PluginStore.tryAddVodSubscription(res);
-        if (isVod) {
-          AppToast.success(S.current.setVodSubscriptionAdded);
-          await _getData();
-          return;
-        }
-      }
-      final hasIndex = _m3uList.indexWhere((element) => element.link == res);
-      LogUtil.v('添加:hasIndex:::：$hasIndex');
-      if (hasIndex != -1) {
-        AppToast.show(S.current.addRepeat);
-        return;
-      }
-      if (res.startsWith('http') && hasIndex == -1) {
-        LogUtil.v('添加：$res');
-        final sub = SubScribeModel(
-          time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
-          link: res,
-          selected: false,
-        );
-        _m3uList.add(sub);
-        await M3uUtil.saveLocalData(_m3uList);
-        if (!mounted) return;
-        setState(() {
-          Future.delayed(const Duration(milliseconds: 300), () {
-            if (_scrollController.positions.isNotEmpty) {
-              _scrollController.animateTo(
-                _scrollController.position.maxScrollExtent,
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeInOut,
-              );
-            }
-          });
-        });
-      } else {
-        AppToast.show(S.current.addNoHttpLink);
-      }
-    } catch (e) {
-      LogUtil.v('添加订阅失败: $e');
-      AppToast.error(e is PluginCallException && e.message.isNotEmpty ? e.message : S.current.downloadFailedCheckNetwork);
-    } finally {
-      AppLoading.dismiss();
-    }
+    final ok = await SubscriptionAddUtil.addOnlineSubscription(res);
+    if (ok && mounted) await _getData();
   }
 
   Future<void> _showSyncBottomSheet() async {

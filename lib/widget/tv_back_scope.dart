@@ -45,8 +45,9 @@ abstract final class TvBackLayers {
 /// 只在安卓 TV 生效；手机/桌面返回行为不变。
 class TvBackScope extends StatefulWidget {
   final Widget child;
+  final bool enabled;
 
-  const TvBackScope({super.key, required this.child});
+  const TvBackScope({super.key, required this.child, this.enabled = true});
 
   @override
   State<TvBackScope> createState() => _TvBackScopeState();
@@ -65,6 +66,10 @@ class _TvBackScopeState extends State<TvBackScope> {
   }
 
   void _onBack() {
+    if (!widget.enabled) return;
+    // 本路由不是当前顶层时不处理（上层路由先 pop）。
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
     // 内层先关一层，并取消已武装的退出，避免关抽屉后紧接着的
     // 一次返回被误判为第二次退出。
     if (TvBackLayers.handle()) {
@@ -86,8 +91,8 @@ class _TvBackScopeState extends State<TvBackScope> {
 
   @override
   Widget build(BuildContext context) {
-    if (!EnvUtil.isTV()) return widget.child;
-    return PopScope(
+    if (!EnvUtil.isTV() || !widget.enabled) return PopScope<void>(canPop: true, child: widget.child);
+    return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _onBack();

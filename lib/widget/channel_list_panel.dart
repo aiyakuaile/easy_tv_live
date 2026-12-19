@@ -300,6 +300,8 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                       padding: EdgeInsets.symmetric(vertical: widget.glassStyle ? 3 : 0),
                       child: AppFocusable(
                         entry: isPlayingGroup,
+                        // 玻璃档条目圆角 _itemRadius，非玻璃档为直角矩形。
+                        focusRadius: widget.glassStyle ? _itemRadius : 0,
                         onFocusChange: (focused) {
                           if (focused) _onGroupFocused(index);
                         },
@@ -373,6 +375,8 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                             padding: EdgeInsets.symmetric(vertical: widget.glassStyle ? 3 : 0),
                             child: AppFocusable(
                               entry: isPlaying,
+                              // 玻璃档条目圆角 _itemRadius，非玻璃档为直角矩形。
+                              focusRadius: widget.glassStyle ? _itemRadius : 0,
                               focusNode: _focusNodeOf(channel),
                               autofocus: widget.autofocusPlaying && isPlaying,
                               scrollAlignment: DpadRevealAlignment.center,
@@ -477,6 +481,8 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                 padding: EdgeInsets.symmetric(vertical: widget.glassStyle ? 3 : 0),
                                 child: AppFocusable(
                                   entry: isCurrent,
+                                  // 玻璃档条目圆角 _itemRadius，非玻璃档为直角矩形。
+                                  focusRadius: widget.glassStyle ? _itemRadius : 0,
                                   onSelect: null,
                                   builder: (context, state, child) {
                                     if (widget.glassStyle) {

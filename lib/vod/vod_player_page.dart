@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../widget/app_focusable.dart';
+import '../widget/icon_label.dart';
 
 import 'package:dpad/dpad.dart';
 import 'package:flutter/services.dart';
@@ -16,7 +17,9 @@ import '../plugin/plugin_service.dart' show VodSourceSession;
 import '../util/env_util.dart';
 import '../util/http_error.dart';
 import '../util/log_util.dart';
+import '../util/app_theme.dart';
 import '../util/player_kernel_util.dart';
+import '../widget/live_glass.dart';
 import 'media_proxy.dart';
 import 'playback_history.dart';
 import 'vod_layout.dart';
@@ -26,7 +29,7 @@ enum _PanelKind { episodes, speed, server }
 
 /// 影视独立播放页：与现有直播播放逻辑完全分开。
 /// 点播显示进度条（带缓冲段），遥控器左右快退/快进（长按步进加大）、
-/// 确认暂停/继续、上下切集、菜单键呼出选集面板、数字键选集；
+/// 确认暂停/继续、方向键移动焦点、菜单键呼出选集面板、数字键选集；
 /// 选集与倍速是控制条上两个独立按钮，各自打开对应面板；
 /// 直播不显示进度条，左右切换线路。
 /// 手机触摸（横竖屏统一）：单击显隐控制条、双击暂停/继续、
@@ -91,6 +94,16 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   String? _error;
   bool _showControls = true;
   Timer? _hideTimer;
+
+  /// TV 暂停/缓冲/加载时控制层常显（pinned）；恢复播放后
+  /// 由此标记触发重新安排 4 秒自动隐藏。
+  bool _tvControlsPinned = false;
+
+  /// TV 高亮瞬移标记：焦点从全屏视频面（highlight none，但 dpad
+  /// 仍以全屏矩形为锚点）落到控件时，飞移会从大框突然缩到按钮，
+  /// 观感突兀。置 true 的那一帧高亮 duration 为零、直接出现在
+  /// 目标控件，落焦后下一帧恢复正常飞移（控件间移动仍滑动）。
+  bool _snapHighlight = false;
   List<({String id, String label})> _servers = const [];
   String? _serverId;
   final FocusNode _videoNode = FocusNode();
@@ -99,6 +112,19 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 顶/底两行焦点顺序在构建控制条时登记，方向键按登记顺序移动，
   /// 不靠几何推测，避免全屏视频面抢走焦点。
   final Map<String, FocusNode> _controlNodes = {};
+
+  /// TV 进度条焦点节点：左/右 seek，上/下在顶栏与底栏间移动。
+  final FocusNode _progressNode = FocusNode(debugLabel: 'vod-progress');
+
+  /// TV 毛玻璃面板（选集/倍速/线路）条目焦点节点，按条目 id 复用，
+  /// 打开面板时显式聚焦当前集/当前倍速，不靠 autofocus 猜时机。
+  final Map<String, FocusNode> _panelNodes = {};
+
+  /// TV 报错层按钮焦点节点（重试/返回）：报错出现即显式聚焦重试，
+  /// 不靠 autofocus——视频面已持有焦点时 autofocus 不会抢焦，
+  /// 遥控方向键会被视频面吞掉，按钮永远聚焦不到。
+  final List<FocusNode> _errorNodes = [FocusNode(debugLabel: 'vod-error-retry'), FocusNode(debugLabel: 'vod-error-back')];
+  final ScrollController _panelScrollController = ScrollController();
   List<FocusNode> _topFocusOrder = const [];
   List<FocusNode> _bottomFocusOrder = const [];
 
@@ -194,7 +220,16 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   String? _toastText;
   Timer? _toastTimer;
 
-  VodEpisode get _episode => widget.episodes[_index];
+  /// 集名是「立即播放 / 播放 / Play Now」这类通用词时不是真集名，
+  /// 选集里显示「第 N 集」，避免第一集显示成立即播放。
+  String _episodeDisplayLabel(int index) {
+    final label = widget.episodes[index].label.trim();
+    final normalized = label.toLowerCase();
+    if (normalized.isEmpty || normalized == '立即播放' || normalized == '播放' || normalized == 'play' || normalized == 'play now') {
+      return S.current.vodEpisodeNumber('${index + 1}');
+    }
+    return label;
+  }
 
   @override
   void initState() {
@@ -224,7 +259,15 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     widget.session?.release();
     _shutdown();
     _videoNode.dispose();
+    _progressNode.dispose();
+    _panelScrollController.dispose();
     for (final node in _controlNodes.values) {
+      node.dispose();
+    }
+    for (final node in _panelNodes.values) {
+      node.dispose();
+    }
+    for (final node in _errorNodes) {
       node.dispose();
     }
     super.dispose();
@@ -307,10 +350,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         return;
       }
       LogUtil.v('影视播放失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} desc=$desc ${_streamInfo()}');
-      setState(() {
-        _loading = false;
-        _error = _playbackFriendlyError(desc);
-      });
+      _setError(_playbackFriendlyError(desc));
       return;
     }
     // 点播自然播完：有下一集自动切（走同一条串行启动路径，不叠播），
@@ -355,7 +395,29 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         _saveHistory();
       }
     }
+    _syncTvControlsPin();
     setState(() {});
+  }
+
+  /// TV 暂停或者缓冲（含加载）状态下 UI 层一直展示不要消失；
+  /// 恢复正常播放后重新安排 4 秒自动隐藏。非 TV 不受影响。
+  bool get _tvShouldPinControls {
+    if (!EnvUtil.isTV() || _error != null || _ended) return false;
+    if (_loading) return true;
+    final value = _controller?.value;
+    return value != null && value.isInitialized && (!value.isPlaying || value.isBuffering);
+  }
+
+  void _syncTvControlsPin() {
+    if (!EnvUtil.isTV()) return;
+    if (_tvShouldPinControls) {
+      _tvControlsPinned = true;
+      _hideTimer?.cancel();
+      _showControls = true;
+    } else if (_tvControlsPinned) {
+      _tvControlsPinned = false;
+      if (_showControls && !_panelOpen) _scheduleHide();
+    }
   }
 
   /// 播放失败只展示分类文案；内核、原始报错、流地址等详情只进日志。
@@ -367,6 +429,46 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (upstream != null) return upstream;
     final friendly = vodFriendlyError(error);
     return friendly == S.current.vodLoadFailedRetry ? S.current.vodErrorPlaybackRetry : friendly;
+  }
+
+  /// 进入报错态：TV 报错层出现即聚焦第一个按钮（重试），
+  /// 方向键在重试/返回间移动，OK 执行，返回键正常退出页面。
+  void _setError(String message) {
+    final snap = EnvUtil.isTV() && _videoNode.hasFocus;
+    setState(() {
+      _loading = false;
+      _error = message;
+      if (snap) _snapHighlight = true;
+    });
+    if (snap) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _clearSnapHighlight());
+    }
+    if (!EnvUtil.isTV()) return;
+    _hideTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _stopped || _error == null) return;
+      if (_errorNodes.first.context != null) {
+        _errorNodes.first.requestFocus();
+      } else {
+        // 报错层还没挂载完，下一帧再落焦。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_stopped && _error != null && _errorNodes.first.context != null) {
+            _errorNodes.first.requestFocus();
+          }
+        });
+      }
+    });
+  }
+
+  bool _onErrorDirection(int index, TraversalDirection direction) {
+    final target = switch (direction) {
+      TraversalDirection.left || TraversalDirection.up => index - 1,
+      TraversalDirection.right || TraversalDirection.down => index + 1,
+    };
+    if (target >= 0 && target < _errorNodes.length) {
+      _errorNodes[target].requestFocus();
+    }
+    return true;
   }
 
   /// 流信息仅供日志排查，不上界面。
@@ -393,15 +495,31 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       if (!mounted || !_showControls) return;
       // 焦点计数自愈：按钮被面板/错误态摘掉时若漏了失焦回调，
       // 以节点真实焦点为准，避免控制条永远不自动隐藏。
-      if (_controlsFocusCount > 0 && !_controlNodes.values.any((node) => node.hasFocus)) {
+      if (_controlsFocusCount > 0 && !_progressNode.hasFocus && !_controlNodes.values.any((node) => node.hasFocus)) {
         _controlsFocusCount = 0;
       }
       final value = _controller?.value;
       final paused = value != null && value.isInitialized && !value.isPlaying;
-      if (_panelOpen || _loading || _error != null || paused || _controlsFocusCount > 0 || _scrubbing || _draggingSeek) {
+      // TV 暂停/缓冲/加载：UI 层常显，不自动隐藏（恢复播放后
+      // _syncTvControlsPin 重新安排 4 秒隐藏）。
+      if (_tvShouldPinControls) {
+        _tvControlsPinned = true;
+        if (!_showControls) setState(() => _showControls = true);
         _scheduleHide(const Duration(seconds: 2));
         return;
       }
+      if (_panelOpen || (!EnvUtil.isTV() && _loading) || _error != null || _scrubbing || _draggingSeek) {
+        _scheduleHide(const Duration(seconds: 2));
+        return;
+      }
+      // TV：正常播放时焦点停在按钮/进度条上也要自动隐藏，否则遥控
+      // 聚焦一次后 UI 层永远不消失；隐藏前把焦点还给视频面，
+      // 下一次方向/OK 先呼出 UI 并聚焦对应控件（见 _onVideoDirection）。
+      if (!EnvUtil.isTV() && (paused || _controlsFocusCount > 0)) {
+        _scheduleHide(const Duration(seconds: 2));
+        return;
+      }
+      if (EnvUtil.isTV() && (_controlsFocusCount > 0 || _progressNode.hasFocus)) _videoNode.requestFocus();
       setState(() => _showControls = false);
     });
   }
@@ -410,7 +528,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 免得遥控对着看不见的按钮操作。
   void _hideControls() {
     _hideTimer?.cancel();
-    if (_controlsFocusCount > 0) _videoNode.requestFocus();
+    if (_controlsFocusCount > 0 || _progressNode.hasFocus) _videoNode.requestFocus();
     setState(() => _showControls = false);
   }
 
@@ -434,6 +552,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       _loading = true;
       _error = null;
       _ended = false;
+      // TV 加载（缓冲）状态 UI 层常显，不消失。
+      if (EnvUtil.isTV()) _showControls = true;
     });
     _pokeControls();
     // 切集/切线路/重试先停旧再解析新地址。旧实现等解析完才停，
@@ -457,10 +577,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       // 解析失败只给人话原因，内部错误（如插件已卸载）不直出；
       // 原始异常进日志方便排查。
       LogUtil.v('影视播放解析失败: $e');
-      setState(() {
-        _loading = false;
-        _error = vodFriendlyError(e);
-      });
+      _setError(vodFriendlyError(e));
     }
   }
 
@@ -484,6 +601,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       setState(() {
         _loading = true;
         _error = null;
+        if (EnvUtil.isTV()) _showControls = true;
       });
     }
     _usingFvp = forceFvp || PlayerKernelUtil.needsFvp(stream.url);
@@ -547,10 +665,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         return;
       }
       LogUtil.v('影视播放启动失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} error=$e ${_streamInfo()}');
-      setState(() {
-        _loading = false;
-        _error = _playbackFriendlyError(e);
-      });
+      _setError(_playbackFriendlyError(e));
     }
   }
 
@@ -636,7 +751,64 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     ]);
   }
 
+  bool get _progressAvailable => !widget.isLive && (_controller?.value.isInitialized ?? false);
+
+  /// TV：UI 层隐藏时第一次按键只呼出 UI 并聚焦对应控件，
+  /// 不执行动作；再次按键（焦点已在控件上）才执行。
+  /// 映射：左/右→进度条（直播无进度条→线路钮，无则播放键），
+  /// 上→顶栏首项（返回），下→播放键，OK→播放键。
+  /// 落焦后下一帧恢复高亮飞移。主题 data 变化只在下一次焦点
+  /// 变化时被 dpad 重新解析，不影响已落焦的高亮位置。
+  void _clearSnapHighlight() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _snapHighlight) setState(() => _snapHighlight = false);
+    });
+  }
+
+  void _showControlsAndFocus(FocusNode? target) {
+    // 焦点在全屏视频面时瞬移落焦，不从大框飞缩到按钮；
+    // 焦点已在控件/面板上时保留正常飞移滑动。
+    final snap = EnvUtil.isTV() && _videoNode.hasFocus;
+    setState(() {
+      _showControls = true;
+      if (snap) _snapHighlight = true;
+    });
+    _scheduleHide();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _stopped || _panelOpen) {
+        if (snap) _clearSnapHighlight();
+        return;
+      }
+      final node = (target != null && target.context != null) ? target : _controlNode('play');
+      if (node.context != null) {
+        node.requestFocus();
+      } else {
+        _videoNode.requestFocus();
+      }
+      if (snap) _clearSnapHighlight();
+    });
+  }
+
+  FocusNode? _hiddenKeyTarget(TraversalDirection? direction) {
+    return switch (direction) {
+      TraversalDirection.left || TraversalDirection.right =>
+        _progressAvailable ? _progressNode : (_servers.length > 1 ? _controlNode('server') : _controlNode('play')),
+      TraversalDirection.up => _controlNode('back'),
+      TraversalDirection.down => _controlNode('play'),
+      null => _controlNode('play'),
+    };
+  }
+
   void _togglePlay() {
+    if (_error != null) {
+      if (EnvUtil.isTV() && _errorNodes.first.context != null) _errorNodes.first.requestFocus();
+      return;
+    }
+    // TV UI 隐藏时 OK 先呼出 UI 并聚焦播放键，不直接暂停/继续。
+    if (EnvUtil.isTV() && !_showControls && !_panelOpen && _error == null && !_ended) {
+      _showControlsAndFocus(_hiddenKeyTarget(null));
+      return;
+    }
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       _pokeControls();
@@ -645,6 +817,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (controller.value.isPlaying) {
       controller.pause();
       _saveHistory();
+      // TV 暂停状态 UI 层一直展示不要消失（见 _syncTvControlsPin）。
     } else {
       controller.play();
     }
@@ -720,7 +893,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   void _setSpeed(double speed) {
     setState(() => _speed = speed);
     _controller?.setPlaybackSpeed(speed);
-    _pokeControls();
+    // TV 倍速毛玻璃弹窗选完即关，焦点回倍速钮；手机/桌面面板保持原行为。
+    if (EnvUtil.isTV() && _panelKind == _PanelKind.speed) {
+      _closePanel();
+    } else {
+      _pokeControls();
+    }
   }
 
   String get _speedLabel => _speed == 1.0 ? S.current.vodSpeed : '${_speed.toStringAsFixed(1)}x';
@@ -748,7 +926,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           playlistId: ctx.playlistId,
           episodeId: episode.id,
           episodeIndex: index,
-          episodeLabel: episode.label,
+          episodeLabel: _episodeDisplayLabel(index),
           positionSec: pos.inSeconds,
           durationSec: dur.inSeconds > 0 ? dur.inSeconds : episode.durationSec,
           title: ctx.title,
@@ -761,20 +939,61 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   // ---- 面板（选集 / 倍速 / 线路各自独立）----
 
+  FocusNode _panelNode(String id) => _panelNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'vod-panel-$id'));
+
   void _openPanel(_PanelKind kind) {
     if (_panelKind == kind) return;
     _hideTimer?.cancel();
+    final snap = EnvUtil.isTV() && _videoNode.hasFocus;
     setState(() {
       _panelKind = kind;
       _showControls = true;
+      if (snap) _snapHighlight = true;
+    });
+    if (snap) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _clearSnapHighlight());
+    }
+    if (!EnvUtil.isTV()) return;
+    // 打开即显式聚焦当前集/当前倍速/当前线路：面板是内嵌浮层，
+    // autofocus 时机不可靠（焦点还在视频面/控制钮上），必须手动落焦。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _panelKind != kind) return;
+      final id = switch (kind) {
+        _PanelKind.episodes => 'ep-$_index',
+        _PanelKind.speed => 'speed-$_speed',
+        _PanelKind.server => 'server-${_serverId ?? (_servers.isNotEmpty ? _servers.first.id : '')}',
+      };
+      var node = _panelNodes[id];
+      if (node == null || node.context == null || !node.canRequestFocus) {
+        node = _panelNodes.entries.where((e) => e.value.context != null && e.value.canRequestFocus).firstOrNull?.value;
+      }
+      node?.requestFocus();
+      // 当前集靠后时把聚焦项滚进面板可视区。
+      final ctx = node?.context;
+      if (ctx != null) {
+        Scrollable.ensureVisible(ctx, alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
+      }
     });
   }
 
   void _closePanel({bool refocus = true}) {
     if (!_panelOpen) return;
+    final kind = _panelKind;
     setState(() => _panelKind = null);
     _pokeControls();
-    if (refocus) _refocusVideo();
+    if (!refocus) return;
+    if (EnvUtil.isTV()) {
+      // 焦点回打开面板的按钮（选集/倍速/线路），无则播放键。
+      final id = switch (kind) {
+        _PanelKind.episodes => 'episodes',
+        _PanelKind.speed => 'speed',
+        _PanelKind.server => 'server',
+        null => 'play',
+      };
+      _showControlsAndFocus(_controlNodes[id] ?? _controlNode('play'));
+    } else {
+      _refocusVideo();
+    }
   }
 
   /// 面板/倒计时按钮拿走焦点后，把遥控焦点还给视频面。
@@ -782,7 +1001,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   void _refocusVideo() {
     if (EnvUtil.isMobile && !EnvUtil.isTV() && MediaQuery.orientationOf(context) == Orientation.portrait) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_stopped && !_panelOpen) _videoNode.requestFocus();
+      if (mounted && !_stopped && !_panelOpen && _error == null) _videoNode.requestFocus();
     });
   }
 
@@ -1104,7 +1323,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       _showToast(S.current.vodEpisodeNumberLocked(number));
       return;
     }
-    _showToast(S.current.vodEpisodeNumber(widget.episodes[index].label));
+    _showToast(_episodeDisplayLabel(index));
     _goToEpisode(index);
   }
 
@@ -1128,7 +1347,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final controller = _controller;
     final value = controller?.value;
     final buffering = value != null && value.isInitialized && value.isPlaying && value.isBuffering;
-    final stage = Stack(
+    final rawStage = Stack(
       fit: StackFit.expand,
       children: [
         // 舞台底色纯黑：加载/出错/黑边时不带主题色。
@@ -1138,9 +1357,14 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             child: AspectRatio(aspectRatio: value.aspectRatio == 0 ? 16 / 9 : value.aspectRatio, child: VideoPlayer(controller)),
           ),
         if (_loading) _buildLoading(form),
+        // TV 中间不放播放图标：缓冲时只显示与直播同款 loading
+        // （居中 AppLoadingIndicator size 56），暂停只留控制层播放键。
+        // 非 TV 保留暂停大图标 / 缓冲转圈。
+        if (form.isTv && buffering && !_loading && _error == null && !_ended)
+          const Center(child: IgnorePointer(child: AppLoadingIndicator(size: 56))),
         // 暂停大图标 / 缓冲转圈：纯视觉不拦截触摸，
         // 暂停/继续走双击与控制条播放键，避免单击误触。
-        if (value != null && value.isInitialized && !_loading && _error == null && !_ended)
+        if (!form.isTv && value != null && value.isInitialized && !_loading && _error == null && !_ended)
           Center(
             child: IgnorePointer(
               child: AnimatedScale(
@@ -1177,7 +1401,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         // 面板打开时排除控制条焦点，焦点只在面板内移动。
         if (_error == null && !_ended)
           ExcludeFocus(
-            excluding: _panelOpen,
+            // UI 隐藏时一并排除焦点：高亮层在根部 Overlay，不随
+            // 控制层淡出，焦点残留在进度条/按钮上会留一个空框。
+            excluding: _panelOpen || (EnvUtil.isTV() && !_showControls),
             child: IgnorePointer(
               ignoring: !_showControls,
               child: TweenAnimationBuilder<double>(
@@ -1194,6 +1420,23 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         if (_panelOpen) _buildPanel(form),
       ],
     );
+    // TV 高亮主题与根部一致，仅 _snapHighlight 那一帧 duration 为零：
+    // UI 隐藏时第一键落焦直接出现在目标控件，不从全屏大框飞缩。
+    final stage = EnvUtil.isTV()
+        ? DpadHighlightTheme(
+            data: DpadHighlight(
+              duration: _snapHighlight ? Duration.zero : const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.all(1),
+              nudgeOffset: 8,
+              effects: [
+                DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16),
+                DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98),
+              ],
+            ),
+            child: rawStage,
+          )
+        : rawStage;
     return PopScope(
       // 面板打开时返回键先关面板；否则返回一按下就停声，
       // 不等页面销毁和返回动画结束。
@@ -1270,14 +1513,28 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 视频面遥控方向键。控制条隐藏时：左右快退/快进（直播切线路）、
-  /// 上下切集，动作同时呼出控制条，不浪费第一下按键；
-  /// 控制条显示时：下键改为进底控制行（按钮遥控可达，顶行由底行
-  /// 上键到达），上键仍是上一集、左右仍是快退/快进且长按连发
-  /// 加速不变，尽量不改既有遥控习惯。确认键始终暂停/继续。
+  /// 视频面遥控方向键。TV 控制条隐藏时第一键只呼出 UI 并落焦，
+  /// 显示时上下移动焦点（上→顶栏首项、下→播放键），不切集；
+  /// 左右快退/快进（直播切线路）。非 TV 保持原有上下切集。
   bool _onVideoDirection(TraversalDirection direction) {
-    if (_panelOpen || _error != null || _ended) return true;
-    if (_showControls && direction == TraversalDirection.down && _bottomFocusOrder.isNotEmpty) {
+    if (_error != null) {
+      // 焦点若还在视频面，方向键先把焦点送进报错层按钮。
+      if (EnvUtil.isTV() && _errorNodes.first.context != null) _errorNodes.first.requestFocus();
+      return true;
+    }
+    if (_panelOpen || _ended) return true;
+    // TV UI 隐藏时方向键先呼出 UI 并聚焦对应控件，不执行动作；
+    // 焦点落到控件后再次按键才执行（进度条左右 seek、按钮移动/确认）。
+    if (EnvUtil.isTV() && !_showControls) {
+      _showControlsAndFocus(_hiddenKeyTarget(direction));
+      return true;
+    }
+    if (EnvUtil.isTV() && (direction == TraversalDirection.up || direction == TraversalDirection.down)) {
+      // TV 上下只移动焦点，不切集。
+      _showControlsAndFocus(_hiddenKeyTarget(direction));
+      return true;
+    }
+    if (!EnvUtil.isTV() && _showControls && direction == TraversalDirection.down && _bottomFocusOrder.isNotEmpty) {
       _bottomFocusOrder.first.requestFocus();
       _pokeControls();
       return true;
@@ -1318,7 +1575,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   /// 加载占位：复古电视横版占位图铺满舞台 + 转圈 + 集名。
   Widget _buildLoading(VodForm form) {
-    final spinnerSize = form.isTv ? 64.0 : 52.0;
+    // TV 与直播同款：纯黑底居中 AppLoadingIndicator size 56，
+    // 不带占位图/文字，位置与直播缓冲 loading 一致。
+    if (form.isTv) {
+      return const Center(child: IgnorePointer(child: AppLoadingIndicator(size: 56)));
+    }
+    final spinnerSize = 52.0;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1338,7 +1600,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
               if (widget.episodes.length > 1) ...[
                 const SizedBox(height: 5),
                 Text(
-                  _episode.label,
+                  _episodeDisplayLabel(_index),
                   style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
                 ),
               ],
@@ -1346,6 +1608,57 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// TV 报错层按钮：显式焦点节点 + 方向键在重试/返回间移动，
+  /// 视觉与 VodChip 一致，焦点由飞移高亮贴边呈现。
+  Widget _errorButton({
+    required int index,
+    required String title,
+    required IconData icon,
+    bool selected = false,
+    required VoidCallback onTap,
+  }) {
+    return AppFocusable(
+      focusNode: _errorNodes[index],
+      focusRadius: 999,
+      tapToSelect: false,
+      semanticLabel: title,
+      onSelect: onTap,
+      onDirection: (direction) => _onErrorDirection(index, direction),
+      builder: (context, state, child) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected
+                ? VodColors.brandRedBright
+                : state.focused
+                ? VodColors.surfaceHigh
+                : VodColors.surface,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: selected || state.focused ? Colors.white : VodColors.textSecondary),
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: TextStyle(
+                  color: selected || state.focused ? Colors.white : VodColors.textSecondary,
+                  fontSize: 17,
+                  height: 1.3,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      child: const SizedBox.shrink(),
     );
   }
 
@@ -1376,18 +1689,31 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                VodChip(
-                  title: S.current.vodRetry,
-                  icon: Icons.refresh,
-                  selected: true,
-                  autofocus: form.usesRemoteFocus,
-                  onTap: () {
-                    _pendingSeek = _controller?.value.position;
-                    _play(serverId: _serverId);
-                  },
-                ),
-                const SizedBox(width: 12),
-                VodChip(title: S.current.vodBack, icon: Icons.arrow_back, onTap: () => Navigator.of(context).maybePop()),
+                if (form.isTv) ...[
+                  _errorButton(
+                    index: 0,
+                    title: S.current.vodRetry,
+                    icon: Icons.refresh,
+                    onTap: () {
+                      _pendingSeek = _controller?.value.position;
+                      _play(serverId: _serverId);
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  _errorButton(index: 1, title: S.current.vodBack, icon: Icons.arrow_back, onTap: () => Navigator.of(context).maybePop()),
+                ] else ...[
+                  VodChip(
+                    title: S.current.vodRetry,
+                    icon: Icons.refresh,
+                    autofocus: form.usesRemoteFocus,
+                    onTap: () {
+                      _pendingSeek = _controller?.value.position;
+                      _play(serverId: _serverId);
+                    },
+                  ),
+                  const SizedBox(width: 12),
+                  VodChip(title: S.current.vodBack, icon: Icons.arrow_back, onTap: () => Navigator.of(context).maybePop()),
+                ],
               ],
             ),
           ],
@@ -1411,7 +1737,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           if (widget.episodes.length > 1) ...[
             const SizedBox(height: 5),
             Text(
-              _episode.label,
+              _episodeDisplayLabel(_index),
               style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
             ),
           ],
@@ -1419,7 +1745,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              VodChip(title: S.current.vodReplay, icon: Icons.replay, selected: true, autofocus: form.usesRemoteFocus, onTap: _replay),
+              VodChip(title: S.current.vodReplay, icon: Icons.replay, autofocus: form.usesRemoteFocus, onTap: _replay),
               if (_nextEpisodeIndex != null) ...[
                 const SizedBox(width: 12),
                 VodChip(
@@ -1556,7 +1882,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    S.current.vodEpisodeNumber(widget.episodes[next].label),
+                    _episodeDisplayLabel(next),
                     style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
                   ),
                 ],
@@ -1585,8 +1911,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   }
 
   /// 控制条按钮的方向键：左右按登记顺序在本行移动，上下在顶/底行
-  /// 之间跳（按序号对齐），顶行再上、底行再下回到视频面
-  /// （恢复左右快进、上下切集）。全程确定性顺序，不靠几何推测。
+  /// 之间跳（按序号对齐），顶行再上、底行再下回到视频面。
+  /// 全程确定性顺序，不靠几何推测。
   bool _onControlDirection({
     required List<FocusNode> row,
     required bool isTop,
@@ -1603,15 +1929,40 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       case TraversalDirection.up:
         if (isTop) {
           _videoNode.requestFocus();
+        } else if (EnvUtil.isTV() && _progressAvailable) {
+          _progressNode.requestFocus();
         } else if (_topFocusOrder.isNotEmpty) {
           _topFocusOrder[index.clamp(0, _topFocusOrder.length - 1)].requestFocus();
         }
       case TraversalDirection.down:
         if (!isTop) {
           _videoNode.requestFocus();
+        } else if (EnvUtil.isTV() && _progressAvailable) {
+          _progressNode.requestFocus();
         } else if (_bottomFocusOrder.isNotEmpty) {
           _bottomFocusOrder[index.clamp(0, _bottomFocusOrder.length - 1)].requestFocus();
         }
+    }
+    return true;
+  }
+
+  /// TV 进度条遥控：左/右 seek（长按连发步进同视频面），
+  /// 上回顶栏、下回底栏播放键，OK 暂停/继续；每次按键重置自动隐藏。
+  bool _onProgressDirection(TraversalDirection direction) {
+    _pokeControls();
+    switch (direction) {
+      case TraversalDirection.left:
+        _remoteSeek(-1);
+      case TraversalDirection.right:
+        _remoteSeek(1);
+      case TraversalDirection.up:
+        if (_topFocusOrder.isNotEmpty) {
+          _topFocusOrder.first.requestFocus();
+        } else {
+          _videoNode.requestFocus();
+        }
+      case TraversalDirection.down:
+        _controlNode('play').requestFocus();
     }
     return true;
   }
@@ -1646,9 +1997,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final fg = enabled ? Colors.white : Colors.white38;
 
     Widget visual(bool focused, bool pressed) {
-      final bg = primary || focused ? VodColors.brandRedBright : Colors.white.withValues(alpha: 0.12);
+      final bg = Colors.white.withValues(alpha: primary ? 0.18 : 0.12);
       return AnimatedScale(
-        scale: pressed ? 0.94 : (focused ? 1.08 : 1.0),
+        scale: pressed ? 0.94 : (focused && !form.usesRemoteFocus ? 1.08 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 160)),
         curve: VodMotion.curve,
         child: AnimatedContainer(
@@ -1660,28 +2011,17 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           decoration: BoxDecoration(
             color: enabled ? bg : bg.withValues(alpha: 0.30),
             borderRadius: BorderRadius.circular(999),
-            boxShadow: focused || primary
-                ? [
-                    BoxShadow(
-                      color: VodColors.brandRedBright.withValues(alpha: focused ? 0.55 : 0.35),
-                      blurRadius: focused ? 22 : 14,
-                    ),
-                  ]
-                : null,
+            boxShadow: focused ? [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.35), blurRadius: 10)] : null,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (icon != null) Icon(icon, size: iconSize, color: fg),
-              if (icon != null && label != null) const SizedBox(width: 7),
-              if (label != null)
-                Text(
-                  label,
+          child: label == null
+              ? Icon(icon, size: iconSize, color: fg)
+              : IconLabel(
+                  icon: icon,
+                  iconSize: iconSize,
+                  gap: 7,
+                  label: label,
                   style: TextStyle(fontSize: form.isTv ? 17 : 14, fontWeight: FontWeight.w700, color: fg),
                 ),
-            ],
-          ),
         ),
       );
     }
@@ -1705,6 +2045,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       enabled: enabled,
       child: AppFocusable(
         focusNode: node,
+        focusRadius: 999,
         enabled: enabled,
         tapToSelect: false,
         semanticLabel: semanticLabel.isEmpty ? null : semanticLabel,
@@ -1753,7 +2094,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   /// 选集与倍速是底栏两个独立按钮，各自打开对应面板。
   Widget _topBar(VodForm form, double t) {
     final pad = form.isPortrait ? 12.0 : form.pagePadding;
-    final subtitle = widget.isLive ? S.current.vodLiveNow : (widget.episodes.length > 1 ? _episode.label : null);
+    final subtitle = widget.isLive ? S.current.vodLiveNow : (widget.episodes.length > 1 ? _episodeDisplayLabel(_index) : null);
     return Positioned(
       left: 0,
       right: 0,
@@ -2064,7 +2405,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
     Widget visual(bool focused, bool pressed) {
       return AnimatedScale(
-        scale: pressed ? 0.97 : (focused ? 1.03 : 1.0),
+        scale: pressed ? 0.97 : (focused && !form.usesRemoteFocus ? 1.03 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 180)),
         curve: VodMotion.curve,
         child: AnimatedContainer(
@@ -2146,6 +2487,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     }
     return AppFocusable(
       autofocus: form.usesRemoteFocus && selected,
+      focusRadius: 16,
       tapToSelect: false,
       semanticLabel: label,
       onSelect: () => _setSpeed(option),
@@ -2155,9 +2497,244 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
+  /// TV 毛玻璃面板条目：与直播线路弹窗同款——选中主题色淡填充 +
+  /// 白字加粗 + 圆形对勾，聚焦白淡填充，飞移高亮贴合 14 圆角。
+  /// 选集传 [solidSelected]：选中主题色不透明填充、白字，不加对勾。
+  Widget _glassPanelItem({
+    required String id,
+    required String label,
+    required bool selected,
+    bool enabled = true,
+    IconData? trailingIcon,
+    VoidCallback? onTap,
+    double? width,
+    bool solidSelected = false,
+    double height = 64,
+    double radius = 14,
+  }) {
+    final node = _panelNode(id);
+    return SizedBox(
+      width: width,
+      child: AppFocusable(
+        focusNode: node,
+        focusRadius: radius,
+        // 聚焦放大 1.06 后卡片四边各外扩约 3%，全局高亮外扩 1
+        // 会切进卡内（左/上露边、圆角不一致）；按放大后尺寸给
+        // 外扩量与同心圆角，焦点框均匀包住条目/胶囊按钮。
+        highlight: DpadHighlight(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.symmetric(horizontal: (width ?? 380) * 0.03 + 1, vertical: height * 0.03 + 1),
+          nudgeOffset: 8,
+          effects: [
+            DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16, borderRadius: radius * 1.06 + 2),
+            DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98, borderRadius: radius * 1.06 + 2),
+          ],
+        ),
+        enabled: enabled,
+        tapToSelect: false,
+        semanticLabel: label,
+        onSelect: enabled ? onTap : null,
+        builder: (context, state, child) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? onTap : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: selected
+                  ? (solidSelected ? AppTheme.accent : AppTheme.accent.withValues(alpha: 0.16))
+                  : Colors.white.withValues(alpha: state.focused ? 0.10 : 0.05),
+              borderRadius: BorderRadius.circular(radius),
+            ),
+            child: Row(
+              mainAxisAlignment: width == null ? MainAxisAlignment.start : MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: !enabled
+                          ? Colors.white38
+                          : selected || state.focused
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.78),
+                      fontSize: 17,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (trailingIcon != null) ...[
+                  const SizedBox(width: 8),
+                  Icon(trailingIcon, size: 18, color: Colors.white38),
+                ] else if (selected && !solidSelected) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
+                    child: const Icon(Icons.check, color: Colors.white, size: 15),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        child: const SizedBox.shrink(),
+      ),
+    );
+  }
+
+  double _episodeItemWidth(String label) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    return (painter.width + 56).clamp(96.0, 300.0);
+  }
+
+  /// TV 选集/倍速/线路毛玻璃弹窗：锚定右下、控制条上方，
+  /// 与直播线路弹窗同一套 LiveGlassPanel + LiveGlassTitle 样式；
+  /// DpadRegion 圈定焦点，打开时已显式聚焦当前项（见 _openPanel）。
+  Widget _buildTvGlassPanel(VodForm form) {
+    final size = MediaQuery.sizeOf(context);
+    final title = switch (_panelKind) {
+      _PanelKind.speed => S.current.vodSpeed,
+      _PanelKind.server => S.current.vodPlaybackLine,
+      _ => S.current.vodEpisodesCount(widget.episodes.length),
+    };
+    final width = _panelKind == _PanelKind.episodes ? 680.0 : 420.0;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _closePanel,
+            child: Container(color: Colors.black.withValues(alpha: 0.25)),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 48, bottom: 216),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              builder: (context, t, child) => Opacity(
+                opacity: t,
+                child: Transform.translate(offset: Offset(0, 16 * (1 - t)), child: child),
+              ),
+              child: SizedBox(
+                width: width,
+                child: LiveGlassPanel(
+                  radius: 28,
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LiveGlassTitle(title, fontSize: 19),
+                        const SizedBox(height: 14),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: (size.height - 380).clamp(160.0, double.infinity)),
+                          child: DpadRegion(
+                            debugLabel: 'vod-panel',
+                            verticalEdge: DpadEdgeBehavior.stop,
+                            horizontalEdge: DpadEdgeBehavior.stop,
+                            child: SingleChildScrollView(
+                              controller: _panelScrollController,
+                              child: switch (_panelKind) {
+                                // 倍速只是三选一，做胶囊按钮横排，不用列表样式。
+                                _PanelKind.speed => Row(
+                                  children: [
+                                    for (var i = 0; i < _speedOptions.length; i++) ...[
+                                      if (i > 0) const SizedBox(width: 12),
+                                      Expanded(
+                                        child: _glassPanelItem(
+                                          id: 'speed-${_speedOptions[i]}',
+                                          label: '${_speedOptions[i].toStringAsFixed(1)}x',
+                                          selected: _speed == _speedOptions[i],
+                                          width: 112,
+                                          height: 52,
+                                          radius: 999,
+                                          solidSelected: true,
+                                          onTap: () => _setSpeed(_speedOptions[i]),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                _PanelKind.server =>
+                                  _servers.length > 1
+                                      ? Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            for (var i = 0; i < _servers.length; i++)
+                                              Padding(
+                                                padding: const EdgeInsets.only(bottom: 8),
+                                                child: _glassPanelItem(
+                                                  id: 'server-${_servers[i].id}',
+                                                  label: _servers[i].label.isEmpty ? S.current.lineIndex(i + 1) : _servers[i].label,
+                                                  selected: _serverId == null ? i == 0 : _servers[i].id == _serverId,
+                                                  onTap: () => _switchServerTo(_servers[i].id),
+                                                ),
+                                              ),
+                                          ],
+                                        )
+                                      : Padding(
+                                          padding: const EdgeInsets.only(bottom: 8),
+                                          child: Text(S.current.vodNoLineToSwitch, style: const TextStyle(color: Colors.white54)),
+                                        ),
+                                _ => Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    for (var i = 0; i < widget.episodes.length; i++)
+                                      _glassPanelItem(
+                                        id: 'ep-$i',
+                                        label: _episodeDisplayLabel(i),
+                                        selected: i == _index,
+                                        enabled: !widget.episodes[i].locked,
+                                        trailingIcon: widget.episodes[i].locked ? Icons.lock_outline : null,
+                                        width: _episodeItemWidth(_episodeDisplayLabel(i)),
+                                        solidSelected: true,
+                                        onTap: i == _index ? _closePanel : () => _goToEpisode(i),
+                                      ),
+                                  ],
+                                ),
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// 独立面板：选集/倍速/线路各开各的，只显示对应内容。
   /// 竖屏底部抽屉，横屏/TV 右侧栏；播放不中断，返回键先关面板。
   Widget _buildPanel(VodForm form) {
+    // TV 走直播同款毛玻璃弹窗；手机/桌面保持原面板不变。
+    if (EnvUtil.isTV()) return _buildTvGlassPanel(form);
     final content = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
@@ -2236,7 +2813,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     choices: [
                       for (var index = 0; index < widget.episodes.length; index++)
                         VodEpisodeChoice(
-                          label: widget.episodes[index].label,
+                          label: _episodeDisplayLabel(index),
                           current: index == _index,
                           locked: widget.episodes[index].locked,
                           autofocus: form.usesRemoteFocus && index == _index,
@@ -2308,27 +2885,29 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         for (final range in value.buffered)
           ((range.start.inMilliseconds / durationMs).clamp(0.0, 1.0), (range.end.inMilliseconds / durationMs).clamp(0.0, 1.0)),
     ];
-    return LayoutBuilder(
+    Widget buildSlider({bool focused = false}) => LayoutBuilder(
       builder: (context, constraints) {
         final bubbleLeft = (fraction * constraints.maxWidth - 36).clamp(0.0, (constraints.maxWidth - 72).clamp(0.0, double.infinity));
         return Stack(
           clipBehavior: Clip.none,
           children: [
             TweenAnimationBuilder<double>(
-              tween: Tween(end: _scrubbing ? 1 : 0),
+              tween: Tween(end: (_scrubbing || focused) ? 1 : 0),
               duration: VodMotion.duration(context, VodMotion.fast),
               curve: VodMotion.curve,
               builder: (context, t, child) => SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 3.5 + 2 * t,
-                  thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6 + 4 * t),
-                  overlayShape: RoundSliderOverlayShape(overlayRadius: 14 + 6 * t),
+                  // TV 聚焦只落在圆点：圆点放大，overlay 微光晕开，
+                  // 不给整条进度条画框。
+                  thumbShape: _GlowThumbShape(enabledThumbRadius: 6 + 9 * t, glow: t),
+                  overlayShape: RoundSliderOverlayShape(overlayRadius: 14 + 10 * t),
                   trackShape: _BufferedSliderTrackShape(buffered),
                 ),
                 child: child!,
               ),
-              // 进度条不接遥控焦点：安卓 TV 快退/快进走视频面左右键，
-              // 焦点只在控制条按钮间移动，顺序可预期。触摸拖动不受影响。
+              // Slider 本体不接焦点（TV 焦点在外层 AppFocusable 上，
+              // 左右 seek 由 _onProgressDirection 处理）；触摸拖动不受影响。
               child: Focus(
                 canRequestFocus: false,
                 skipTraversal: true,
@@ -2336,7 +2915,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                   value: fraction,
                   activeColor: VodColors.brandRedBright,
                   thumbColor: Colors.white,
-                  overlayColor: WidgetStatePropertyAll(VodColors.brandRedBright.withValues(alpha: 0.18)),
+                  overlayColor: WidgetStatePropertyAll(VodColors.brandRedBright.withValues(alpha: focused ? 0.35 : 0.18)),
                   inactiveColor: Colors.white24,
                   onChangeStart: (ratio) {
                     setState(() {
@@ -2389,6 +2968,26 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         );
       },
     );
+    if (!EnvUtil.isTV()) return buildSlider();
+    // TV 进度条可聚焦但弱化呈现：不要整条焦点框/底色/微光，
+    // 焦点只落在圆点上（圆点放大+微光，见 _GlowThumbShape）；
+    // 左/右 seek、上/下回顶/底栏、OK 暂停/继续。
+    return AppFocusable(
+      focusNode: _progressNode,
+      focusScale: false,
+      focusGlow: false,
+      highlight: DpadHighlight.none,
+      tapToSelect: false,
+      semanticLabel: '${_formatDuration(value.position)} / ${_formatDuration(value.duration)}',
+      onSelect: _togglePlay,
+      onFocusChange: _onControlFocusChange,
+      onDirection: _onProgressDirection,
+      builder: (context, state, child) => SizedBox(
+        height: 48,
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: buildSlider(focused: state.focused)),
+      ),
+      child: const SizedBox.shrink(),
+    );
   }
 
   /// 横屏/TV 控制层：顶栏同竖屏（字号放大）；底栏整行进度条，
@@ -2423,16 +3022,6 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                     _liveBadge(form),
                   ],
                   const Spacer(),
-                  // 桌面与 TV 共用大屏形态，但遥控操作提示只给安卓 TV，
-                  // 桌面键鼠不显示 TV 提示语。
-                  if (EnvUtil.isTV())
-                    Padding(
-                      padding: const EdgeInsets.only(right: 18),
-                      child: Text(
-                        widget.isLive ? S.current.vodLiveKeyHints : S.current.vodVodKeyHints,
-                        style: const TextStyle(fontSize: 15, color: Colors.white54),
-                      ),
-                    ),
                   if (!widget.isLive && widget.episodes.length > 1) ...[_episodesButton(form), SizedBox(width: gap)],
                   if (!widget.isLive) _speedButton(form),
                   if (_showNextEpisodeButton) ...[SizedBox(width: gap), _nextEpisodeButton(form)],
@@ -2445,6 +3034,53 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 进度条圆点：TV 聚焦/拖动时圆点放大并带一圈微光，
+/// 焦点只落在圆点上，不给整条进度条画框。
+class _GlowThumbShape extends RoundSliderThumbShape {
+  final double glow;
+  const _GlowThumbShape({required super.enabledThumbRadius, required this.glow});
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    if (glow > 0) {
+      context.canvas.drawCircle(
+        center,
+        enabledThumbRadius + 10 * glow,
+        Paint()
+          ..color = VodColors.brandRedBright.withValues(alpha: 0.35 * glow)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 8 * glow),
+      );
+    }
+    super.paint(
+      context,
+      center,
+      activationAnimation: activationAnimation,
+      enableAnimation: enableAnimation,
+      isDiscrete: isDiscrete,
+      labelPainter: labelPainter,
+      parentBox: parentBox,
+      sliderTheme: sliderTheme,
+      textDirection: textDirection,
+      value: value,
+      textScaleFactor: textScaleFactor,
+      sizeWithOverflow: sizeWithOverflow,
     );
   }
 }

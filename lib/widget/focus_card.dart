@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
 import '../entity/sub_scribe_model.dart';
 import '../util/app_theme.dart';
 import '../util/env_util.dart';
 import '../generated/l10n.dart';
 import '../setting/setting_pane_style.dart';
+import '../util/subscription_add_util.dart';
+import 'app_focusable.dart';
 
 class FocusCard extends StatefulWidget {
   final SubScribeModel model;
@@ -42,21 +43,7 @@ class _FocusCardState extends State<FocusCard> {
     }
   }
 
-  String _calcLinkName() {
-    if (widget.model.link == 'default') {
-      return S.current.defaultText;
-    }
-    if (widget.model.link!.contains('?')) {
-      final tl = Uri.parse(widget.model.link!).queryParameters['tl'];
-      if (tl != null) {
-        return tl;
-      }
-    }
-    if (widget.model.local == true) {
-      return p.basename(widget.model.link ?? '');
-    }
-    return widget.model.link!.split('?').first.split('/').last.toString();
-  }
+  String _calcLinkName() => SubscriptionAddUtil.displayName(widget.model);
 
   /// 卡片按钮统一样式：文字跟随当前主题色（与设置页一致，不固定
   /// 任何颜色）；紧凑时收内边距，三个按钮在窄卡片里也排得下。
@@ -72,6 +59,13 @@ class _FocusCardState extends State<FocusCard> {
       // 使用中切换时 Material 内部 AnimatedDefaultTextStyle 插值会因
       // inherit 不一致报错。派生样式 inherit 两端一致且保留主题字体。
       textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500),
+    ).copyWith(
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused) || states.contains(WidgetState.hovered)
+            ? AppTheme.accent.withValues(alpha: 0.16)
+            : Colors.transparent,
+      ),
+      shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(13)))),
     );
   }
 
@@ -121,69 +115,14 @@ class _FocusCardState extends State<FocusCard> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Spacer(),
-              if (widget.model.link != 'default' && widget.model.local != true)
+              // 编辑挪到手机协助网页端，TV 卡片不再显示编辑按钮；非 TV 保留。
+              if (!EnvUtil.isTV() && widget.model.link != 'default' && widget.model.local != true)
                 TextButton(
                   style: _buttonStyle(),
                   onPressed: () async {
-                    final sureNode = FocusNode();
                     final newLink = await showDialog<String>(
                       context: context,
-                      builder: (context) {
-                        final controller = TextEditingController(text: widget.model.link);
-                        return AlertDialog(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          backgroundColor: const Color(0xFF1F242D),
-                          title: Text(S.current.edit, style: const TextStyle(color: Colors.white, fontSize: 20)),
-                          content: SingleChildScrollView(
-                            child: TextField(
-                              autofocus: true,
-                              cursorColor: AppTheme.accent,
-                              controller: controller,
-                              maxLines: null,
-                              textInputAction: TextInputAction.done,
-                              style: const TextStyle(color: Colors.white),
-                              scrollPadding: const EdgeInsets.only(bottom: 200),
-                              decoration: InputDecoration(
-                                hintText: S.current.addFiledHintText,
-                                hintStyle: const TextStyle(color: Colors.white70),
-                                enabledBorder: OutlineInputBorder(
-                                  borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.35)),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderSide: BorderSide(color: AppTheme.accent),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              onSubmitted: (value) {
-                                sureNode.requestFocus();
-                              },
-                              onEditingComplete: () {
-                                sureNode.requestFocus();
-                              },
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              style: _buttonStyle(),
-                              autofocus: false,
-                              onPressed: () {
-                                Navigator.pop(context);
-                              },
-                              child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 14)),
-                            ),
-                            TextButton(
-                              style: _buttonStyle(),
-                              autofocus: false,
-                              focusNode: sureNode,
-                              onPressed: () {
-                                Navigator.pop(context, controller.text.trim());
-                              },
-                              child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 14)),
-                            ),
-                          ],
-                        );
-                      },
+                      builder: (context) => _EditLinkDialog(link: widget.model.link ?? ''),
                     );
                     if (newLink != null && newLink.isNotEmpty) {
                       widget.onEdit?.call(newLink);
@@ -192,10 +131,10 @@ class _FocusCardState extends State<FocusCard> {
                   child: Text(S.current.edit),
                 ),
               if (!widget.active && widget.model.link != 'default')
-                TextButton(
-                  style: _buttonStyle(),
+                TvFocusEffect(
+                  focusRadius: 13,
                   onFocusChange: _onFocusChange,
-                  onPressed: () async {
+                  onSelect: () async {
                     final isDelete = await showDialog(
                       context: context,
                       builder: (context) {
@@ -204,20 +143,29 @@ class _FocusCardState extends State<FocusCard> {
                           backgroundColor: const Color(0xFF1F242D),
                           content: Text(S.current.dialogDeleteContent, style: const TextStyle(color: Colors.white, fontSize: 20)),
                           actions: [
-                            TextButton(
-                              style: _buttonStyle(),
+                            TvFocusEffect(
+                              focusRadius: 13,
                               autofocus: EnvUtil.isTV(),
-                              onPressed: () {
-                                Navigator.pop(context, false);
-                              },
-                              child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 17)),
+                              onSelect: () => Navigator.pop(context, false),
+                              child: TextButton(
+                                style: _buttonStyle(),
+                                autofocus: EnvUtil.isTV(),
+                                onPressed: () {
+                                  Navigator.pop(context, false);
+                                },
+                                child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 17)),
+                              ),
                             ),
-                            TextButton(
-                              style: _buttonStyle(),
-                              onPressed: () {
-                                Navigator.pop(context, true);
-                              },
-                              child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 17)),
+                            TvFocusEffect(
+                              focusRadius: 13,
+                              onSelect: () => Navigator.pop(context, true),
+                              child: TextButton(
+                                style: _buttonStyle(),
+                                onPressed: () {
+                                  Navigator.pop(context, true);
+                                },
+                                child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 17)),
+                              ),
                             ),
                           ],
                         );
@@ -227,19 +175,174 @@ class _FocusCardState extends State<FocusCard> {
                       widget.onDelete?.call();
                     }
                   },
-                  child: Text(S.current.delete),
+                  child: TextButton(
+                    style: _buttonStyle(),
+                    onFocusChange: _onFocusChange,
+                    onPressed: () async {
+                      final isDelete = await showDialog(
+                        context: context,
+                        builder: (context) {
+                          return AlertDialog(
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            backgroundColor: const Color(0xFF1F242D),
+                            content: Text(S.current.dialogDeleteContent, style: const TextStyle(color: Colors.white, fontSize: 20)),
+                            actions: [
+                              TvFocusEffect(
+                                focusRadius: 13,
+                                autofocus: EnvUtil.isTV(),
+                                onSelect: () => Navigator.pop(context, false),
+                                child: TextButton(
+                                  style: _buttonStyle(),
+                                  autofocus: EnvUtil.isTV(),
+                                  onPressed: () {
+                                    Navigator.pop(context, false);
+                                  },
+                                  child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 17)),
+                                ),
+                              ),
+                              TvFocusEffect(
+                                focusRadius: 13,
+                                onSelect: () => Navigator.pop(context, true),
+                                child: TextButton(
+                                  style: _buttonStyle(),
+                                  onPressed: () {
+                                    Navigator.pop(context, true);
+                                  },
+                                  child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 17)),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                      if (isDelete == true) {
+                        widget.onDelete?.call();
+                      }
+                    },
+                    child: Text(S.current.delete),
+                  ),
                 ),
-              TextButton(
-                // 使用中是当前选中态：主题色加粗，与普通按钮区分。
-                style: _buttonStyle(emphasized: widget.active),
+              TvFocusEffect(
+                focusRadius: 13,
                 onFocusChange: _onFocusChange,
-                onPressed: !widget.active ? widget.onUse : () {},
-                child: Text(widget.active ? S.current.inUse : S.current.setDefault),
+                onSelect: !widget.active ? widget.onUse : () {},
+                child: TextButton(
+                  // 使用中是当前选中态：主题色加粗，与普通按钮区分。
+                  style: _buttonStyle(emphasized: widget.active),
+                  onFocusChange: _onFocusChange,
+                  onPressed: !widget.active ? widget.onUse : () {},
+                  child: Text(widget.active ? S.current.inUse : S.current.setDefault),
+                ),
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 编辑订阅链接弹窗：主体 + query 参数逐个输入框，保存时重新拼接。
+class _EditLinkDialog extends StatefulWidget {
+  final String link;
+  const _EditLinkDialog({required this.link});
+
+  @override
+  State<_EditLinkDialog> createState() => _EditLinkDialogState();
+}
+
+class _EditLinkDialogState extends State<_EditLinkDialog> {
+  late final SubscriptionLinkParts _parts = SubscriptionAddUtil.splitLink(widget.link);
+  late final TextEditingController _baseController = TextEditingController(text: _parts.base);
+  late final TextEditingController _tlController = TextEditingController(
+    text: _parts.rawParams.where((e) => e.key == 'tl').firstOrNull?.value ?? '',
+  );
+  late final TextEditingController _uaController = TextEditingController(
+    text: _parts.rawParams.where((e) => e.key == 'ua').firstOrNull?.value ?? '',
+  );
+
+  @override
+  void dispose() {
+    _baseController.dispose();
+    _tlController.dispose();
+    _uaController.dispose();
+    super.dispose();
+  }
+
+  /// 主体与 tl/ua 可改，其余参数原文保留拼接。
+  String _joined() => SubscriptionAddUtil.withTlUa(widget.link, tl: _tlController.text, ua: _uaController.text, base: _baseController.text);
+
+  Widget _field({required String label, required TextEditingController controller, bool autofocus = false, bool readOnly = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: TextField(
+        autofocus: autofocus,
+        readOnly: readOnly,
+        cursorColor: AppTheme.accent,
+        controller: controller,
+        maxLines: null,
+        style: const TextStyle(color: Colors.white),
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.white70),
+          hintText: S.current.addFiledHintText,
+          hintStyle: const TextStyle(color: Colors.white38),
+          enabledBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.35)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: AppTheme.accent),
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      backgroundColor: const Color(0xFF1F242D),
+      title: Text(S.current.edit, style: const TextStyle(color: Colors.white, fontSize: 20)),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _field(label: S.current.editLinkBase, controller: _baseController, autofocus: true),
+              _field(label: 'tl（订阅名称）', controller: _tlController),
+              _field(label: 'ua（User-Agent）', controller: _uaController),
+              // 已有其他参数逐个只读展示，不遗漏、不可改。
+              for (final param in _parts.rawParams)
+                if (param.key != 'tl' && param.key != 'ua')
+                  _field(
+                    label: '${param.key}（只读）',
+                    controller: TextEditingController(text: param.value),
+                    readOnly: true,
+                  ),
+              if (_parts.fragment.isNotEmpty)
+                _field(
+                  label: '#fragment（只读）',
+                  controller: TextEditingController(text: _parts.fragment),
+                  readOnly: true,
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 14)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _joined()),
+          child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 14)),
+        ),
+      ],
     );
   }
 }

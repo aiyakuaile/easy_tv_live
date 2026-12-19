@@ -1,7 +1,6 @@
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
-import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/widget/app_focusable.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
 import 'package:easy_tv_live/widget/live_glass.dart';
@@ -260,12 +259,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _LiveBarButton(
-                      icon: Icons.list_alt,
-                      label: S.current.tipChannelList,
-                      primary: true,
-                      onTap: () => _pushChannelDrawer(context),
-                    ),
+                    _LiveBarButton(icon: Icons.list_alt, label: S.current.tipChannelList, onTap: () => _pushChannelDrawer(context)),
                     const SizedBox(width: 8),
                     _LiveBarButton(icon: Icons.alt_route, label: S.current.vodLine, onTap: () => widget.changeChannelSources?.call()),
                     const SizedBox(width: 8),
@@ -311,14 +305,12 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
   }
 }
 
-/// 底部毛玻璃按钮栏的胶囊按钮：icon + 文字，主按钮主题色实底，
-/// 其余深色淡底；桌面悬停只放大上移，无边框无微光。
+/// 底部毛玻璃按钮栏的胶囊按钮：icon + 文字，深色淡底；桌面悬停只放大上移，无边框无微光。
 class _LiveBarButton extends StatelessWidget {
   final IconData icon;
   final String label;
-  final bool primary;
   final VoidCallback onTap;
-  const _LiveBarButton({required this.icon, required this.label, this.primary = false, required this.onTap});
+  const _LiveBarButton({required this.icon, required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -326,18 +318,24 @@ class _LiveBarButton extends StatelessWidget {
       message: label,
       child: AppFocusable(
         onSelect: onTap,
+        // 按钮栏按钮实际圆角 16（非全胶囊），焦点框同圆角。
+        focusRadius: 16,
         builder: (context, state, child) {
           final hovered = state.focused;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(0, hovered && !state.pressed ? -2 : 0, 0)
-              ..scaleByDouble(state.pressed ? 0.96 : (hovered ? 1.04 : 1.0), state.pressed ? 0.96 : (hovered ? 1.04 : 1.0), 1, 1),
+            transform: Matrix4.translationValues(0, hovered && !state.pressed && !EnvUtil.isTV() ? -2 : 0, 0)
+              ..scaleByDouble(
+                state.pressed ? 0.96 : (hovered && !EnvUtil.isTV() ? 1.04 : 1.0),
+                state.pressed ? 0.96 : (hovered && !EnvUtil.isTV() ? 1.04 : 1.0),
+                1,
+                1,
+              ),
             transformAlignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             decoration: BoxDecoration(
-              gradient: primary ? LinearGradient(colors: [AppTheme.bright, AppTheme.deep]) : null,
-              color: primary ? null : Colors.white.withValues(alpha: hovered ? 0.14 : 0.08),
+              color: Colors.white.withValues(alpha: hovered ? 0.14 : 0.08),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(

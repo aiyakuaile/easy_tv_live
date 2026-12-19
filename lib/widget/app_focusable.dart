@@ -5,7 +5,13 @@ import '../util/env_util.dart';
 
 /// 全仓统一的可交互外壳：焦点语言只给安卓 TV。
 ///
-/// - TV：原样走 [DpadFocusable]（遥控焦点、聚焦预览、区域记忆）。
+/// - TV：走 [DpadFocusable]（遥控焦点、聚焦预览、区域记忆），聚焦统一
+///   带 dpad 放大效果（主题 [DpadScaleEffect]）。注意 dpad 的 builder
+///   与 effects 互斥：传 builder 时主题效果被整体丢弃、飞移高亮也按
+///   未缩放矩形画，所以这里不把 builder 交给 dpad，而是自己跟踪聚焦态
+///   喂给 builder、把主题放大效果交给 dpad——组件放大与高亮框同源，
+///   高亮跟随放大后尺寸贴边，不内缩。builder 内的按下缩放由效果的
+///   pressedScale 统一承担，builder 收到的 pressed 在 TV 恒为 false。
 /// - 手机/桌面：不占焦点、不做聚焦预览、不保留键盘焦点样式。
 ///   桌面靠鼠标悬停（builder 的 `state.focused` 在非 TV 表示悬停中）
 ///   + 点击，手机靠触摸点按；按下态 `state.pressed` 两端一致。
@@ -33,6 +39,20 @@ class AppFocusable extends StatefulWidget {
   final bool excludeChildFocus;
   final bool tapToSelect;
 
+  /// TV 聚焦是否带 dpad 放大效果。整行宽的控件（如进度条）放大
+  /// 会溢出，传 false 只去掉放大、保留微光与高亮；其余默认放大。
+  final bool focusScale;
+
+  /// TV 聚焦是否带整件微光。进度条等只想让局部（圆点）发光的
+  /// 控件传 false，避免整行宽的微光框。
+  final bool focusGlow;
+
+  /// 组件自身形状圆角（胶囊/圆形传 999）。微光效果的外层容器是
+  /// dpad 高亮形状探测命中的第一个轮廓，固定 14 会让胶囊按钮的
+  /// 焦点框变成小圆角矩形、不贴合按钮形状；传了就让微光容器
+  /// 与按钮同圆角，高亮随之贴合。
+  final double? focusRadius;
+
   const AppFocusable({
     super.key,
     required this.child,
@@ -56,6 +76,9 @@ class AppFocusable extends StatefulWidget {
     this.scrollAlignment,
     this.excludeChildFocus = true,
     this.tapToSelect = true,
+    this.focusScale = true,
+    this.focusGlow = true,
+    this.focusRadius,
   }) : assert(effects == null || builder == null, 'Provide either effects or builder, not both.');
 
   @override
@@ -65,6 +88,10 @@ class AppFocusable extends StatefulWidget {
 class _AppFocusableState extends State<AppFocusable> {
   bool _hovered = false;
   bool _pressed = false;
+
+  /// TV builder 的聚焦态：由 onFocusChange 跟踪后喂回 builder，
+  /// builder 本身不交给 dpad（见类注释）。
+  bool _tvFocused = false;
 
   void _setHovered(bool value) {
     if (_hovered != value && mounted) setState(() => _hovered = value);
@@ -77,12 +104,41 @@ class _AppFocusableState extends State<AppFocusable> {
   @override
   Widget build(BuildContext context) {
     if (EnvUtil.isTV()) {
+      // builder 组件：内容由 builder 按跟踪到的聚焦态自绘，放大效果
+      // 走 dpad effects（主题默认 1.04），高亮按放大后矩形贴边。
+      // 显式传 effects 的（如视频面空效果）原样尊重，不叠加放大。
+      final useBuilder = widget.builder != null;
+      var themeEffects = DpadTheme.of(context).effects.where((e) {
+        if (!widget.focusScale && e is DpadScaleEffect) return false;
+        if (!widget.focusGlow && e is DpadGlowEffect) return false;
+        return true;
+      }).toList();
+      if (widget.focusRadius != null) {
+        themeEffects = themeEffects
+            .map(
+              (e) => e is DpadGlowEffect
+                  ? DpadGlowEffect(
+                      color: e.color,
+                      blurRadius: e.blurRadius,
+                      spreadRadius: e.spreadRadius,
+                      opacity: e.opacity,
+                      borderRadius: BorderRadius.circular(widget.focusRadius!),
+                      duration: e.duration,
+                    )
+                  : e,
+            )
+            .toList();
+      }
       return DpadFocusable(
-        effects: widget.effects,
-        builder: widget.builder,
+        effects: useBuilder ? themeEffects : widget.effects,
         onSelect: widget.onSelect,
         onLongSelect: widget.onLongSelect,
-        onFocusChange: widget.onFocusChange,
+        onFocusChange: (focused) {
+          if (useBuilder && _tvFocused != focused && mounted) {
+            setState(() => _tvFocused = focused);
+          }
+          widget.onFocusChange?.call(focused);
+        },
         onDirection: widget.onDirection,
         autofocus: widget.autofocus,
         enabled: widget.enabled,
@@ -98,7 +154,7 @@ class _AppFocusableState extends State<AppFocusable> {
         scrollAlignment: widget.scrollAlignment,
         excludeChildFocus: widget.excludeChildFocus,
         tapToSelect: widget.tapToSelect,
-        child: widget.child,
+        child: useBuilder ? widget.builder!(context, DpadFocusState(focused: _tvFocused, pressed: false), widget.child) : widget.child,
       );
     }
 
@@ -145,6 +201,64 @@ class _AppFocusableState extends State<AppFocusable> {
         onPointerCancel: (_) => _setPressed(false),
         child: content,
       ),
+    );
+  }
+}
+
+/// Material 按钮（TextButton/IconButton/SwitchListTile 等）的 TV
+/// 聚焦包装：这类按钮自带焦点节点，不走 dpad，聚焦只有 Material
+/// 底色、没有微光+放大，飞移高亮也跟不过来。TV 时外层接管焦点
+/// （内层按钮排除焦点、点按仍走内层），确认键走 [onSelect]，
+/// 与全仓 AppFocusable 同款微光+放大；非 TV 原样透传，桌面悬停/
+/// 手机触摸行为不变。
+class TvFocusEffect extends StatelessWidget {
+  final VoidCallback? onSelect;
+  final bool autofocus;
+  final ValueChanged<bool>? onFocusChange;
+  final String? semanticLabel;
+
+  /// 内层按钮自身形状圆角（胶囊/圆形传 999），透传给
+  /// [AppFocusable.focusRadius] 让焦点框贴合按钮形状；
+  /// 不传则微光容器固定 14 圆角会被高亮形状探测先命中，
+  /// 胶囊/圆形按钮的焦点框变成小圆角矩形。
+  final double? focusRadius;
+
+  /// 整行宽控件（如源设置开关行）放大 1.06 会溢出弹窗，传 false
+  /// 只去放大、保留微光与高亮框。
+  final bool focusScale;
+
+  /// 自定义高亮（整行宽控件弱化 spotlight 淡填充时用）。
+  final DpadHighlight? highlight;
+  final Widget child;
+
+  const TvFocusEffect({
+    super.key,
+    required this.onSelect,
+    required this.child,
+    this.autofocus = false,
+    this.onFocusChange,
+    this.semanticLabel,
+    this.focusRadius,
+    this.focusScale = true,
+    this.highlight,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!EnvUtil.isTV()) return child;
+    return AppFocusable(
+      autofocus: autofocus,
+      focusRadius: focusRadius,
+      focusScale: focusScale,
+      highlight: highlight,
+      enabled: onSelect != null,
+      onSelect: onSelect,
+      onFocusChange: onFocusChange,
+      semanticLabel: semanticLabel,
+      // 点按走内层 Material 按钮，避免一次点击触发两次。
+      tapToSelect: false,
+      builder: (context, state, child) => child,
+      child: child,
     );
   }
 }

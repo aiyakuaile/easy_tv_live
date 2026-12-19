@@ -1,6 +1,4 @@
 import 'package:easy_tv_live/setting/reward_page.dart';
-import 'package:easy_tv_live/util/env_util.dart';
-import 'package:easy_tv_live/util/http_util.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
@@ -19,7 +17,7 @@ class TvAppreciatePage extends StatefulWidget {
 }
 
 class _TvAppreciatePageState extends State<TvAppreciatePage> {
-  String rewardText = '';
+  String rewardText = RewardTextCache.cached ?? '';
 
   @override
   void initState() {
@@ -28,11 +26,9 @@ class _TvAppreciatePageState extends State<TvAppreciatePage> {
   }
 
   Future<void> _loadReward() async {
-    final res = await HttpUtil().getRequest(EnvUtil.rewardLink(), isShowLoading: false);
-    if (mounted && res != null && res != '') {
-      setState(() {
-        rewardText = res.toString();
-      });
+    final text = await RewardTextCache.load();
+    if (mounted && text != null && text != rewardText) {
+      setState(() => rewardText = text);
     }
   }
 

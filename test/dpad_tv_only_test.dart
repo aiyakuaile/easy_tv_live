@@ -1,4 +1,5 @@
 import 'package:dpad/dpad.dart';
+import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/widget/app_focusable.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -61,6 +62,108 @@ void main() {
     await tester.pump();
     expect(tapped, ['B']);
     expect(focusChanges, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV builder 组件也带 dpad 放大效果', (tester) async {
+    EnvUtil.debugDetectedTV = true;
+    addTearDown(() => EnvUtil.debugDetectedTV = false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Dpad(
+          theme: const DpadThemeData(effects: [DpadScaleEffect(scale: 1.06, pressedScale: 0.99)]),
+          child: Scaffold(
+            body: AppFocusable(
+              autofocus: true,
+              onSelect: () {},
+              builder: (context, state, child) => Container(
+                width: 120,
+                height: 48,
+                color: state.focused ? Colors.red : Colors.grey,
+                child: const Center(child: Text('Play')),
+              ),
+              child: const SizedBox(width: 120, height: 48),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // builder 收到聚焦态自绘（红色），同时 dpad effects 放大生效。
+    final container = tester.widget<Container>(find.ancestor(of: find.text('Play'), matching: find.byType(Container)).first);
+    expect(container.color, Colors.red);
+    final scales = tester.widgetList<AnimatedScale>(find.byType(AnimatedScale)).map((w) => w.scale).toList();
+    expect(scales, contains(1.06));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV Material 按钮经 TvFocusEffect 带微光+放大，确认只触发一次', (tester) async {
+    EnvUtil.debugDetectedTV = true;
+    addTearDown(() => EnvUtil.debugDetectedTV = false);
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Dpad(
+          theme: const DpadThemeData(
+            effects: [
+              DpadScaleEffect(scale: 1.06, pressedScale: 0.99),
+              DpadGlowEffect(color: Colors.red, blurRadius: 22, opacity: 0.5),
+            ],
+          ),
+          child: Scaffold(
+            body: TvFocusEffect(
+              autofocus: true,
+              onSelect: () => taps++,
+              child: TextButton(onPressed: () => taps++, child: const Text('Add')),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scales = tester.widgetList<AnimatedScale>(find.byType(AnimatedScale)).map((w) => w.scale).toList();
+    expect(scales, contains(1.06));
+    final glows = tester
+        .widgetList<AnimatedContainer>(find.byType(AnimatedContainer))
+        .where((w) => (w.decoration as BoxDecoration?)?.boxShadow?.isNotEmpty ?? false);
+    expect(glows, isNotEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(taps, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV focusScale false 只去放大、保留微光', (tester) async {
+    EnvUtil.debugDetectedTV = true;
+    addTearDown(() => EnvUtil.debugDetectedTV = false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Dpad(
+          theme: const DpadThemeData(
+            effects: [
+              DpadScaleEffect(scale: 1.06, pressedScale: 0.99),
+              DpadGlowEffect(color: Colors.red, blurRadius: 22, opacity: 0.5),
+            ],
+          ),
+          child: Scaffold(
+            body: AppFocusable(
+              autofocus: true,
+              focusScale: false,
+              onSelect: () {},
+              builder: (context, state, child) => child,
+              child: const SizedBox(width: 300, height: 48, child: Text('Progress')),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scales = tester.widgetList<AnimatedScale>(find.byType(AnimatedScale)).map((w) => w.scale).toList();
+    expect(scales, isNot(contains(1.06)));
+    final glows = tester
+        .widgetList<AnimatedContainer>(find.byType(AnimatedContainer))
+        .where((w) => (w.decoration as BoxDecoration?)?.boxShadow?.isNotEmpty ?? false);
+    expect(glows, isNotEmpty);
     expect(tester.takeException(), isNull);
   });
 }
