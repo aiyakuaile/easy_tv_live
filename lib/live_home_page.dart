@@ -464,11 +464,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
     LogUtil.v('_changeChannelSources:::::::::::');
     final sources = _currentChannel?.urls ?? const <String>[];
     if (sources.isEmpty) return;
-    // 非 TV 横屏：锚定右下按钮栏上方的毛玻璃线路弹窗（设计图）；
-    // TV 与竖屏保持原底部弹层。
+    // 横屏与 TV：毛玻璃线路弹窗（非 TV 锚定右下按钮栏上方，TV 锚定右下）；
+    // 竖屏保持原底部弹层。
     final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
-    if (!EnvUtil.isTV() && isLandscape) {
-      final selectedIndex = await _showLineGlassPanel(sources);
+    if (EnvUtil.isTV() || isLandscape) {
+      final selectedIndex = await _showLineGlassPanel(sources, tv: EnvUtil.isTV());
       if (selectedIndex != null && _sourceIndex != selectedIndex) {
         _sourceIndex = selectedIndex;
         LogUtil.v('切换线路:====线路${_sourceIndex + 1}');
@@ -539,8 +539,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
     }
   }
 
-  /// 非 TV 横屏线路弹窗：右下毛玻璃面板，延迟色点 + 当前线路对勾。
-  Future<int?> _showLineGlassPanel(List<String> sources) {
+  /// 毛玻璃线路弹窗：右下毛玻璃面板，延迟色点 + 当前线路对勾。
+  /// TV 档放大一档、遥控焦点主题色框、打开落在当前线路。
+  Future<int?> _showLineGlassPanel(List<String> sources, {bool tv = false}) {
     return showGeneralDialog<int>(
       context: context,
       useRootNavigator: true,
@@ -564,9 +565,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
           alignment: Alignment.bottomRight,
           child: Padding(
             // 与底部按钮栏右边缘对齐，锚定在其上方。
-            padding: const EdgeInsets.only(right: 28, bottom: 104),
+            padding: EdgeInsets.only(right: tv ? 48 : 28, bottom: tv ? 48 : 104),
             child: SizedBox(
-              width: 340,
+              width: tv ? 420 : 340,
               child: LiveGlassPanel(
                 radius: 28,
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
@@ -576,70 +577,79 @@ class _LiveHomePageState extends State<LiveHomePage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      LiveGlassTitle(S.current.selectLine),
+                      LiveGlassTitle(S.current.selectLine, fontSize: tv ? 19 : 17),
                       const SizedBox(height: 14),
                       ConstrainedBox(
                         constraints: BoxConstraints(maxHeight: size.height - 220),
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: sources.length,
-                          itemBuilder: (context, index) {
-                            final selected = _sourceIndex == index;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: AppFocusable(
-                                onSelect: selected ? null : () => Navigator.pop(context, index),
-                                builder: (context, state, child) {
-                                  return AnimatedContainer(
-                                    duration: const Duration(milliseconds: 180),
-                                    curve: Curves.easeOutCubic,
-                                    height: 54,
-                                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? AppTheme.accent.withValues(alpha: 0.16)
-                                          : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        FutureBuilder<Color>(
-                                          future: LatencyCheckerUtil.checkLatencies(sources[index]),
-                                          initialData: Colors.transparent,
-                                          builder: (context, snapshot) {
-                                            return Container(
-                                              width: 8,
-                                              height: 8,
-                                              decoration: BoxDecoration(color: snapshot.data, shape: BoxShape.circle),
-                                            );
-                                          },
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Text(
-                                            S.current.lineIndex(index + 1),
-                                            style: TextStyle(
-                                              color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
-                                              fontSize: 15,
-                                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        child: DpadRegion(
+                          debugLabel: 'line-glass',
+                          verticalEdge: DpadEdgeBehavior.stop,
+                          horizontalEdge: DpadEdgeBehavior.stop,
+                          child: ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: sources.length,
+                            itemBuilder: (context, index) {
+                              final selected = _sourceIndex == index;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: AppFocusable(
+                                  autofocus: tv && selected,
+                                  onSelect: selected ? null : () => Navigator.pop(context, index),
+                                  builder: (context, state, child) {
+                                    return AnimatedContainer(
+                                      duration: const Duration(milliseconds: 180),
+                                      curve: Curves.easeOutCubic,
+                                      height: tv ? 64 : 54,
+                                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                      decoration: BoxDecoration(
+                                        color: tv && state.focused
+                                            ? AppTheme.accent.withValues(alpha: 0.18)
+                                            : selected
+                                            ? AppTheme.accent.withValues(alpha: 0.16)
+                                            : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: tv && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          FutureBuilder<Color>(
+                                            future: LatencyCheckerUtil.checkLatencies(sources[index]),
+                                            initialData: Colors.transparent,
+                                            builder: (context, snapshot) {
+                                              return Container(
+                                                width: 8,
+                                                height: 8,
+                                                decoration: BoxDecoration(color: snapshot.data, shape: BoxShape.circle),
+                                              );
+                                            },
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              S.current.lineIndex(index + 1),
+                                              style: TextStyle(
+                                                color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
+                                                fontSize: tv ? 17 : 15,
+                                                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        if (selected)
-                                          Container(
-                                            width: 22,
-                                            height: 22,
-                                            decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
-                                            child: const Icon(Icons.check, color: Colors.white, size: 15),
-                                          ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                                child: const SizedBox.shrink(),
-                              ),
-                            );
-                          },
+                                          if (selected)
+                                            Container(
+                                              width: 22,
+                                              height: 22,
+                                              decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
+                                              child: const Icon(Icons.check, color: Colors.white, size: 15),
+                                            ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                  child: const SizedBox.shrink(),
+                                ),
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ],

@@ -7,6 +7,7 @@ import 'package:easy_tv_live/entity/play_channel_list_model.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/date_util.dart';
+import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/epg_util.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
@@ -30,7 +31,7 @@ class ChannelListPanel extends StatefulWidget {
   /// TV 模式打开时自动聚焦正在播放的频道；触屏模式不抢焦点。
   final bool autofocusPlaying;
 
-  /// 非 TV 横屏毛玻璃样式（浮动面板内的标题/胶囊行）；TV 与竖屏保持原样。
+  /// 毛玻璃样式（浮动面板内的标题/胶囊行，非 TV 横屏与 TV 共用）；竖屏保持原样。
   final bool glassStyle;
 
   /// 节目单列是否可见（宽屏三栏展开/收起由外层抽屉据此调宽）。
@@ -255,7 +256,9 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
             if (mounted) widget.onEpgVisibilityChanged?.call(_epgData != null && _epgData!.isNotEmpty);
           });
         }
-        final itemHeight = MediaQuery.sizeOf(context).height < 430 ? 46.0 : _itemHeight;
+        // TV 毛玻璃档：字号/行高放大一档，遥控焦点主题色框（桌面悬停无框）。
+        final tvGlass = widget.glassStyle && EnvUtil.isTV();
+        final itemHeight = MediaQuery.sizeOf(context).height < 430 ? 46.0 : (tvGlass ? 56.0 : _itemHeight);
         final panelRow = Row(
           children: [
             SizedBox(
@@ -294,7 +297,10 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                 : isPlayingGroup && !widget.glassStyle
                                 ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.6), AppTheme.accent.withValues(alpha: 0.3)])
                                 : null,
-                            color: widget.glassStyle && !glassSelected && state.focused ? Colors.white.withValues(alpha: 0.07) : null,
+                            color: widget.glassStyle && !glassSelected && state.focused
+                                ? (tvGlass ? AppTheme.accent.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.07))
+                                : null,
+                            border: tvGlass && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                           ),
                           child: Text(
                             _groups[index].group ?? '',
@@ -305,7 +311,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                   ? (glassSelected ? Colors.white : Colors.white.withValues(alpha: 0.55))
                                   : (state.focused ? Colors.white : (isPlayingGroup ? AppTheme.accent : Colors.white)),
                               fontWeight: widget.glassStyle && !glassSelected ? FontWeight.w500 : FontWeight.bold,
-                              fontSize: widget.glassStyle ? 15 : null,
+                              fontSize: widget.glassStyle ? (tvGlass ? 17 : 15) : null,
                             ),
                           ),
                         );
@@ -364,10 +370,13 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                       ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.3), Colors.transparent])
                                       : null,
                                   color: widget.glassStyle
-                                      ? (isPlaying
+                                      ? (state.focused && tvGlass
+                                            ? AppTheme.accent.withValues(alpha: 0.18)
+                                            : isPlaying
                                             ? AppTheme.accent.withValues(alpha: 0.16)
                                             : (state.focused ? Colors.white.withValues(alpha: 0.07) : null))
                                       : null,
+                                  border: tvGlass && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                                 ),
                                 child: Row(
                                   children: [
@@ -378,7 +387,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                           '${channel.serialNum ?? ''}',
                                           style: TextStyle(
                                             color: isPlaying ? AppTheme.accent : Colors.white.withValues(alpha: 0.4),
-                                            fontSize: 13,
+                                            fontSize: tvGlass ? 14 : 13,
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
@@ -393,7 +402,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                               ? (isPlaying ? Colors.white : Colors.white.withValues(alpha: 0.78))
                                               : (state.focused ? Colors.white : (isPlaying ? AppTheme.accent : Colors.white)),
                                           fontWeight: widget.glassStyle && !isPlaying ? FontWeight.w500 : FontWeight.bold,
-                                          fontSize: widget.glassStyle ? 15 : null,
+                                          fontSize: widget.glassStyle ? (tvGlass ? 17 : 15) : null,
                                         ),
                                       ),
                                     ),
@@ -453,8 +462,13 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                       margin: const EdgeInsets.symmetric(vertical: 3),
                                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                       decoration: BoxDecoration(
-                                        color: isCurrent ? AppTheme.accent.withValues(alpha: 0.16) : null,
+                                        color: state.focused && tvGlass
+                                            ? AppTheme.accent.withValues(alpha: 0.18)
+                                            : isCurrent
+                                            ? AppTheme.accent.withValues(alpha: 0.16)
+                                            : null,
                                         borderRadius: BorderRadius.circular(14),
+                                        border: tvGlass && state.focused ? Border.all(color: AppTheme.accent, width: 2) : null,
                                       ),
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
@@ -468,7 +482,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                                   data.start ?? '',
                                                   style: TextStyle(
                                                     color: isCurrent ? AppTheme.accent : textColor,
-                                                    fontSize: 13,
+                                                    fontSize: tvGlass ? 14 : 13,
                                                     fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
@@ -480,7 +494,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                                   overflow: TextOverflow.ellipsis,
                                                   style: TextStyle(
                                                     color: textColor,
-                                                    fontSize: 14,
+                                                    fontSize: tvGlass ? 15 : 14,
                                                     fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
                                                   ),
                                                 ),
@@ -564,7 +578,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          LiveGlassTitle(S.current.tipChannelList),
+                          LiveGlassTitle(S.current.tipChannelList, fontSize: tvGlass ? 19 : 17),
                           const Spacer(),
                           if (showEpg)
                             SizedBox(
@@ -574,7 +588,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    LiveGlassTitle(S.current.vodProgramGuide),
+                                    LiveGlassTitle(S.current.vodProgramGuide, fontSize: tvGlass ? 19 : 17),
                                     const SizedBox(width: 12),
                                     Expanded(
                                       child: Padding(

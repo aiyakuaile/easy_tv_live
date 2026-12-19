@@ -4,9 +4,12 @@ import '../util/date_util.dart';
 import 'live_glass.dart';
 
 class DatePositionWidget extends StatelessWidget {
-  /// 非 TV 横屏直播的毛玻璃胶囊样式；TV 保持原大号日期卡。
+  /// 毛玻璃胶囊样式（非 TV 横屏与 TV 共用）。
   final bool glass;
-  const DatePositionWidget({super.key, this.glass = false});
+
+  /// TV 大号档：远距离可读，仍是同一胶囊语言。
+  final bool large;
+  const DatePositionWidget({super.key, this.glass = false, this.large = false});
 
   @override
   Widget build(BuildContext context) {
@@ -20,25 +23,28 @@ class DatePositionWidget extends StatelessWidget {
         child: IgnorePointer(
           child: LiveGlassPanel(
             radius: 24,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            padding: EdgeInsets.symmetric(horizontal: large ? 24 : 20, vertical: large ? 14 : 12),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   DateUtil.formatDate(now, format: 'HH:mm'),
-                  style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w700, height: 1.1),
+                  style: TextStyle(color: Colors.white, fontSize: large ? 36 : 28, fontWeight: FontWeight.w700, height: 1.1),
                 ),
                 const SizedBox(width: 14),
-                Container(width: 1, height: 34, color: Colors.white.withValues(alpha: 0.14)),
+                Container(width: 1, height: large ? 42 : 34, color: Colors.white.withValues(alpha: 0.14)),
                 const SizedBox(width: 14),
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(dateText, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.25)),
+                    Text(
+                      dateText,
+                      style: TextStyle(color: Colors.white, fontSize: large ? 15 : 13, height: 1.25),
+                    ),
                     Text(
                       DateUtil.getWeekday(now, languageCode: languageCode),
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 12, height: 1.25),
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: large ? 14 : 12, height: 1.25),
                     ),
                   ],
                 ),

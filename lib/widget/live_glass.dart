@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../util/app_theme.dart';
 
-/// 非 TV 横屏直播的毛玻璃面板：底部按钮栏、时间卡片、频道抽屉、
+/// 直播毛玻璃面板（非 TV 横屏与 TV 共用）：底部按钮栏、时间卡片、频道抽屉、
 /// 线路弹窗共用同一视觉语言（深色半透明 + 背景模糊 + 大圆角 + 柔和阴影）。
 /// 无描边，主题色只做点缀。
 class LiveGlassPanel extends StatelessWidget {
@@ -40,7 +40,8 @@ class LiveGlassPanel extends StatelessWidget {
 /// 面板标题：白字加粗 + 主题色短下划线（频道列表 / 节目单 / 选择线路）。
 class LiveGlassTitle extends StatelessWidget {
   final String text;
-  const LiveGlassTitle(this.text, {super.key});
+  final double fontSize;
+  const LiveGlassTitle(this.text, {super.key, this.fontSize = 17});
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +51,7 @@ class LiveGlassTitle extends StatelessWidget {
       children: [
         Text(
           text,
-          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
+          style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
         Container(

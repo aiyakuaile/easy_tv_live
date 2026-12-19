@@ -2,25 +2,56 @@ import 'dart:math';
 
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
 import 'package:easy_tv_live/widget/channel_list_panel.dart';
+import 'package:easy_tv_live/widget/live_glass.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 电视频道抽屉：三列面板 + dpad 遥控导航，打开落在正在播放的频道。
-class TVChannelDrawerPage extends StatelessWidget {
+/// 电视频道抽屉：浮动毛玻璃面板（与非 TV 横屏同风格）+ dpad 遥控导航，
+/// 打开落在正在播放的频道。两栏常驻，宽屏且节目单有数据时展开三栏，
+/// 无节目单不占空宽。
+class TVChannelDrawerPage extends StatefulWidget {
   final PlayChannelListModel? channelListModel;
   final Function(Channel? newChannel)? onTapChannel;
 
   const TVChannelDrawerPage({super.key, this.channelListModel, this.onTapChannel});
 
   @override
+  State<TVChannelDrawerPage> createState() => _TVChannelDrawerPageState();
+}
+
+class _TVChannelDrawerPageState extends State<TVChannelDrawerPage> {
+  bool _showEpg = false;
+
+  @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    // 720p 档保底 520，1080p 约 704，大屏封顶 760 不遮满屏。
-    final drawWidth = (size.width * 0.55).clamp(520.0, 760.0);
+    const margin = 28.0;
+    // 两栏 520–600，三栏封顶 920 不遮满屏；小屏按屏宽收。
+    final twoColumnWidth = (size.width * 0.42).clamp(520.0, 600.0);
+    final threeColumnWidth = min(920.0, size.width * 0.68);
+    final panelWidth = _showEpg && size.width >= 960 ? threeColumnWidth : twoColumnWidth;
+    final width = min(panelWidth, size.width - margin * 2);
     return Container(
-      padding: EdgeInsets.only(left: MediaQuery.paddingOf(context).left),
-      width: min(drawWidth, size.width),
-      decoration: const BoxDecoration(gradient: LinearGradient(colors: [Colors.black, Colors.black87, Colors.transparent])),
-      child: ChannelListPanel(channelListModel: channelListModel, onTapChannel: onTapChannel, autofocusPlaying: true),
+      width: width + margin,
+      padding: const EdgeInsets.fromLTRB(margin, margin, 0, margin),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        width: width,
+        child: LiveGlassPanel(
+          radius: 28,
+          child: ChannelListPanel(
+            channelListModel: widget.channelListModel,
+            onTapChannel: widget.onTapChannel,
+            autofocusPlaying: true,
+            glassStyle: true,
+            onEpgVisibilityChanged: (visible) {
+              if (visible != _showEpg && mounted) {
+                setState(() => _showEpg = visible);
+              }
+            },
+          ),
+        ),
+      ),
     );
   }
 }

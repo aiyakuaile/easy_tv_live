@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:easy_tv_live/widget/app_focusable.dart';
 
 import 'package:dpad/dpad.dart';
@@ -8,6 +9,7 @@ import 'package:easy_tv_live/util/latency_checker_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
+import 'package:easy_tv_live/widget/live_glass.dart';
 import 'package:easy_tv_live/widget/empty_page.dart';
 import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:flutter/services.dart';
@@ -275,7 +277,7 @@ class _TvPageState extends State<TvPage> {
                                     child: SizedBox(width: double.infinity, child: VideoPlayer(widget.controller!)),
                                   )
                                 : VideoHoldBg(toastString: _drawerIsOpen ? '' : widget.toastString),
-                            if (_drawerIsOpen) const DatePositionWidget(),
+                            if (_drawerIsOpen) const DatePositionWidget(glass: true, large: true),
                             if (widget.isBuffering && !_drawerIsOpen) const AppLoadingIndicator(size: 56),
                             ValueListenableBuilder<String>(
                               valueListenable: _digitSelValue,
@@ -284,14 +286,14 @@ class _TvPageState extends State<TvPage> {
                                 return Align(
                                   alignment: Alignment.topRight,
                                   child: Padding(
-                                    padding: const EdgeInsets.all(30),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(alpha: 0.5),
-                                        borderRadius: BorderRadius.circular(10),
+                                    padding: const EdgeInsets.all(28),
+                                    child: LiveGlassPanel(
+                                      radius: 24,
+                                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                                      child: Text(
+                                        value,
+                                        style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w700, height: 1.1),
                                       ),
-                                      child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 50)),
                                     ),
                                   ),
                                 );
