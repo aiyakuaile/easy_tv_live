@@ -27,7 +27,10 @@ import 'util/log_util.dart';
 import 'util/m3u_util.dart';
 import 'util/player_kernel_util.dart';
 import 'widget/empty_page.dart';
+import 'util/app_theme.dart';
+import 'widget/app_focusable.dart';
 import 'widget/app_toast.dart';
+import 'widget/live_glass.dart';
 
 class LiveHomePage extends StatefulWidget {
   /// false 表示设置/订阅页在前台：暂停且不启动播放，回首页恢复。
@@ -461,6 +464,18 @@ class _LiveHomePageState extends State<LiveHomePage> {
     LogUtil.v('_changeChannelSources:::::::::::');
     final sources = _currentChannel?.urls ?? const <String>[];
     if (sources.isEmpty) return;
+    // 非 TV 横屏：锚定右下按钮栏上方的毛玻璃线路弹窗（设计图）；
+    // TV 与竖屏保持原底部弹层。
+    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (!EnvUtil.isTV() && isLandscape) {
+      final selectedIndex = await _showLineGlassPanel(sources);
+      if (selectedIndex != null && _sourceIndex != selectedIndex) {
+        _sourceIndex = selectedIndex;
+        LogUtil.v('切换线路:====线路${_sourceIndex + 1}');
+        unawaited(_playVideo('changeChannelSources方法进入'));
+      }
+      return;
+    }
     final selectedIndex = await showModalBottomSheet(
       context: context,
       useRootNavigator: true,
@@ -522,6 +537,120 @@ class _LiveHomePageState extends State<LiveHomePage> {
       LogUtil.v('切换线路:====线路${_sourceIndex + 1}');
       unawaited(_playVideo('changeChannelSources方法进入'));
     }
+  }
+
+  /// 非 TV 横屏线路弹窗：右下毛玻璃面板，延迟色点 + 当前线路对勾。
+  Future<int?> _showLineGlassPanel(List<String> sources) {
+    return showGeneralDialog<int>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: S.current.selectLine,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
+      transitionDuration: const Duration(milliseconds: 240),
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, animation, secondaryAnimation) {
+        final size = MediaQuery.sizeOf(context);
+        return Align(
+          alignment: Alignment.bottomRight,
+          child: Padding(
+            // 与底部按钮栏右边缘对齐，锚定在其上方。
+            padding: const EdgeInsets.only(right: 28, bottom: 104),
+            child: SizedBox(
+              width: 340,
+              child: LiveGlassPanel(
+                radius: 28,
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                child: Material(
+                  color: Colors.transparent,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      LiveGlassTitle(S.current.selectLine),
+                      const SizedBox(height: 14),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: size.height - 220),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: sources.length,
+                          itemBuilder: (context, index) {
+                            final selected = _sourceIndex == index;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: AppFocusable(
+                                onSelect: selected ? null : () => Navigator.pop(context, index),
+                                builder: (context, state, child) {
+                                  return AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    curve: Curves.easeOutCubic,
+                                    height: 54,
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? AppTheme.accent.withValues(alpha: 0.16)
+                                          : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        FutureBuilder<Color>(
+                                          future: LatencyCheckerUtil.checkLatencies(sources[index]),
+                                          initialData: Colors.transparent,
+                                          builder: (context, snapshot) {
+                                            return Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: BoxDecoration(color: snapshot.data, shape: BoxShape.circle),
+                                            );
+                                          },
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            S.current.lineIndex(index + 1),
+                                            style: TextStyle(
+                                              color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
+                                              fontSize: 15,
+                                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                        if (selected)
+                                          Container(
+                                            width: 22,
+                                            height: 22,
+                                            decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
+                                            child: const Icon(Icons.check, color: Colors.white, size: 15),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                child: const SizedBox.shrink(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _nextChannel() {

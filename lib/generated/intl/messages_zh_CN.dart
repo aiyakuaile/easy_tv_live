@@ -260,6 +260,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "themeColorSkyBlue": MessageLookupByLibrary.simpleMessage("天空蓝"),
     "themeColorVibrantOrange": MessageLookupByLibrary.simpleMessage("活力橙"),
     "tipChangeLine": MessageLookupByLibrary.simpleMessage("切换线路"),
+    "selectLine": MessageLookupByLibrary.simpleMessage("选择线路"),
+    "nowPlaying": MessageLookupByLibrary.simpleMessage("正在播放"),
     "tipChannelList": MessageLookupByLibrary.simpleMessage("频道列表"),
     "tvParseParma": MessageLookupByLibrary.simpleMessage("参数错误"),
     "tvParsePushError": MessageLookupByLibrary.simpleMessage("请推送有效的订阅链接"),

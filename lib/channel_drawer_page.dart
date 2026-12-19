@@ -3,11 +3,13 @@ import 'dart:math';
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/widget/channel_list_panel.dart';
+import 'package:easy_tv_live/widget/live_glass.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 手机/平板频道列表（竖屏在视频下方，横屏为抽屉）。
 /// 与 TV 共用三列面板，触屏点击与键盘/遥控焦点导航都支持。
-class ChannelDrawerPage extends StatelessWidget {
+/// 横屏为浮动毛玻璃面板：两栏 560 宽，宽屏且有节目单时展开三栏。
+class ChannelDrawerPage extends StatefulWidget {
   final PlayChannelListModel? channelListModel;
   final bool isLandscape;
   final Function(Channel? newChannel)? onTapChannel;
@@ -15,18 +17,58 @@ class ChannelDrawerPage extends StatelessWidget {
   const ChannelDrawerPage({super.key, required this.channelListModel, required this.onTapChannel, this.isLandscape = true});
 
   @override
+  State<ChannelDrawerPage> createState() => _ChannelDrawerPageState();
+}
+
+class _ChannelDrawerPageState extends State<ChannelDrawerPage> {
+  bool _showEpg = false;
+
+  @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    // 横屏抽屉：小屏保底 340 看得清频道名，平板封顶 560 不遮满屏，
-    // 且不超过屏宽 92% 留出视频区可点关闭。
-    // 横屏纯沉浸式：抽屉铺到屏幕边缘（含刘海区），不留安全区内边距。
-    final leftInset = isLandscape ? 0.0 : MediaQuery.paddingOf(context).left;
-    final drawWidth = (size.width * 0.55 + leftInset).clamp(340.0, 560.0);
+    if (!widget.isLandscape) {
+      final leftInset = MediaQuery.paddingOf(context).left;
+      return Container(
+        padding: EdgeInsets.only(left: leftInset),
+        width: size.width,
+        decoration: const BoxDecoration(gradient: LinearGradient(colors: [Colors.black, Colors.black87, Colors.transparent])),
+        child: ChannelListPanel(
+          channelListModel: widget.channelListModel,
+          onTapChannel: widget.onTapChannel,
+          autofocusPlaying: EnvUtil.isTV(),
+        ),
+      );
+    }
+    // 横屏浮动面板：四周留边距，横屏纯沉浸不避安全区。
+    // 两栏小屏保底 340、封顶 560；宽屏（≥960）且节目单有数据时
+    // 展开到 880 三栏，无节目单不占空宽。
+    final margin = size.width < 700 || size.height < 430 ? 16.0 : 28.0;
+    final twoColumnWidth = (size.width * 0.55).clamp(340.0, 560.0);
+    final threeColumnWidth = min(880.0, size.width * 0.72);
+    final panelWidth = _showEpg && size.width >= 960 ? threeColumnWidth : twoColumnWidth;
+    final width = min(panelWidth, size.width - margin * 2);
     return Container(
-      padding: EdgeInsets.only(left: leftInset),
-      width: isLandscape ? min(drawWidth, size.width * 0.92) : size.width,
-      decoration: const BoxDecoration(gradient: LinearGradient(colors: [Colors.black, Colors.black87, Colors.transparent])),
-      child: ChannelListPanel(channelListModel: channelListModel, onTapChannel: onTapChannel, autofocusPlaying: EnvUtil.isTV()),
+      width: width + margin,
+      padding: EdgeInsets.fromLTRB(margin, margin, 0, margin),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        width: width,
+        child: LiveGlassPanel(
+          radius: 28,
+          child: ChannelListPanel(
+            channelListModel: widget.channelListModel,
+            onTapChannel: widget.onTapChannel,
+            autofocusPlaying: EnvUtil.isTV(),
+            glassStyle: true,
+            onEpgVisibilityChanged: (visible) {
+              if (visible != _showEpg && mounted) {
+                setState(() => _showEpg = visible);
+              }
+            },
+          ),
+        ),
+      ),
     );
   }
 }

@@ -29,6 +29,8 @@
   },
   "tipChannelList": "Channels",
   "tipChangeLine": "Switch Line",
+  "selectLine": "Select Line",
+  "nowPlaying": "Now Playing",
   "portrait": "Portrait",
   "landscape": "Landscape",
   "fullScreen": "Fullscreen",

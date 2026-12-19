@@ -274,6 +274,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "themeColorSkyBlue": MessageLookupByLibrary.simpleMessage("Sky Blue"),
     "themeColorVibrantOrange": MessageLookupByLibrary.simpleMessage("Vibrant Orange"),
     "tipChangeLine": MessageLookupByLibrary.simpleMessage("Switch Line"),
+    "selectLine": MessageLookupByLibrary.simpleMessage("Select Line"),
+    "nowPlaying": MessageLookupByLibrary.simpleMessage("Now Playing"),
     "tipChannelList": MessageLookupByLibrary.simpleMessage("Channels"),
     "tvParseParma": MessageLookupByLibrary.simpleMessage("Invalid Parameters"),
     "tvParsePushError": MessageLookupByLibrary.simpleMessage("Please push a valid subscription link"),

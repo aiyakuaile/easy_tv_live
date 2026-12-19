@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'app_focusable.dart';
 
 import 'package:dpad/dpad.dart';
@@ -13,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
+import 'live_glass.dart';
 
 /// 分组 / 频道 / 节目单三列频道面板（TV 抽屉与手机/平板共用）。
 ///
@@ -28,7 +30,20 @@ class ChannelListPanel extends StatefulWidget {
   /// TV 模式打开时自动聚焦正在播放的频道；触屏模式不抢焦点。
   final bool autofocusPlaying;
 
-  const ChannelListPanel({super.key, required this.channelListModel, required this.onTapChannel, this.autofocusPlaying = false});
+  /// 非 TV 横屏毛玻璃样式（浮动面板内的标题/胶囊行）；TV 与竖屏保持原样。
+  final bool glassStyle;
+
+  /// 节目单列是否可见（宽屏三栏展开/收起由外层抽屉据此调宽）。
+  final ValueChanged<bool>? onEpgVisibilityChanged;
+
+  const ChannelListPanel({
+    super.key,
+    required this.channelListModel,
+    required this.onTapChannel,
+    this.autofocusPlaying = false,
+    this.glassStyle = false,
+    this.onEpgVisibilityChanged,
+  });
 
   @override
   State<ChannelListPanel> createState() => _ChannelListPanelState();
@@ -196,6 +211,27 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
     return KeyEventResult.ignored;
   }
 
+  /// 当前节目已播进度（0~1），时间解析失败回落 0。
+  double _epgProgress(String? start, String? end) {
+    int? minutes(String? value) {
+      final parts = (value ?? '').split(':');
+      if (parts.length != 2) return null;
+      final hour = int.tryParse(parts[0]);
+      final minute = int.tryParse(parts[1]);
+      if (hour == null || minute == null) return null;
+      return hour * 60 + minute;
+    }
+
+    final startMin = minutes(start);
+    var endMin = minutes(end);
+    if (startMin == null || endMin == null) return 0;
+    if (endMin <= startMin) endMin += 24 * 60;
+    final now = DateTime.now();
+    var nowMin = now.hour * 60 + now.minute;
+    if (nowMin < startMin) nowMin += 24 * 60;
+    return ((nowMin - startMin) / (endMin - startMin)).clamp(0.0, 1.0);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_groups.isEmpty) {
@@ -214,202 +250,354 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
         final groupWidth = (groupBase * textScale).clamp(76.0, 140.0);
         final epgWidth = panelWidth > 900 ? 300.0 : _epgWidth;
         final showEpg = panelWidth > groupWidth + 300 + epgWidth && _epgData != null && _epgData!.isNotEmpty;
+        if (widget.glassStyle) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) widget.onEpgVisibilityChanged?.call(_epgData != null && _epgData!.isNotEmpty);
+          });
+        }
         final itemHeight = MediaQuery.sizeOf(context).height < 430 ? 46.0 : _itemHeight;
-        return Focus(
-          canRequestFocus: false,
-          skipTraversal: true,
-          onKeyEvent: (node, event) => _onKeyEvent(context, node, event),
-          child: Row(
-            children: [
-              SizedBox(
-                width: groupWidth,
-                child: DpadRegion(
-                  debugLabel: 'channel-groups',
-                  verticalEdge: DpadEdgeBehavior.wrap,
-                  leftEdge: DpadEdgeBehavior.stop,
-                  rightEdge: DpadEdgeBehavior.leave,
-                  child: ListView.builder(
-                    itemExtent: itemHeight,
-                    scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                    padding: const EdgeInsets.only(bottom: 100),
-                    itemCount: _groups.length,
-                    itemBuilder: (context, index) {
-                      final isPlayingGroup = index == _playGroupIndex;
-                      return AppFocusable(
-                        entry: isPlayingGroup,
-                        highlight: DpadHighlight.none,
-                        onFocusChange: (focused) {
-                          if (focused) _onGroupFocused(index);
-                        },
-                        onSelect: () => _onGroupSelect(context, index),
-                        builder: (context, state, child) {
-                          return Container(
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              gradient: state.focused
-                                  ? LinearGradient(
-                                      colors: [AppTheme.bright.withValues(alpha: 0.7), AppTheme.bright.withValues(alpha: 0.25)],
-                                    )
-                                  : isPlayingGroup
-                                  ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.6), AppTheme.accent.withValues(alpha: 0.3)])
-                                  : null,
+        final panelRow = Row(
+          children: [
+            SizedBox(
+              width: groupWidth,
+              child: DpadRegion(
+                debugLabel: 'channel-groups',
+                verticalEdge: DpadEdgeBehavior.wrap,
+                leftEdge: DpadEdgeBehavior.stop,
+                rightEdge: DpadEdgeBehavior.leave,
+                child: ListView.builder(
+                  itemExtent: itemHeight,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                  padding: widget.glassStyle ? const EdgeInsets.fromLTRB(16, 4, 8, 16) : const EdgeInsets.only(bottom: 100),
+                  itemCount: _groups.length,
+                  itemBuilder: (context, index) {
+                    final isPlayingGroup = index == _playGroupIndex;
+                    return AppFocusable(
+                      entry: isPlayingGroup,
+                      highlight: DpadHighlight.none,
+                      onFocusChange: (focused) {
+                        if (focused) _onGroupFocused(index);
+                      },
+                      onSelect: () => _onGroupSelect(context, index),
+                      builder: (context, state, child) {
+                        final glassSelected = widget.glassStyle && index == _previewGroupIndex;
+                        return Container(
+                          alignment: Alignment.center,
+                          margin: widget.glassStyle ? const EdgeInsets.symmetric(vertical: 3) : null,
+                          padding: widget.glassStyle ? const EdgeInsets.symmetric(horizontal: 8) : null,
+                          decoration: BoxDecoration(
+                            borderRadius: widget.glassStyle ? BorderRadius.circular(14) : null,
+                            gradient: glassSelected
+                                ? LinearGradient(colors: [AppTheme.bright, AppTheme.deep])
+                                : state.focused && !widget.glassStyle
+                                ? LinearGradient(colors: [AppTheme.bright.withValues(alpha: 0.7), AppTheme.bright.withValues(alpha: 0.25)])
+                                : isPlayingGroup && !widget.glassStyle
+                                ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.6), AppTheme.accent.withValues(alpha: 0.3)])
+                                : null,
+                            color: widget.glassStyle && !glassSelected && state.focused ? Colors.white.withValues(alpha: 0.07) : null,
+                          ),
+                          child: Text(
+                            _groups[index].group ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: widget.glassStyle
+                                  ? (glassSelected ? Colors.white : Colors.white.withValues(alpha: 0.55))
+                                  : (state.focused ? Colors.white : (isPlayingGroup ? AppTheme.accent : Colors.white)),
+                              fontWeight: widget.glassStyle && !glassSelected ? FontWeight.w500 : FontWeight.bold,
+                              fontSize: widget.glassStyle ? 15 : null,
                             ),
-                            child: Text(
-                              _groups[index].group ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: state.focused ? Colors.white : (isPlayingGroup ? AppTheme.accent : Colors.white),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          );
-                        },
-                        child: const SizedBox.expand(),
-                      );
-                    },
-                  ),
+                          ),
+                        );
+                      },
+                      child: const SizedBox.expand(),
+                    );
+                  },
                 ),
               ),
-              VerticalDivider(width: 0.1, color: Colors.white.withValues(alpha: 0.1)),
-              Expanded(
-                child: DpadRegion(
-                  debugLabel: 'channels',
-                  verticalEdge: DpadEdgeBehavior.wrap,
-                  leftEdge: DpadEdgeBehavior.leave,
-                  rightEdge: showEpg ? DpadEdgeBehavior.leave : DpadEdgeBehavior.stop,
-                  child: previewChannels.isEmpty
-                      ? Center(
-                          child: Text(S.current.vodGroupNoChannels, style: const TextStyle(color: Colors.white54)),
-                        )
-                      : ListView.builder(
-                          itemExtent: itemHeight,
-                          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                          padding: const EdgeInsets.only(bottom: 100),
-                          itemCount: previewChannels.length,
-                          itemBuilder: (context, index) {
-                            final channel = previewChannels[index];
-                            final isPlaying = _previewGroupIndex == _playGroupIndex && index == _playChannelIndex;
-                            return AppFocusable(
-                              entry: isPlaying,
-                              focusNode: _focusNodeOf(channel),
-                              autofocus: widget.autofocusPlaying && isPlaying,
-                              scrollAlignment: DpadRevealAlignment.center,
-                              highlight: DpadHighlight.none,
-                              onFocusChange: (focused) {
-                                if (focused) _onChannelFocused(channel);
-                              },
-                              onSelect: () => _onChannelSelect(context, _previewGroupIndex, index, channel),
-                              builder: (context, state, child) {
-                                return Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                                  decoration: BoxDecoration(
-                                    gradient: state.focused
-                                        ? LinearGradient(
-                                            colors: [AppTheme.bright.withValues(alpha: 0.7), AppTheme.bright.withValues(alpha: 0.15)],
-                                          )
-                                        : isPlaying
-                                        ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.3), Colors.transparent])
-                                        : null,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
+            ),
+            VerticalDivider(
+              width: 1,
+              indent: widget.glassStyle ? 12 : 0,
+              endIndent: widget.glassStyle ? 16 : 0,
+              color: Colors.white.withValues(alpha: widget.glassStyle ? 0.07 : 0.1),
+            ),
+            Expanded(
+              child: DpadRegion(
+                debugLabel: 'channels',
+                verticalEdge: DpadEdgeBehavior.wrap,
+                leftEdge: DpadEdgeBehavior.leave,
+                rightEdge: showEpg ? DpadEdgeBehavior.leave : DpadEdgeBehavior.stop,
+                child: previewChannels.isEmpty
+                    ? Center(
+                        child: Text(S.current.vodGroupNoChannels, style: const TextStyle(color: Colors.white54)),
+                      )
+                    : ListView.builder(
+                        itemExtent: itemHeight,
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                        padding: widget.glassStyle ? const EdgeInsets.fromLTRB(8, 4, 16, 16) : const EdgeInsets.only(bottom: 100),
+                        itemCount: previewChannels.length,
+                        itemBuilder: (context, index) {
+                          final channel = previewChannels[index];
+                          final isPlaying = _previewGroupIndex == _playGroupIndex && index == _playChannelIndex;
+                          return AppFocusable(
+                            entry: isPlaying,
+                            focusNode: _focusNodeOf(channel),
+                            autofocus: widget.autofocusPlaying && isPlaying,
+                            scrollAlignment: DpadRevealAlignment.center,
+                            highlight: DpadHighlight.none,
+                            onFocusChange: (focused) {
+                              if (focused) _onChannelFocused(channel);
+                            },
+                            onSelect: () => _onChannelSelect(context, _previewGroupIndex, index, channel),
+                            builder: (context, state, child) {
+                              return Container(
+                                margin: widget.glassStyle ? const EdgeInsets.symmetric(vertical: 3) : null,
+                                padding: EdgeInsets.symmetric(horizontal: widget.glassStyle ? 16 : 20),
+                                decoration: BoxDecoration(
+                                  borderRadius: widget.glassStyle ? BorderRadius.circular(14) : null,
+                                  gradient: state.focused && !widget.glassStyle
+                                      ? LinearGradient(
+                                          colors: [AppTheme.bright.withValues(alpha: 0.7), AppTheme.bright.withValues(alpha: 0.15)],
+                                        )
+                                      : isPlaying && !widget.glassStyle
+                                      ? LinearGradient(colors: [AppTheme.accent.withValues(alpha: 0.3), Colors.transparent])
+                                      : null,
+                                  color: widget.glassStyle
+                                      ? (isPlaying
+                                            ? AppTheme.accent.withValues(alpha: 0.16)
+                                            : (state.focused ? Colors.white.withValues(alpha: 0.07) : null))
+                                      : null,
+                                ),
+                                child: Row(
+                                  children: [
+                                    if (widget.glassStyle)
+                                      SizedBox(
+                                        width: 30,
                                         child: Text(
-                                          '${channel.serialNum ?? ''} ${channel.title ?? ''}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          '${channel.serialNum ?? ''}',
                                           style: TextStyle(
-                                            color: state.focused ? Colors.white : (isPlaying ? AppTheme.accent : Colors.white),
-                                            fontWeight: FontWeight.bold,
+                                            color: isPlaying ? AppTheme.accent : Colors.white.withValues(alpha: 0.4),
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
-                                      if (isPlaying) SpinKitWave(size: 20, color: AppTheme.accent.withValues(alpha: 0.8)),
-                                    ],
-                                  ),
-                                );
-                              },
-                              child: const SizedBox.expand(),
-                            );
-                          },
-                        ),
-                ),
+                                    Expanded(
+                                      child: Text(
+                                        widget.glassStyle ? (channel.title ?? '') : '${channel.serialNum ?? ''} ${channel.title ?? ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: widget.glassStyle
+                                              ? (isPlaying ? Colors.white : Colors.white.withValues(alpha: 0.78))
+                                              : (state.focused ? Colors.white : (isPlaying ? AppTheme.accent : Colors.white)),
+                                          fontWeight: widget.glassStyle && !isPlaying ? FontWeight.w500 : FontWeight.bold,
+                                          fontSize: widget.glassStyle ? 15 : null,
+                                        ),
+                                      ),
+                                    ),
+                                    if (isPlaying) SpinKitWave(size: 20, color: AppTheme.accent.withValues(alpha: 0.8)),
+                                  ],
+                                ),
+                              );
+                            },
+                            child: const SizedBox.expand(),
+                          );
+                        },
+                      ),
               ),
-              if (showEpg) ...[
-                VerticalDivider(width: 0.1, color: Colors.white.withValues(alpha: 0.1)),
-                SizedBox(
-                  width: epgWidth,
-                  child: Material(
-                    color: Colors.black.withValues(alpha: 0.1),
-                    child: Column(
-                      children: [
+            ),
+            if (showEpg) ...[
+              VerticalDivider(
+                width: 1,
+                indent: widget.glassStyle ? 12 : 0,
+                endIndent: widget.glassStyle ? 16 : 0,
+                color: Colors.white.withValues(alpha: widget.glassStyle ? 0.07 : 0.1),
+              ),
+              SizedBox(
+                width: epgWidth,
+                child: Material(
+                  color: widget.glassStyle ? Colors.transparent : Colors.black.withValues(alpha: 0.1),
+                  child: Column(
+                    children: [
+                      if (!widget.glassStyle)
                         Container(
                           height: 44,
                           alignment: Alignment.center,
                           child: Text(S.current.vodProgramGuide, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                         ),
-                        Flexible(
-                          child: DpadRegion(
-                            debugLabel: 'epg',
-                            verticalEdge: DpadEdgeBehavior.stop,
-                            leftEdge: DpadEdgeBehavior.leave,
-                            rightEdge: DpadEdgeBehavior.stop,
-                            child: ListView.builder(
-                              scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                              itemCount: _epgData!.length,
-                              itemBuilder: (context, index) {
-                                final data = _epgData![index];
-                                final isCurrent = index == _selEPGIndex;
-                                return AppFocusable(
-                                  entry: isCurrent,
-                                  highlight: DpadHighlight.none,
-                                  onSelect: null,
-                                  builder: (context, state, child) {
-                                    final color = state.focused || isCurrent ? AppTheme.accent : Colors.white;
+                      Flexible(
+                        child: DpadRegion(
+                          debugLabel: 'epg',
+                          verticalEdge: DpadEdgeBehavior.stop,
+                          leftEdge: DpadEdgeBehavior.leave,
+                          rightEdge: DpadEdgeBehavior.stop,
+                          child: ListView.builder(
+                            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                            padding: widget.glassStyle ? const EdgeInsets.fromLTRB(16, 4, 16, 16) : null,
+                            itemCount: _epgData!.length,
+                            itemBuilder: (context, index) {
+                              final data = _epgData![index];
+                              final isCurrent = index == _selEPGIndex;
+                              return AppFocusable(
+                                entry: isCurrent,
+                                highlight: DpadHighlight.none,
+                                onSelect: null,
+                                builder: (context, state, child) {
+                                  if (widget.glassStyle) {
+                                    final isPast = index < _selEPGIndex;
+                                    final textColor = isCurrent ? Colors.white : Colors.white.withValues(alpha: isPast ? 0.38 : 0.72);
                                     return Container(
                                       key: isCurrent ? _epgCurrentKey : null,
-                                      constraints: const BoxConstraints(minHeight: 40),
-                                      padding: const EdgeInsets.all(10),
-                                      alignment: Alignment.centerLeft,
-                                      color: state.focused ? AppTheme.accent.withValues(alpha: 0.25) : null,
+                                      margin: const EdgeInsets.symmetric(vertical: 3),
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                      decoration: BoxDecoration(
+                                        color: isCurrent ? AppTheme.accent.withValues(alpha: 0.16) : null,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            '${data.start}-${data.end}',
-                                            style: TextStyle(
-                                              fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                                              color: color,
-                                              fontSize: isCurrent ? 17 : 15,
-                                            ),
+                                          Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 46,
+                                                child: Text(
+                                                  data.start ?? '',
+                                                  style: TextStyle(
+                                                    color: isCurrent ? AppTheme.accent : textColor,
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: Text(
+                                                  data.title ?? '',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: textColor,
+                                                    fontSize: 14,
+                                                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (isCurrent)
+                                                Text(
+                                                  S.current.nowPlaying,
+                                                  style: TextStyle(color: AppTheme.accent, fontSize: 11, fontWeight: FontWeight.w600),
+                                                ),
+                                            ],
                                           ),
-                                          Text(
-                                            '${data.title}',
-                                            style: TextStyle(
-                                              fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                                              color: color,
-                                              fontSize: isCurrent ? 17 : 15,
+                                          if (isCurrent) ...[
+                                            const SizedBox(height: 8),
+                                            ClipRRect(
+                                              borderRadius: BorderRadius.circular(2),
+                                              child: LinearProgressIndicator(
+                                                value: _epgProgress(data.start, data.end),
+                                                minHeight: 3,
+                                                backgroundColor: Colors.white.withValues(alpha: 0.14),
+                                                valueColor: AlwaysStoppedAnimation(AppTheme.accent),
+                                              ),
                                             ),
-                                          ),
+                                          ],
                                         ],
                                       ),
                                     );
-                                  },
-                                  child: const SizedBox.shrink(),
-                                );
-                              },
-                            ),
+                                  }
+                                  final color = state.focused || isCurrent ? AppTheme.accent : Colors.white;
+                                  return Container(
+                                    key: isCurrent ? _epgCurrentKey : null,
+                                    constraints: const BoxConstraints(minHeight: 40),
+                                    padding: const EdgeInsets.all(10),
+                                    alignment: Alignment.centerLeft,
+                                    color: state.focused ? AppTheme.accent.withValues(alpha: 0.25) : null,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${data.start}-${data.end}',
+                                          style: TextStyle(
+                                            fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                                            color: color,
+                                            fontSize: isCurrent ? 17 : 15,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${data.title}',
+                                          style: TextStyle(
+                                            fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                                            color: color,
+                                            fontSize: isCurrent ? 17 : 15,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                child: const SizedBox.shrink(),
+                              );
+                            },
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ],
-          ),
+          ],
+        );
+        return Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (node, event) => _onKeyEvent(context, node, event),
+          child: widget.glassStyle
+              ? Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 0, 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LiveGlassTitle(S.current.tipChannelList),
+                          const Spacer(),
+                          if (showEpg)
+                            SizedBox(
+                              width: epgWidth,
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 16, right: 16),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    LiveGlassTitle(S.current.vodProgramGuide),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(top: 3),
+                                        child: Text(
+                                          _epgChannel?.title ?? '',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 13),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Expanded(child: panelRow),
+                  ],
+                )
+              : panelRow,
         );
       },
     );

@@ -1,7 +1,10 @@
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
+import 'package:easy_tv_live/util/app_theme.dart';
+import 'package:easy_tv_live/widget/app_focusable.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
+import 'package:easy_tv_live/widget/live_glass.dart';
 import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:easy_tv_live/widget/volume_brightness_widget.dart';
 import 'package:material_ui/material_ui.dart';
@@ -99,9 +102,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
   }
 
   void _pushChannelDrawer(BuildContext context) {
-    setState(() {
-      _isShowMenuBar = false;
-    });
+    // 抽屉打开时底部按钮栏保持可见（设计图同屏展示），不隐藏菜单。
     Scaffold.of(context).openDrawer();
   }
 
@@ -178,7 +179,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
           ),
         ),
         if (_isShowOpView) ...[
-          if (widget.drawerIsOpen || (!widget.drawerIsOpen && _isShowMenuBar && widget.isLandscape)) const DatePositionWidget(),
+          if (widget.drawerIsOpen || (!widget.drawerIsOpen && _isShowMenuBar && widget.isLandscape)) const DatePositionWidget(glass: true),
           if (widget.isLandscape)
             Builder(
               builder: (BuildContext context) {
@@ -247,77 +248,45 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                 );
               },
             ),
-          if (widget.isLandscape && !widget.drawerIsOpen)
+          if (widget.isLandscape)
             AnimatedPositioned(
-              left: 0,
-              right: 0,
-              bottom: _isShowMenuBar || !widget.isPlaying ? 20 : -50,
-              duration: const Duration(milliseconds: 100),
-              child: Container(
-                height: 50,
-                padding: const EdgeInsets.symmetric(horizontal: 15),
+              right: 28,
+              bottom: _isShowMenuBar || !widget.isPlaying || widget.drawerIsOpen ? 28 : -90,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              child: LiveGlassPanel(
+                radius: 24,
+                padding: const EdgeInsets.all(8),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Spacer(),
-                    IconButton(
-                      tooltip: S.current.openSettings,
-                      style: IconButton.styleFrom(backgroundColor: Colors.black87),
-                      icon: const Icon(Icons.settings, color: Colors.white),
-                      onPressed: () async {
-                        widget.controller?.pause();
-                        await M3uUtil.openAddSource(context);
-                        final isChange = await M3uUtil.isChangeChannelLink();
-                        if (isChange) {
-                          widget.onChangeSubSource.call();
-                        } else {
-                          widget.controller?.play();
-                        }
-                      },
+                    _LiveBarButton(
+                      icon: Icons.list_alt,
+                      label: S.current.tipChannelList,
+                      primary: true,
+                      onTap: () => _pushChannelDrawer(context),
                     ),
-                    const SizedBox(width: 12),
-                    IconButton(
-                      tooltip: S.current.tipChannelList,
-                      style: IconButton.styleFrom(backgroundColor: Colors.black87),
-                      icon: const Icon(Icons.list_alt, color: Colors.white),
-                      onPressed: () {
-                        setState(() {
-                          _isShowMenuBar = false;
-                        });
-                        Scaffold.of(context).openDrawer();
-                      },
-                    ),
-                    const SizedBox(width: 12),
-                    IconButton(
-                      tooltip: S.current.tipChangeLine,
-                      style: IconButton.styleFrom(backgroundColor: Colors.black87),
-                      icon: const Icon(Icons.legend_toggle, color: Colors.white),
-                      onPressed: () {
-                        setState(() {
-                          _isShowMenuBar = false;
-                        });
-                        widget.changeChannelSources?.call();
-                      },
-                    ),
-                    if (EnvUtil.isMobile) const SizedBox(width: 12),
+                    const SizedBox(width: 8),
+                    _LiveBarButton(icon: Icons.alt_route, label: S.current.vodLine, onTap: () => widget.changeChannelSources?.call()),
+                    const SizedBox(width: 8),
+                    _LiveBarButton(icon: Icons.settings_outlined, label: S.current.settings, onTap: () => _pushSettingPage(context)),
+                    const SizedBox(width: 8),
                     if (EnvUtil.isMobile)
-                      IconButton(
-                        tooltip: S.current.portrait,
-                        onPressed: () async {
+                      _LiveBarButton(
+                        icon: Icons.stay_current_portrait_outlined,
+                        label: S.current.portrait,
+                        onTap: () async {
                           SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
                         },
-                        style: IconButton.styleFrom(backgroundColor: Colors.black87),
-                        icon: const Icon(Icons.screen_rotation, color: Colors.white),
-                      ),
-                    if (!EnvUtil.isMobile) const SizedBox(width: 12),
-                    if (!EnvUtil.isMobile)
-                      IconButton(
-                        tooltip: S.current.fullScreen,
-                        onPressed: () {
+                      )
+                    else
+                      _LiveBarButton(
+                        icon: _isFullScreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                        label: _isFullScreen ? S.current.vodExitFullScreen : S.current.fullScreen,
+                        onTap: () {
                           LogUtil.v('isFullScreen:::::$_isFullScreen');
                           _window?.isFullScreen = !_isFullScreen;
                         },
-                        style: IconButton.styleFrom(backgroundColor: Colors.black87),
-                        icon: Icon(_isFullScreen ? Icons.close_fullscreen : Icons.fit_screen_outlined, color: Colors.white),
                       ),
                   ],
                 ),
@@ -338,6 +307,54 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
             ),
         ],
       ],
+    );
+  }
+}
+
+/// 底部毛玻璃按钮栏的胶囊按钮：icon + 文字，主按钮主题色实底，
+/// 其余深色淡底；桌面悬停只放大上移，无边框无微光。
+class _LiveBarButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool primary;
+  final VoidCallback onTap;
+  const _LiveBarButton({required this.icon, required this.label, this.primary = false, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: AppFocusable(
+        onSelect: onTap,
+        builder: (context, state, child) {
+          final hovered = state.focused;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(0, hovered && !state.pressed ? -2 : 0, 0)
+              ..scaleByDouble(state.pressed ? 0.96 : (hovered ? 1.04 : 1.0), state.pressed ? 0.96 : (hovered ? 1.04 : 1.0), 1, 1),
+            transformAlignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            decoration: BoxDecoration(
+              gradient: primary ? LinearGradient(colors: [AppTheme.bright, AppTheme.deep]) : null,
+              color: primary ? null : Colors.white.withValues(alpha: hovered ? 0.14 : 0.08),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: Colors.white, size: 20),
+                const SizedBox(width: 7),
+                Text(
+                  label,
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          );
+        },
+        child: const SizedBox.shrink(),
+      ),
     );
   }
 }

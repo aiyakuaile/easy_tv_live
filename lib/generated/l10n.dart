@@ -92,6 +92,16 @@ class S {
     return Intl.message('切换线路', name: 'tipChangeLine', desc: '', args: []);
   }
 
+  /// `选择线路`
+  String get selectLine {
+    return Intl.message('选择线路', name: 'selectLine', desc: '', args: []);
+  }
+
+  /// `正在播放`
+  String get nowPlaying {
+    return Intl.message('正在播放', name: 'nowPlaying', desc: '', args: []);
+  }
+
   /// `竖屏`
   String get portrait {
     return Intl.message('竖屏', name: 'portrait', desc: '', args: []);

@@ -1,0 +1,68 @@
+import 'package:easy_tv_live/channel_drawer_page.dart';
+import 'package:easy_tv_live/entity/play_channel_list_model.dart';
+import 'package:easy_tv_live/generated/l10n.dart';
+import 'package:easy_tv_live/provider/theme_provider.dart';
+import 'package:easy_tv_live/widget/date_position_widget.dart';
+import 'package:easy_tv_live/widget/live_glass.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sp_util/sp_util.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SpUtil.getInstance();
+  });
+
+  Widget app(Widget child) {
+    return ChangeNotifierProvider(
+      create: (_) => ThemeProvider(),
+      child: MaterialApp(
+        locale: const Locale('zh', 'CN'),
+        localizationsDelegates: [S.delegate, ...GlobalMaterialLocalizations.delegates],
+        supportedLocales: S.delegate.supportedLocales,
+        home: Scaffold(body: child),
+      ),
+    );
+  }
+
+  PlayChannelListModel model() {
+    Channel ch(int serial, String title) =>
+        Channel(id: '', title: title, urls: ['http://example.com/$serial'], serialNum: serial, groupIndex: 0, channelIndex: serial - 1);
+    return PlayChannelListModel(
+      playList: [
+        PlayModel(group: '央视', channel: [ch(1, 'CCTV-1 综合'), ch(2, 'CCTV-2 财经')]),
+        PlayModel(group: '卫视', channel: [ch(3, '湖南卫视')]),
+      ],
+    );
+  }
+
+  testWidgets('横屏频道抽屉为浮动毛玻璃面板，两栏带标题', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(Align(alignment: Alignment.centerLeft, child: ChannelDrawerPage(channelListModel: model(), onTapChannel: (_) {}))),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(LiveGlassPanel), findsOneWidget);
+    expect(find.text('频道列表'), findsOneWidget);
+    expect(find.text('央视'), findsOneWidget);
+    expect(find.text('CCTV-1 综合'), findsOneWidget);
+    // 无节目单数据时保持两栏宽（560 + 左边距 28），不占空宽。
+    expect(tester.getSize(find.byType(ChannelDrawerPage)).width, 588);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('时间卡片毛玻璃胶囊显示时间与日期', (tester) async {
+    await tester.pumpWidget(app(const Stack(children: [DatePositionWidget(glass: true)])));
+    await tester.pump();
+    expect(find.byType(LiveGlassPanel), findsOneWidget);
+    expect(find.textContaining('月'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
