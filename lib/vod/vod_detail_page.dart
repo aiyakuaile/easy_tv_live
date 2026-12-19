@@ -162,7 +162,10 @@ class _VodDetailPageState extends State<VodDetailPage> {
     final playlist = detail.playlists[_playlistIndex.clamp(0, detail.playlists.length - 1)];
     if (_currentEpisodeIndex < 0 || _currentEpisodeIndex >= playlist.episodes.length) return false;
     final episode = playlist.episodes[_currentEpisodeIndex];
-    if (entry.episodeId.isNotEmpty) return entry.episodeId == episode.id;
+    if (entry.episodeId.isNotEmpty && entry.episodeId == episode.id) return true;
+    // 集 id 对不上（源换了 id）时与 _applyHistory 一致按线路+集序兜底，
+    // 但 id 能在本线路找到其他集时不兜底，避免续到错集。
+    if (entry.episodeId.isNotEmpty && playlist.episodes.any((e) => e.id == entry.episodeId)) return false;
     return entry.playlistId == playlist.id && entry.episodeIndex == _currentEpisodeIndex;
   }
 

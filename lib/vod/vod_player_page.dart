@@ -171,8 +171,65 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   double _speed = 1.0;
 
   /// 待定位位置：续播起始、切线路/切内核重试时保留的进度。
-  /// 新控制器初始化完成后先 seek 到这里再播放，避免先出声后跳。
+  /// 不能 seek 一次就消费掉：HLS（尤其经代理剔广告段后）初始化
+  /// 完成时 duration 可能还没就绪、seek 也可能被内核吞掉或随后
+  /// 报错切内核重试，位置会回到 0。保留到校验落点为止，未落点
+  /// 自动重 seek（见 _applyPendingSeek），落点前不写历史覆盖续播点。
   Duration? _pendingSeek;
+  int _pendingSeekAttempts = 0;
+  DateTime? _pendingSeekFirstAt;
+  DateTime? _pendingSeekLastAt;
+
+  void _setPendingSeek(Duration? target) {
+    _pendingSeek = target;
+    _pendingSeekAttempts = 0;
+    _pendingSeekFirstAt = null;
+    _pendingSeekLastAt = null;
+  }
+
+  /// 保留进度的最大值：报错/重试时当前 position 可能还是 0
+  /// （seek 未落点），不能把待续播位置覆盖成 0。
+  void _keepPendingSeek(Duration? position) {
+    final pending = _pendingSeek;
+    if (position != null && (pending == null || position > pending)) {
+      _setPendingSeek(position);
+    }
+  }
+
+  /// 对当前控制器执行待定位 seek 并校验。duration 未就绪时等
+  /// _onValue 后续回调再试；目标超出（剔广告后变短的）总时长时
+  /// 钳到片尾前，而不是整段跳过续播。落点（误差 3 秒内）才清除。
+  void _applyPendingSeek(VideoPlayerController controller) {
+    final pending = _pendingSeek;
+    if (pending == null || pending <= Duration.zero) {
+      _setPendingSeek(null);
+      return;
+    }
+    final value = controller.value;
+    if (!value.isInitialized || value.duration <= Duration.zero) return;
+    if (value.position >= pending - const Duration(seconds: 3)) {
+      LogUtil.v('影视续播落点: target=${pending.inSeconds}s position=${value.position.inSeconds}s attempts=$_pendingSeekAttempts');
+      _setPendingSeek(null);
+      return;
+    }
+    final now = DateTime.now();
+    _pendingSeekFirstAt ??= now;
+    if (_pendingSeekAttempts >= 5 || now.difference(_pendingSeekFirstAt!) > const Duration(seconds: 15)) {
+      LogUtil.v(
+        '影视续播 seek 多次未落点，放弃: target=${pending.inSeconds}s position=${value.position.inSeconds}s duration=${value.duration.inSeconds}s',
+      );
+      _setPendingSeek(null);
+      return;
+    }
+    if (_pendingSeekLastAt != null && now.difference(_pendingSeekLastAt!) < const Duration(milliseconds: 1200)) return;
+    _pendingSeekLastAt = now;
+    _pendingSeekAttempts++;
+    var target = pending;
+    final maxTarget = value.duration - const Duration(seconds: 3);
+    if (maxTarget > Duration.zero && target > maxTarget) target = maxTarget;
+    LogUtil.v('影视续播 seek: target=${target.inSeconds}s duration=${value.duration.inSeconds}s attempt=$_pendingSeekAttempts');
+    unawaited(controller.seekTo(target).catchError((_) {}));
+  }
 
   /// 当前打开的面板（选集/倍速/线路各自独立，null 为未打开）。
   /// 打开时暂停控制层自动隐藏，返回键先关面板而不是退出播放页。
@@ -243,7 +300,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     super.initState();
     widget.session?.retain();
     _index = widget.initialIndex.clamp(0, widget.episodes.length - 1);
-    _pendingSeek = widget.startPosition;
+    _setPendingSeek(widget.startPosition);
     // 遥控长按连发计数：硬件键盘回调先于焦点分发，
     // 方向键处理时步进已按连发次数更新。只计数、不消费事件。
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
@@ -353,7 +410,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       LogUtil.v('影视播放错误: $desc url=${_currentStream?.url} fvp=$_usingFvp');
       if (!_usingFvp && !_errorRetried && _currentStream != null) {
         _errorRetried = true;
-        _pendingSeek = controller.value.position;
+        _keepPendingSeek(controller.value.position);
         unawaited(_startStream(_currentStream!, _generation, forceFvp: true));
         return;
       }
@@ -391,6 +448,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       }
       return;
     }
+    // 待续播定位校验：duration 就绪后补 seek，未落点间隔重试。
+    if (_pendingSeek != null) _applyPendingSeek(controller);
     // 播放中定期保存续播进度（5 秒节流）；往回拖出片尾区后，
     // 本集取消连播的标记失效，再到片尾重新提示。
     final value = controller.value;
@@ -633,7 +692,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       'format=${stream.format} url=${stream.url} headers=${stream.headers.keys.join(',')}',
     );
     // 走本地媒体代理：代理带齐防盗链 headers 取清单/分片/密钥，
-    // 播放器只连 127.0.0.1，避免上游 403 返回拦截页
+    // 播放器只连 127.0.0.1，避免上游 403 返回拦截页。
     await _proxy.start();
     if (!_isCurrent(generation)) return;
     final proxyUrl = _proxy.register(stream.url, stream.headers);
@@ -651,18 +710,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         await _retireController(controller);
         return;
       }
-      // 续播/切线路保留进度：先定位再出声；倍速套用到新控制器。
-      final pending = _pendingSeek;
-      _pendingSeek = null;
-      if (pending != null && pending > Duration.zero && controller.value.duration > pending + const Duration(seconds: 5)) {
-        await controller.seekTo(pending);
-        if (!_isCurrent(generation, controller)) {
-          await _retireController(controller);
-          return;
-        }
-      }
+      // 续播/切线路保留进度：先 seek 再 play，但不消费待定位位置——
+      // duration 未就绪或 seek 被吞时 _onValue 会校验落点并重试，
+      // 报错切内核也保留目标，不会从头播。倍速套用到新控制器。
+      _applyPendingSeek(controller);
       if (_speed != 1.0) await controller.setPlaybackSpeed(_speed);
       await controller.play();
+      _applyPendingSeek(controller);
       if (!_isCurrent(generation, controller)) {
         await _retireController(controller);
         return;
@@ -679,7 +733,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       // 直接调 Locked 版：当前任务就在串行队列里，再走 _startStream 会自等死锁。
       if (!forceFvp && !_usingFvp && !_errorRetried) {
         _errorRetried = true;
-        if (failedPosition > Duration.zero) _pendingSeek = failedPosition;
+        _keepPendingSeek(failedPosition);
         LogUtil.v('影视原生播放失败，切 fvp 重试: $e');
         await _startStreamLocked(stream, generation, forceFvp: true);
         return;
@@ -852,6 +906,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     var target = value.position + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (target > value.duration) target = value.duration;
+    _setPendingSeek(null); // 用户手动 seek 优先，取消待续播定位
     controller.seekTo(target);
     _pokeControls();
   }
@@ -874,7 +929,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       return;
     }
     if (saveCurrent) _saveHistory();
-    _pendingSeek = null;
+    _setPendingSeek(null);
     _closePanel(refocus: false);
     setState(() => _index = index);
     widget.onEpisodeChanged?.call(index);
@@ -884,7 +939,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
 
   void _replay() {
     _completedGeneration = -1;
-    _pendingSeek = null;
+    _setPendingSeek(null);
     setState(() => _ended = false);
     _play(serverId: _serverId);
     _refocusVideo();
@@ -904,7 +959,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       return;
     }
     _saveHistory();
-    _pendingSeek = _controller?.value.position;
+    _keepPendingSeek(_controller?.value.position);
     _closePanel(refocus: false);
     _play(serverId: serverId);
     _refocusVideo();
@@ -936,6 +991,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     final pos = position ?? _controller?.value.position ?? Duration.zero;
     final dur = duration ?? _controller?.value.duration ?? Duration.zero;
     if (!force && pos.inSeconds < 5) return;
+    // 待续播还没落点时位置在开头附近，不能把旧续播点覆盖掉。
+    final pending = _pendingSeek;
+    if (!force && pending != null && pos < pending - const Duration(seconds: 10)) return;
     _lastHistorySave = DateTime.now();
     unawaited(
       PlaybackHistory.save(
@@ -1046,10 +1104,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (_hudText != null) setState(() => _hudText = null);
   }
 
-  void _showToast(String text) {
+  void _showToast(String text, {Duration duration = const Duration(milliseconds: 1600)}) {
     _toastTimer?.cancel();
     setState(() => _toastText = text);
-    _toastTimer = Timer(const Duration(milliseconds: 1600), () {
+    _toastTimer = Timer(duration, () {
       if (mounted) setState(() => _toastText = null);
     });
   }
@@ -1119,6 +1177,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   void _onHorizontalDragEnd(DragEndDetails details) {
     if (!_draggingSeek) return;
     _draggingSeek = false;
+    _setPendingSeek(null);
     _controller?.seekTo(_dragSeekTarget);
     _saveHistory(position: _dragSeekTarget);
     _hideHud();
@@ -1682,7 +1741,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                     title: S.current.vodRetry,
                     icon: Icons.refresh,
                     onTap: () {
-                      _pendingSeek = _controller?.value.position;
+                      _keepPendingSeek(_controller?.value.position);
                       _play(serverId: _serverId);
                     },
                   ),
@@ -1694,7 +1753,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                     icon: Icons.refresh,
                     autofocus: form.usesRemoteFocus,
                     onTap: () {
-                      _pendingSeek = _controller?.value.position;
+                      _keepPendingSeek(_controller?.value.position);
                       _play(serverId: _serverId);
                     },
                   ),
@@ -2918,6 +2977,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                     onChanged: (ratio) => setState(() => _scrubFraction = ratio),
                     onChangeEnd: (ratio) {
                       final target = Duration(milliseconds: (durationMs * ratio).round());
+                      _setPendingSeek(null);
                       _controller?.seekTo(target);
                       _saveHistory(position: target);
                       setState(() {

@@ -145,6 +145,14 @@ class _VodHomePageState extends State<VodHomePage> {
   _VodEntry? _entry;
   List<_VodEntry> _lastEntries = const [];
 
+  /// TV 启动默认焦点：源列表就绪后一次性落到 Tab 选中项。
+  /// 启动首帧源还没加载、选中 Tab 不存在，顶栏设置按钮的
+  /// autofocus 会先抢焦，之后选中 Tab 的 autofocus 不会再抢回，
+  /// 所以等源就绪显式 requestFocus 一次；只做这一次，之后
+  /// 进出设置/切源都不再抢用户当前焦点。
+  final GlobalKey<_LargeSourceBarState> _sourceBarKey = GlobalKey();
+  bool _initialTabFocusScheduled = false;
+
   static String _cacheKey(PluginSourceInfo source) => '${source.id}\n${source.url}';
 
   /// 收藏是首页内层不是路由：TV 返回先退回源首页一层，
@@ -370,6 +378,14 @@ class _VodHomePageState extends State<VodHomePage> {
   /// 不闪动），内容区淡入切换；看过的源走会话缓存不闪骨架，
   /// 首次打开的源也只在内容区显示骨架。
   Widget _buildLarge(VodForm form, VodSourceSession? session) {
+    // TV 启动默认焦点落 Tab 选中项：源就绪（选中 Tab 已存在）
+    // 后下一帧显式落焦一次，抢回启动时设置按钮抢走的焦点。
+    if (form.usesRemoteFocus && !_initialTabFocusScheduled && _sources.isNotEmpty) {
+      _initialTabFocusScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sourceBarKey.currentState?.focusSelectedTab();
+      });
+    }
     final ready = session != null && !_loading && _error == null;
     final Widget content;
     final String contentKey;
@@ -463,6 +479,7 @@ class _VodHomePageState extends State<VodHomePage> {
   }) {
     if (form.isPortrait) return const SizedBox.shrink();
     return _LandscapeTopBar(
+      sourceBarKey: _sourceBarKey,
       titles: [_favoritesTabTitle, for (final source in _sources) source.name],
       selectedIndex: _showFavorites ? 0 : _sourceIndex + 1,
       entries: entries,
@@ -562,7 +579,7 @@ class _LargeSourceBar extends StatefulWidget {
   final List<String> titles;
   final int selectedIndex;
   final ValueChanged<int> onSelectTab;
-  const _LargeSourceBar({required this.titles, required this.selectedIndex, required this.onSelectTab});
+  const _LargeSourceBar({super.key, required this.titles, required this.selectedIndex, required this.onSelectTab});
 
   @override
   State<_LargeSourceBar> createState() => _LargeSourceBarState();
@@ -575,6 +592,32 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
 
   late final ScrollController _scroll = ScrollController(initialScrollOffset: _finiteOr(_savedOffset));
   double _viewportWidth = 0;
+
+  /// 每 Tab 一个焦点节点：启动默认焦点显式落选中项用，
+  /// 不靠 autofocus（启动时选中 Tab 还不存在、设置按钮先抢焦，
+  /// autofocus 之后不会抢回）。
+  final Map<int, FocusNode> _tabFocusNodes = {};
+
+  FocusNode _tabNode(int index) => _tabFocusNodes.putIfAbsent(index, () => FocusNode(debugLabel: 'vod-home-tab-$index'));
+
+  /// 把焦点落到当前选中 Tab（TV 启动默认焦点）。
+  /// 选中项可能还没被懒列表构建（滚动偏移停在远处）：先居中
+  /// 滚动，下一帧构建出来再落焦，还没有就再等一帧。
+  void focusSelectedTab() {
+    if (!mounted) return;
+    _center(widget.selectedIndex, animate: false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final node = _tabFocusNodes[widget.selectedIndex];
+      if (node != null && node.context != null) {
+        node.requestFocus();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tabFocusNodes[widget.selectedIndex]?.requestFocus();
+        });
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -596,6 +639,9 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
   @override
   void dispose() {
     _scroll.dispose();
+    for (final node in _tabFocusNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -663,6 +709,7 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
               selected: index == widget.selectedIndex,
               autofocus: index == widget.selectedIndex,
               entry: index == widget.selectedIndex,
+              focusNode: _tabNode(index),
               onFocusChange: (focused) {
                 if (focused) _center(index, animate: true);
               },
@@ -683,6 +730,8 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
 /// 下层源 Tab 横滑（分类按钮弹出独立分类页，不占顶栏）。
 /// TV 方向键在两层间空间导航，焦点微光+放大走全局主题。
 class _LandscapeTopBar extends StatelessWidget {
+  /// Tab 栏状态钥匙：TV 启动默认焦点落选中项时父级经它落焦。
+  final GlobalKey<_LargeSourceBarState>? sourceBarKey;
   final List<String> titles;
   final int selectedIndex;
   final List<_VodEntry> entries;
@@ -692,6 +741,7 @@ class _LandscapeTopBar extends StatelessWidget {
   final VoidCallback onOpenSettings;
   final VoidCallback? onOpenSearch;
   const _LandscapeTopBar({
+    this.sourceBarKey,
     required this.titles,
     required this.selectedIndex,
     required this.entries,
@@ -760,7 +810,7 @@ class _LandscapeTopBar extends StatelessWidget {
             enter: DpadEnterBehavior.entry,
             child: SizedBox(
               height: metrics.sourceBarHeight,
-              child: _LargeSourceBar(titles: titles, selectedIndex: selectedIndex, onSelectTab: onSelectTab),
+              child: _LargeSourceBar(key: sourceBarKey, titles: titles, selectedIndex: selectedIndex, onSelectTab: onSelectTab),
             ),
           ),
         ],
