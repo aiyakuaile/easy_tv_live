@@ -156,7 +156,7 @@ class _TvPageState extends State<TvPage> {
 
   void _openDrawer(BuildContext context) {
     if (!Scaffold.of(context).isDrawerOpen) {
-      LatencyCheckerUtil.latencies.clear();
+      LatencyCheckerUtil.clearCache();
       Scaffold.of(context).openDrawer();
     }
   }

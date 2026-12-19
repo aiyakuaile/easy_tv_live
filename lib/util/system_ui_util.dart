@@ -27,6 +27,19 @@ class SystemUiUtil {
     return orientation == Orientation.landscape ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge;
   }
 
+  /// 恢复自动横竖屏（竖屏 + 左右横屏）。直播竖屏/横屏按钮、
+  /// 播放页全屏都会锁方向，离开那些页面必须释放，否则影视
+  /// 首页/详情被残留锁钉死在一个方向不跟随旋转。
+  /// TV/桌面没有方向概念，不碰。
+  static void restoreAutoOrientation() {
+    if (!EnvUtil.isMobile || EnvUtil.isTV()) return;
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
   /// 按当前方向应用系统栏模式。重复调用同模式无副作用。
   static void applyForOrientation(Orientation orientation) {
     final mode = modeFor(isMobile: EnvUtil.isMobile, isTv: EnvUtil.isTV(), orientation: orientation);

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'live_home_page.dart';
 import 'plugin/plugin_store.dart';
 import 'router_keys.dart';
+import 'util/system_ui_util.dart';
 import 'vod/vod_home_page.dart';
 import 'widget/tv_back_scope.dart';
 
@@ -72,6 +73,10 @@ class _HomePageState extends State<HomePage> {
   bool _pendingSwitch = false;
   int _liveEpoch = 0;
 
+  /// 上次已为其恢复自动方向的影视首页标识，去重防重复调平台通道，
+  /// 也避免播放页全屏锁方向期间首页重建把锁解掉。
+  String? _orientationRestoredFor;
+
   _HomeDescriptor get _current =>
       (isVod: PluginStore.isVodActive, url: PluginStore.activeVodUrl, revision: PluginStore.subscriptionsRevision);
 
@@ -105,6 +110,18 @@ class _HomePageState extends State<HomePage> {
               _pendingSwitch = false;
             }
             _shown = current;
+            if (current.isVod) {
+              // 影视首页必须跟随自动横竖屏：直播竖屏/横屏按钮、
+              // 播放页退出全屏留下的方向锁在这里释放。只在
+              // 切到影视/从设置页回来时恢复一次。
+              final key = '${current.url}-r${current.revision}';
+              if (_orientationRestoredFor != key) {
+                _orientationRestoredFor = key;
+                WidgetsBinding.instance.addPostFrameCallback((_) => SystemUiUtil.restoreAutoOrientation());
+              }
+            } else {
+              _orientationRestoredFor = null;
+            }
             // TV 返回：一层层 pop，最后一层双击才退出（内层如
             // 频道抽屉先关）。covered 时前台是设置/订阅路由，
             // 返回先 pop 那一层，不经这里。

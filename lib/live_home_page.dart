@@ -26,6 +26,7 @@ import 'util/epg_util.dart';
 import 'util/log_util.dart';
 import 'util/m3u_util.dart';
 import 'util/player_kernel_util.dart';
+import 'util/system_ui_util.dart';
 import 'widget/empty_page.dart';
 import 'util/app_theme.dart';
 import 'widget/app_focusable.dart';
@@ -319,6 +320,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
     // 切到影视首页时作废在途初始化，并先静音/暂停再释放；
     // 只 dispose 的话，释放完成前声音还在，内核切换后还可能停不掉。
     _playGeneration++;
+    // 竖屏/横屏按钮锁的方向随直播页离开一并释放，
+    // 不能把影视首页钉死在一个方向。
+    SystemUiUtil.restoreAutoOrientation();
     unawaited(WakelockPlus.disable());
     final controller = _playerController;
     _playerController = null;
@@ -543,7 +547,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
                         top: -2,
                         right: 8,
                         child: FutureBuilder<Color>(
-                          future: LatencyCheckerUtil.checkLatencies(sources[index]),
+                          future: LatencyCheckerUtil.checkLatencies(sources[index], userAgent: _channelListModel?.uaHint),
                           initialData: Colors.transparent,
                           builder: (BuildContext context, AsyncSnapshot<Color> snapshot) {
                             return Container(
@@ -643,7 +647,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
                                       child: Row(
                                         children: [
                                           FutureBuilder<Color>(
-                                            future: LatencyCheckerUtil.checkLatencies(sources[index]),
+                                            future: LatencyCheckerUtil.checkLatencies(sources[index], userAgent: _channelListModel?.uaHint),
                                             initialData: Colors.transparent,
                                             builder: (context, snapshot) {
                                               return Container(

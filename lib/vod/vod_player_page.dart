@@ -19,6 +19,7 @@ import '../util/http_error.dart';
 import '../util/log_util.dart';
 import '../util/app_theme.dart';
 import '../util/player_kernel_util.dart';
+import '../util/system_ui_util.dart';
 import '../widget/live_glass.dart';
 import '../widget/video_hold_bg.dart';
 import 'media_proxy.dart';
@@ -815,14 +816,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
 
   /// 离开播放页恢复自动方向和系统栏，不能把整个应用锁在横屏/竖屏。
   void _restoreOrientation() {
-    // 重复叠出的第二个播放页不拥有播放，也没改过方向，不能动第一个页面的全屏状态。
-    if (!_showFullscreenButton || (!_ownsPlayback && !_fullscreen)) return;
-    // 只恢复自动方向；系统栏随实际方向走：回横屏详情保持沉浸、回竖屏恢复显示。
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    // 离开播放页无条件恢复自动方向（TV/桌面内部跳过）：
+    // 退出全屏锁的 portraitUp、全屏锁的横屏都不能带回
+    // 详情/首页。系统栏随实际方向走。
+    SystemUiUtil.restoreAutoOrientation();
   }
 
   bool get _progressAvailable => !widget.isLive && (_controller?.value.isInitialized ?? false);

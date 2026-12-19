@@ -430,13 +430,14 @@ class _SubScribePageState extends State<SubScribePage> {
     final refreshing = _refreshingUrls.contains(subscription.url);
     final enabledCount = subscription.sources.where((e) => PluginStore.isSourceEnabled(subscription.url, e.id)).length;
     // 只显示创建/更新时间 + 源开启个数，不显示链接；刷新过显示更新时间。
+    // 两项分两行展示：一行拼在一起太长，窄卡片放不下会被省略。
     final refreshed = subscription.updatedAt > subscription.addedAt;
     final timeMs = refreshed ? subscription.updatedAt : subscription.addedAt;
     final subtitle = [
       if (timeMs > 0)
         '${refreshed ? S.current.updateTime : S.current.createTime}：${DateUtil.formatDateMs(timeMs, format: DateFormats.yMoDHM)}',
       S.current.setSourcesEnabledCount(enabledCount, subscription.sources.length),
-    ].join(' · ');
+    ].join('\n');
     return Container(
       padding: const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 16),
       decoration: BoxDecoration(
@@ -468,8 +469,8 @@ class _SubScribePageState extends State<SubScribePage> {
             padding: const EdgeInsets.only(left: 56),
             child: Text(
               subtitle,
-              style: const TextStyle(color: Colors.white54, fontSize: 13),
-              maxLines: 1,
+              style: const TextStyle(color: Colors.white54, fontSize: 13, height: 1.5),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ),
