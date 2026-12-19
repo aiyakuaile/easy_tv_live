@@ -12,7 +12,34 @@ class LiveGlassPanel extends StatelessWidget {
   final double radius;
   final EdgeInsetsGeometry? padding;
 
-  const LiveGlassPanel({super.key, required this.child, this.radius = 28, this.padding});
+  /// 底色不透明度。默认 0.45；小胶囊浮在暗背景上时可调高，
+  /// 否则玻璃感看不出来、只剩文字。
+  final double alpha;
+
+  /// 细描边（可选）：小胶囊靠它在暗背景上界定边缘，大面板不用。
+  final Color? borderColor;
+
+  /// 玻璃底色调。默认近黑；压在氛围底上时可换蓝灰，
+  /// 让面板与底色同色系、不显一块黑板。
+  final Color tint;
+
+  /// 背景模糊强度。默认 16；氛围底上调大更透、光晕晕开。
+  final double blurSigma;
+
+  /// 投影浓度。默认 0.45；氛围底上调低，避免黑影割裂底色。
+  final double shadowAlpha;
+
+  const LiveGlassPanel({
+    super.key,
+    required this.child,
+    this.radius = 28,
+    this.padding,
+    this.alpha = 0.45,
+    this.borderColor,
+    this.tint = const Color(0xFF0B0F14),
+    this.blurSigma = 16,
+    this.shadowAlpha = 0.45,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -20,15 +47,25 @@ class LiveGlassPanel extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.45), blurRadius: 32, offset: const Offset(0, 12))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: shadowAlpha),
+            blurRadius: 32,
+            offset: const Offset(0, 12),
+          ),
+        ],
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
           child: Container(
             padding: padding,
-            decoration: BoxDecoration(color: const Color(0xFF0B0F14).withValues(alpha: 0.45), borderRadius: borderRadius),
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: alpha),
+              borderRadius: borderRadius,
+              border: borderColor == null ? null : Border.all(color: borderColor!, width: 1),
+            ),
             child: child,
           ),
         ),

@@ -216,6 +216,13 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
   }
 
   KeyEventResult _onKeyEvent(BuildContext context, FocusNode node, KeyEvent event) {
+    // TV 返回只走 TvBackScope（系统 popRoute → PopScope → 内层关闭）：
+    // 遥控返回键同一次按键既发 goBack 键事件、又发 popRoute，这里若
+    // 再关一次抽屉，键事件先到把抽屉关掉（onDrawerChanged 同步置
+    // _drawerIsOpen=false），随后 popRoute 到 TvBackScope 时内层已无
+    // 可关，就会误报「再按一次返回退出」。非 TV 没有 TvBackScope，
+    // 保留 Esc/返回键关抽屉。
+    if (EnvUtil.isTV()) return KeyEventResult.ignored;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.escape ||
@@ -279,6 +286,21 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
         }
         // TV 毛玻璃档：字号/行高放大一档，遥控焦点由飞移高亮呈现。
         final tvGlass = widget.glassStyle && EnvUtil.isTV();
+        // 条目底透明时，整件微光的阴影会透进框内：中心亮、边缘
+        // 被 blur 摊薄，环与内层亮填充之间留一圈暗带，看起来像
+        // focus 框与底色有间隙。本面板条目关掉整件微光，改用
+        // 均匀 spotlight 填充——填充与环同矩形，一路贴到环内边，
+        // 无间隙；宽条目不放大（1.06 会胀满列宽、贴边线），框与选中底同尺寸、留列内边距。
+        final itemHighlight = DpadHighlight(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.all(1),
+          nudgeOffset: 8,
+          effects: [
+            DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.28),
+            DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98),
+          ],
+        );
         final itemHeight = MediaQuery.sizeOf(context).height < 430 ? 46.0 : (tvGlass ? 56.0 : _itemHeight);
         final panelRow = Row(
           children: [
@@ -302,6 +324,9 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                         entry: isPlayingGroup,
                         // 玻璃档条目圆角 _itemRadius，非玻璃档为直角矩形。
                         focusRadius: widget.glassStyle ? _itemRadius : 0,
+                        focusGlow: false,
+                        focusScale: false,
+                        highlight: itemHighlight,
                         onFocusChange: (focused) {
                           if (focused) _onGroupFocused(index);
                         },
@@ -377,6 +402,9 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                               entry: isPlaying,
                               // 玻璃档条目圆角 _itemRadius，非玻璃档为直角矩形。
                               focusRadius: widget.glassStyle ? _itemRadius : 0,
+                              focusGlow: false,
+                              focusScale: false,
+                              highlight: itemHighlight,
                               focusNode: _focusNodeOf(channel),
                               autofocus: widget.autofocusPlaying && isPlaying,
                               scrollAlignment: DpadRevealAlignment.center,
@@ -483,6 +511,9 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                                   entry: isCurrent,
                                   // 玻璃档条目圆角 _itemRadius，非玻璃档为直角矩形。
                                   focusRadius: widget.glassStyle ? _itemRadius : 0,
+                                  focusGlow: false,
+                                  focusScale: false,
+                                  highlight: itemHighlight,
                                   onSelect: null,
                                   builder: (context, state, child) {
                                     if (widget.glassStyle) {

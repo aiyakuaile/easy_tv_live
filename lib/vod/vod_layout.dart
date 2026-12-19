@@ -847,6 +847,9 @@ class VodChip extends StatelessWidget {
   /// 横屏首页按屏幕档位传字号/横向内边距；不传走旧默认（详情/播放页不变）。
   final double? fontSize;
   final double? hPadding;
+
+  /// 纵向内边距；详情页播放/收藏钮传大值把按钮高度翻倍。
+  final double? vPadding;
   const VodChip({
     super.key,
     required this.title,
@@ -861,6 +864,7 @@ class VodChip extends StatelessWidget {
     this.onDirection,
     this.fontSize,
     this.hPadding,
+    this.vPadding,
   });
 
   @override
@@ -888,7 +892,7 @@ class VodChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: VodMotion.duration(context, VodMotion.normal),
           curve: VodMotion.curve,
-          padding: EdgeInsets.symmetric(horizontal: hPadding ?? (form.isTv ? 22 : 16), vertical: 9),
+          padding: EdgeInsets.symmetric(horizontal: hPadding ?? (form.isTv ? 22 : 16), vertical: vPadding ?? 9),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),

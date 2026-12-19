@@ -3535,84 +3535,88 @@ class _VodCategoryPageState extends State<_VodCategoryPage> {
     final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
     return Scaffold(
       backgroundColor: form.isPortrait ? _PortraitColors.background : VodColors.background,
-      body: SafeArea(
-        top: form.isPortrait,
-        bottom: form.isPortrait,
-        left: form.isPortrait,
-        right: form.isPortrait,
-        child: Column(
-          children: [
-            DpadRegion(
-              debugLabel: 'vod-category-header',
-              enter: DpadEnterBehavior.entry,
-              child: Container(
-                decoration: BoxDecoration(color: form.isPortrait ? _PortraitColors.background : VodColors.surface),
-                // 页眉一行：返回键 + 分类项 + 右侧「源名称 | 分类」。
-                // 分类实际不多，不再上下两层占高；分类项占中间弹性区，
-                // 溢出横滑，右侧源名限宽省略不挤分类项。
-                child: Padding(
-                  padding: EdgeInsets.only(left: pad - 6, right: pad),
-                  child: Row(
-                    children: [
-                      _TopBarAction(
-                        icon: Icons.arrow_back,
-                        label: S.current.vodBack,
-                        autofocus: form.isTv,
-                        onTap: () => Navigator.of(context).maybePop(),
-                      ),
-                      Expanded(
-                        child: _CategoryFilterBar(categories: _categories, selectedId: _selectedId, onSelect: _select ?? (_) {}),
-                      ),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: form.isPortrait ? 120 : 280),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                widget.session.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: form.isPortrait ? 14 : 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                  height: 1,
+      body: AmbientBackground(
+        child: SafeArea(
+          top: form.isPortrait,
+          bottom: form.isPortrait,
+          left: form.isPortrait,
+          right: form.isPortrait,
+          child: Column(
+            children: [
+              DpadRegion(
+                debugLabel: 'vod-category-header',
+                enter: DpadEnterBehavior.entry,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: (form.isPortrait ? _PortraitColors.background : VodColors.surface).withValues(alpha: 0.25),
+                  ),
+                  // 页眉一行：返回键 + 分类项 + 右侧「源名称 | 分类」。
+                  // 分类实际不多，不再上下两层占高；分类项占中间弹性区，
+                  // 溢出横滑，右侧源名限宽省略不挤分类项。
+                  child: Padding(
+                    padding: EdgeInsets.only(left: pad - 6, right: pad),
+                    child: Row(
+                      children: [
+                        _TopBarAction(
+                          icon: Icons.arrow_back,
+                          label: S.current.vodBack,
+                          autofocus: form.isTv,
+                          onTap: () => Navigator.of(context).maybePop(),
+                        ),
+                        Expanded(
+                          child: _CategoryFilterBar(categories: _categories, selectedId: _selectedId, onSelect: _select ?? (_) {}),
+                        ),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: form.isPortrait ? 120 : 280),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  widget.session.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontSize: form.isPortrait ? 14 : 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                    height: 1,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Text(
-                              '  |  ${S.current.vodCategories}',
-                              maxLines: 1,
-                              style: TextStyle(fontSize: form.isPortrait ? 14 : 15, color: VodColors.textSecondary, height: 1),
-                            ),
-                          ],
+                              Text(
+                                '  |  ${S.current.vodCategories}',
+                                maxLines: 1,
+                                style: TextStyle(fontSize: form.isPortrait ? 14 : 15, color: VodColors.textSecondary, height: 1),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            Expanded(
-              child: DpadRegion(
-                debugLabel: 'vod-category-content',
-                enter: DpadEnterBehavior.nearest,
-                child: _CatalogView(
-                  session: widget.session,
-                  onCategoriesChanged: (categories, selectedId, onSelect) {
-                    if (identical(categories, _categories) && selectedId == _selectedId) return;
-                    setState(() {
-                      _categories = categories;
-                      _selectedId = selectedId;
-                      _select = onSelect;
-                    });
-                  },
+              Expanded(
+                child: DpadRegion(
+                  debugLabel: 'vod-category-content',
+                  enter: DpadEnterBehavior.nearest,
+                  child: _CatalogView(
+                    session: widget.session,
+                    onCategoriesChanged: (categories, selectedId, onSelect) {
+                      if (identical(categories, _categories) && selectedId == _selectedId) return;
+                      setState(() {
+                        _categories = categories;
+                        _selectedId = selectedId;
+                        _select = onSelect;
+                      });
+                    },
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -4212,92 +4216,89 @@ class _VodSearchPageState extends State<_VodSearchPage> {
       },
       child: Scaffold(
         backgroundColor: VodColors.background,
-        body: Stack(
-          children: [
-            // 背景只做极淡的左上主题色光晕，衬托左栏玻璃卡，不抢内容。
-            Positioned(
-              left: -180,
-              top: -220,
-              child: Container(
-                width: 560,
-                height: 560,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(colors: [VodColors.accent.withValues(alpha: 0.10), Colors.transparent]),
+        body: AmbientBackground(
+          child: Stack(
+            children: [
+              Padding(
+                // 上下间距一致：右栏内容顶距与页面底距同为 24。
+                padding: EdgeInsets.fromLTRB(pad, 24, pad, 24),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final keyboardWidth = (constraints.maxWidth * 0.36).clamp(380.0, 520.0);
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: keyboardWidth,
+                          child: Column(
+                            children: [
+                              Focus(
+                                canRequestFocus: false,
+                                skipTraversal: true,
+                                onFocusChange: (hasFocus) {
+                                  if (hasFocus && _tvFocusInResults) setState(() => _tvFocusInResults = false);
+                                },
+                                child: Row(
+                                  children: [
+                                    _SearchBackButton(onTap: () => Navigator.of(context).maybePop()),
+                                    const SizedBox(width: 16),
+                                    Text(
+                                      S.current.vodSearch,
+                                      style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: Colors.white, height: 1),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Expanded(
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Positioned.fill(
+                                      // 氛围底上的左卡：玻璃更透（alpha 0.45→0.18）、
+                                      // 蓝灰色调与底色同系、模糊加大晕开光晕，
+                                      // 只留一圈淡边框界定边缘，阴影压低不割裂底色。
+                                      child: LiveGlassPanel(
+                                        radius: 28,
+                                        alpha: 0.18,
+                                        tint: const Color(0xFF1A2434),
+                                        blurSigma: 24,
+                                        shadowAlpha: 0.16,
+                                        borderColor: Colors.white.withValues(alpha: 0.08),
+                                        padding: const EdgeInsets.fromLTRB(28, 24, 28, 28),
+                                        child: _buildTvInputPane(query),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      left: -22,
+                                      top: 104,
+                                      child: Column(
+                                        children: [
+                                          _tvInputTag(phone: true, icon: Icons.smartphone, label: S.current.vodSearchPhoneInput),
+                                          const SizedBox(height: 10),
+                                          _tvInputTag(phone: false, icon: Icons.keyboard_outlined, label: S.current.vodSearchKeyInput),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 44),
+                        Expanded(
+                          child: ClipRect(
+                            child: Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 0), child: _buildTvResultsPane(form, query)),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
-            ),
-            Padding(
-              // 上下间距一致：右栏内容顶距与页面底距同为 24。
-              padding: EdgeInsets.fromLTRB(pad, 24, pad, 24),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final keyboardWidth = (constraints.maxWidth * 0.36).clamp(380.0, 520.0);
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(
-                        width: keyboardWidth,
-                        child: Column(
-                          children: [
-                            Focus(
-                              canRequestFocus: false,
-                              skipTraversal: true,
-                              onFocusChange: (hasFocus) {
-                                if (hasFocus && _tvFocusInResults) setState(() => _tvFocusInResults = false);
-                              },
-                              child: Row(
-                                children: [
-                                  _SearchBackButton(onTap: () => Navigator.of(context).maybePop()),
-                                  const SizedBox(width: 16),
-                                  Text(
-                                    S.current.vodSearch,
-                                    style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: Colors.white, height: 1),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            Expanded(
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Positioned.fill(
-                                    child: LiveGlassPanel(
-                                      radius: 28,
-                                      padding: const EdgeInsets.fromLTRB(28, 24, 28, 28),
-                                      child: _buildTvInputPane(query),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    left: -22,
-                                    top: 104,
-                                    child: Column(
-                                      children: [
-                                        _tvInputTag(phone: true, icon: Icons.smartphone, label: S.current.vodSearchPhoneInput),
-                                        const SizedBox(height: 10),
-                                        _tvInputTag(phone: false, icon: Icons.keyboard_outlined, label: S.current.vodSearchKeyInput),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 44),
-                      Expanded(
-                        child: ClipRect(
-                          child: Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 0), child: _buildTvResultsPane(form, query)),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -4341,14 +4342,52 @@ class _VodSearchPageState extends State<_VodSearchPage> {
     );
   }
 
+  /// 输入方式标签形状：左 14 大圆角 / 右 6 小圆角的书签耳。
+  static const _tvInputTagRadius = BorderRadius.horizontal(left: Radius.circular(14), right: Radius.circular(6));
+
+  /// 耳朵标签专属高亮：dpad 内置环/spotlight 只支持单圆角，
+  /// 套全局高亮右侧会被画成 14 大圆角、不贴标签形状；自定义
+  /// 效果按左 14 / 右 6 非对称画框。padding 按聚焦放大 1.06
+  /// 后尺寸外扩（46×3%+1 / 44×3%+1），框均匀包住放大后标签。
+  /// static final 只建一次，闭包效果每次新建会重播飞移动画。
+  static final _tvInputTagHighlight = DpadHighlight(
+    duration: const Duration(milliseconds: 240),
+    curve: Curves.easeOutCubic,
+    padding: const EdgeInsets.symmetric(horizontal: 46 * 0.03 + 1, vertical: 44 * 0.03 + 1),
+    nudgeOffset: 8,
+    effects: [DpadHighlightCustomEffect(_buildTvInputTagHighlight)],
+  );
+
+  static Widget _buildTvInputTagHighlight(BuildContext context, DpadHighlightState state) {
+    // state.radius 是探测到的左上角圆角（已含聚焦放大倍率）；
+    // 右侧按 6/14 比例还原，再加外扩量与标签同心。
+    final detected = state.radius ?? 14 * 1.06;
+    final scale = detected / 14;
+    const expand = 2.35;
+    final maxRadius = state.rect.shortestSide / 2;
+    final radius = BorderRadius.horizontal(
+      left: Radius.circular((detected + expand).clamp(0.0, maxRadius)),
+      right: Radius.circular((6 * scale + expand).clamp(0.0, maxRadius)),
+    );
+    Widget frame = DecoratedBox(
+      decoration: BoxDecoration(
+        color: VodColors.accent.withValues(alpha: 0.16),
+        borderRadius: radius,
+        border: Border.all(color: VodColors.accent, width: 2),
+      ),
+    );
+    if (state.pressed) frame = Transform.scale(scale: 0.98, child: frame);
+    return state.positioned(frame);
+  }
+
   /// 输入方式小标签：挂在卡片左边缘外侧的 icon 标签，
   /// 选中主题色实底，未选中深色底；确认键切换。
   Widget _tvInputTag({required bool phone, required IconData icon, required String label}) {
     final selected = _tvPhoneInput == phone;
     return AppFocusable(
-      // 标签左 14 / 右 6 非对称圆角，focusRadius 只能传单值：
-      // 取外露的左侧 14，右侧贴卡片边缘。
-      focusRadius: 14,
+      // 微光容器与高亮框都跟随左圆右小圆角的标签形状。
+      focusBorderRadius: _tvInputTagRadius,
+      highlight: _tvInputTagHighlight,
       tapToSelect: false,
       autofocus: phone,
       focusNode: phone ? _tvPhoneTabNode : _tvKeyTabNode,
@@ -4366,10 +4405,15 @@ class _VodSearchPageState extends State<_VodSearchPage> {
           height: 44,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? VodColors.accent : VodColors.surfaceHigh,
-            borderRadius: const BorderRadius.horizontal(left: Radius.circular(14), right: Radius.circular(6)),
+            // 未选中提亮蓝灰实底 + 淡边框，与氛围底拉开对比，
+            // 不再融进背景；聚焦再亮一档。选中仍纯主题色。
+            color: selected
+                ? VodColors.accent
+                : (state.focused ? const Color(0xFF3D4E68) : const Color(0xFF2E3A4D)).withValues(alpha: 0.94),
+            border: selected ? null : Border.all(color: Colors.white.withValues(alpha: state.focused ? 0.32 : 0.2)),
+            borderRadius: _tvInputTagRadius,
           ),
-          child: Icon(icon, size: 22, color: selected ? Colors.white : VodColors.textSecondary),
+          child: Icon(icon, size: 22, color: selected || state.focused ? Colors.white : Colors.white.withValues(alpha: 0.82)),
         ),
       ),
       child: const SizedBox(width: 46, height: 44),
@@ -4709,103 +4753,105 @@ class _VodSearchPageState extends State<_VodSearchPage> {
     final pad = form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding;
     return Scaffold(
       backgroundColor: form.isPortrait ? _PortraitColors.background : VodColors.background,
-      body: SafeArea(
-        // 横屏纯沉浸式铺满；竖屏保留安全区。
-        top: form.isPortrait,
-        bottom: form.isPortrait,
-        left: form.isPortrait,
-        right: form.isPortrait,
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    pad - 8,
-                    form.isPortrait ? 8 : (VodLandscapeMetrics.of(context).compactHeight ? 10 : 16),
-                    pad,
-                    12,
-                  ),
-                  child: Row(
-                    children: [
-                      _SearchBackButton(onTap: () => Navigator.of(context).maybePop()),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: TextField(
-                          controller: _controller,
-                          autofocus: form.isPortrait,
-                          style: TextStyle(fontSize: form.isTv ? 19 : 16),
-                          decoration: InputDecoration(
-                            hintText: S.current.vodSearchHint,
-                            hintStyle: const TextStyle(color: VodColors.textSecondary),
-                            prefixIcon: const Icon(Icons.search, color: VodColors.textSecondary),
-                            suffixIcon: _controller.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: S.current.vodClear,
-                                    icon: const Icon(Icons.clear, color: VodColors.textSecondary),
-                                    onPressed: () {
-                                      _controller.clear();
-                                      _onTextChanged('');
-                                      setState(() {});
-                                    },
-                                  ),
-                            filled: true,
-                            fillColor: VodColors.surface,
-                            contentPadding: EdgeInsets.symmetric(vertical: form.isTv ? 18 : 14),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
-                            // TV 焦点框由 dpad 飞移高亮统一画，输入框自身不再
-                            // 画一层红边，避免双层框；非 TV 保留主题色边框。
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(999),
-                              borderSide: form.isTv ? BorderSide.none : BorderSide(color: VodColors.accent, width: 1.5),
+      body: AmbientBackground(
+        child: SafeArea(
+          // 横屏纯沉浸式铺满；竖屏保留安全区。
+          top: form.isPortrait,
+          bottom: form.isPortrait,
+          left: form.isPortrait,
+          right: form.isPortrait,
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      pad - 8,
+                      form.isPortrait ? 8 : (VodLandscapeMetrics.of(context).compactHeight ? 10 : 16),
+                      pad,
+                      12,
+                    ),
+                    child: Row(
+                      children: [
+                        _SearchBackButton(onTap: () => Navigator.of(context).maybePop()),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: TextField(
+                            controller: _controller,
+                            autofocus: form.isPortrait,
+                            style: TextStyle(fontSize: form.isTv ? 19 : 16),
+                            decoration: InputDecoration(
+                              hintText: S.current.vodSearchHint,
+                              hintStyle: const TextStyle(color: VodColors.textSecondary),
+                              prefixIcon: const Icon(Icons.search, color: VodColors.textSecondary),
+                              suffixIcon: _controller.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: S.current.vodClear,
+                                      icon: const Icon(Icons.clear, color: VodColors.textSecondary),
+                                      onPressed: () {
+                                        _controller.clear();
+                                        _onTextChanged('');
+                                        setState(() {});
+                                      },
+                                    ),
+                              filled: true,
+                              fillColor: VodColors.surface.withValues(alpha: 0.55),
+                              contentPadding: EdgeInsets.symmetric(vertical: form.isTv ? 18 : 14),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+                              // TV 焦点框由 dpad 飞移高亮统一画，输入框自身不再
+                              // 画一层红边，避免双层框；非 TV 保留主题色边框。
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                borderSide: form.isTv ? BorderSide.none : BorderSide(color: VodColors.accent, width: 1.5),
+                              ),
                             ),
+                            textInputAction: TextInputAction.search,
+                            onChanged: (text) {
+                              setState(() {});
+                              _onTextChanged(text);
+                            },
+                            onSubmitted: (_) => _submit(),
                           ),
-                          textInputAction: TextInputAction.search,
-                          onChanged: (text) {
-                            setState(() {});
-                            _onTextChanged(text);
-                          },
-                          onSubmitted: (_) => _submit(),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      VodChip(title: S.current.vodSearch, onTap: () => _submit()),
-                    ],
-                  ),
-                ),
-                if (_suggestions.isNotEmpty)
-                  SizedBox(
-                    height: form.isTv ? 56 : 48,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                      padding: EdgeInsets.fromLTRB(pad, 0, pad, 8),
-                      itemCount: _suggestions.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (context, index) =>
-                          VodChip(title: _suggestions[index], icon: Icons.search, onTap: () => _submit(_suggestions[index])),
+                        const SizedBox(width: 12),
+                        VodChip(title: S.current.vodSearch, onTap: () => _submit()),
+                      ],
                     ),
                   ),
-                Expanded(child: _hasSearched ? _buildResults(form) : _buildGuide(form)),
-              ],
-            ),
-            // 手机协助只是辅助入口：小图标圆钮放右下角，不挤搜索栏。
-            if (form.isTv)
-              Positioned(
-                right: pad,
-                bottom: 24,
-                child: PhoneAssistButton(
-                  compact: true,
-                  tab: PhoneAssistTab.search,
-                  onFill: (text) {
-                    _controller.text = text;
-                    setState(() {});
-                    _submit(text);
-                  },
-                ),
+                  if (_suggestions.isNotEmpty)
+                    SizedBox(
+                      height: form.isTv ? 56 : 48,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                        padding: EdgeInsets.fromLTRB(pad, 0, pad, 8),
+                        itemCount: _suggestions.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 10),
+                        itemBuilder: (context, index) =>
+                            VodChip(title: _suggestions[index], icon: Icons.search, onTap: () => _submit(_suggestions[index])),
+                      ),
+                    ),
+                  Expanded(child: _hasSearched ? _buildResults(form) : _buildGuide(form)),
+                ],
               ),
-          ],
+              // 手机协助只是辅助入口：小图标圆钮放右下角，不挤搜索栏。
+              if (form.isTv)
+                Positioned(
+                  right: pad,
+                  bottom: 24,
+                  child: PhoneAssistButton(
+                    compact: true,
+                    tab: PhoneAssistTab.search,
+                    onFill: (text) {
+                      _controller.text = text;
+                      setState(() {});
+                      _submit(text);
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

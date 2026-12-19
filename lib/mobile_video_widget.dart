@@ -15,8 +15,9 @@ class MobileVideoWidget extends StatefulWidget {
   final String? toastString;
   final bool isLandscape;
   final Widget drawChild;
-  final bool isBuffering;
   final bool isPlaying;
+  final bool isRequesting;
+  final bool isBuffering;
   final double aspectRatio;
   final GestureTapCallback onChangeSubSource;
   final GestureTapCallback onPreviousChannel;
@@ -27,8 +28,9 @@ class MobileVideoWidget extends StatefulWidget {
     super.key,
     required this.controller,
     required this.drawChild,
-    required this.isBuffering,
     required this.isPlaying,
+    this.isRequesting = false,
+    this.isBuffering = false,
     required this.aspectRatio,
     // 数据源改变
     required this.onChangeSubSource,
@@ -83,8 +85,9 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
               toastString: widget.toastString,
               isLandscape: false,
               aspectRatio: max(widget.aspectRatio, 16 / 9),
-              isBuffering: widget.isBuffering,
               isPlaying: widget.isPlaying,
+              isRequesting: widget.isRequesting,
+              isBuffering: widget.isBuffering,
               changeChannelSources: widget.changeChannelSources,
               onChangeSubSource: widget.onChangeSubSource,
               drawerIsOpen: false,

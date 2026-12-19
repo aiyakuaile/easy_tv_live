@@ -20,6 +20,7 @@ import '../util/log_util.dart';
 import '../util/app_theme.dart';
 import '../util/player_kernel_util.dart';
 import '../widget/live_glass.dart';
+import '../widget/video_hold_bg.dart';
 import 'media_proxy.dart';
 import 'playback_history.dart';
 import 'vod_layout.dart';
@@ -76,7 +77,7 @@ class VodPlayerPage extends StatefulWidget {
   State<VodPlayerPage> createState() => _VodPlayerPageState();
 }
 
-class _VodPlayerPageState extends State<VodPlayerPage> {
+class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProviderStateMixin {
   /// 全局只允许一个影视播放页真正播放。连点或重复触发叠出第二个播放页时，
   /// 第二个直接退出，避免两个页面同时出声、退出一层后后台还在播。
   static Object? _activePageToken;
@@ -92,6 +93,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
   int _generation = 0;
   bool _loading = true;
   String? _error;
+
+  /// 播放中缓冲的进度条无限循环动画（扫光段在轨道内循环）。
+  /// 只在缓冲且控制层展示时 repeat，缓冲结束/控制层隐藏即停，
+  /// 不盖雪花、不放转圈——影视缓冲时 UI 层本来就展示，
+  /// 提示落在进度条本身。
+  late final AnimationController _bufferingAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
   bool _showControls = true;
   Timer? _hideTimer;
 
@@ -256,6 +263,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   @override
   void dispose() {
+    _bufferingAnim.dispose();
     widget.session?.release();
     _shutdown();
     _videoNode.dispose();
@@ -406,6 +414,18 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     if (_loading) return true;
     final value = _controller?.value;
     return value != null && value.isInitialized && (!value.isPlaying || value.isBuffering);
+  }
+
+  /// 缓冲扫光动画启停：缓冲且控制层展示时循环，余者停。
+  /// 在 build 里按状态同步，覆盖缓冲开始/结束、报错、播完、
+  /// 控制层显隐所有路径，不靠各处手动启停漏停。
+  /// repeat/stop 不同步通知 value 监听，在 build 中调用安全。
+  void _syncBufferingAnimation(bool buffering) {
+    if (buffering && _showControls) {
+      if (!_bufferingAnim.isAnimating) _bufferingAnim.repeat();
+    } else if (_bufferingAnim.isAnimating) {
+      _bufferingAnim.stop();
+    }
   }
 
   void _syncTvControlsPin() {
@@ -1347,6 +1367,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     final controller = _controller;
     final value = controller?.value;
     final buffering = value != null && value.isInitialized && value.isPlaying && value.isBuffering;
+    _syncBufferingAnimation(buffering && !_loading && _error == null && !_ended && !widget.isLive);
     final rawStage = Stack(
       fit: StackFit.expand,
       children: [
@@ -1356,23 +1377,21 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
           Center(
             child: AspectRatio(aspectRatio: value.aspectRatio == 0 ? 16 / 9 : value.aspectRatio, child: VideoPlayer(controller)),
           ),
-        if (_loading) _buildLoading(form),
-        // TV 中间不放播放图标：缓冲时只显示与直播同款 loading
-        // （居中 AppLoadingIndicator size 56），暂停只留控制层播放键。
-        // 非 TV 保留暂停大图标 / 缓冲转圈。
-        if (form.isTv && buffering && !_loading && _error == null && !_ended)
-          const Center(child: IgnorePointer(child: AppLoadingIndicator(size: 56))),
-        // 暂停大图标 / 缓冲转圈：纯视觉不拦截触摸，
-        // 暂停/继续走双击与控制条播放键，避免单击误触。
-        if (!form.isTv && value != null && value.isInitialized && !_loading && _error == null && !_ended)
+        // 雪花占位只在首帧未出时显示（与直播一致）：吉祥物电视图 +
+        // 动态雪花，不再放中心大 loading。播放中缓冲保留已有画面，
+        // 不盖雪花，提示落在进度条扫光循环。控制层在其上层。
+        if (_loading) _buildLoading(),
+        // 非 TV 暂停大图标（缓冲保留画面，提示在进度条扫光）：
+        // 纯视觉不拦截触摸，暂停/继续走双击与控制条播放键。
+        if (!form.isTv && value != null && value.isInitialized && !_loading && !buffering && _error == null && !_ended)
           Center(
             child: IgnorePointer(
               child: AnimatedScale(
-                scale: value.isPlaying && !buffering ? 0.8 : 1.0,
+                scale: value.isPlaying ? 0.8 : 1.0,
                 duration: VodMotion.duration(context, VodMotion.normal),
                 curve: VodMotion.curve,
                 child: AnimatedOpacity(
-                  opacity: value.isPlaying && !buffering ? 0 : 1,
+                  opacity: value.isPlaying ? 0 : 1,
                   duration: VodMotion.duration(context, VodMotion.fast),
                   child: Container(
                     width: form.isTv ? 96 : 78,
@@ -1382,9 +1401,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
                       shape: BoxShape.circle,
                       border: Border.all(color: VodColors.accent.withValues(alpha: 0.35)),
                     ),
-                    child: buffering
-                        ? Center(child: AppLoadingIndicator(size: form.isTv ? 52 : 40, strokeWidth: 3.5))
-                        : Icon(Icons.play_arrow, size: form.isTv ? 52 : 42, color: VodColors.cream),
+                    child: Icon(Icons.play_arrow, size: form.isTv ? 52 : 42, color: VodColors.cream),
                   ),
                 ),
               ),
@@ -1573,42 +1590,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
     );
   }
 
-  /// 加载占位：复古电视横版占位图铺满舞台 + 转圈 + 集名。
-  Widget _buildLoading(VodForm form) {
-    // TV 与直播同款：纯黑底居中 AppLoadingIndicator size 56，
-    // 不带占位图/文字，位置与直播缓冲 loading 一致。
-    if (form.isTv) {
-      return const Center(child: IgnorePointer(child: AppLoadingIndicator(size: 56)));
-    }
-    final spinnerSize = 52.0;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        const VodPlaceholderImage(asset: VodPlaceholders.videoLoading, cacheWidth: 800),
-        // 压暗一层，保证转圈与文字在图上可读。
-        const DecoratedBox(decoration: BoxDecoration(color: Color(0x59000000))),
-        Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppLoadingIndicator(size: spinnerSize, strokeWidth: 3),
-              const SizedBox(height: 18),
-              Text(
-                S.current.loading,
-                style: TextStyle(fontSize: form.isTv ? 19 : 15, fontWeight: FontWeight.w600, color: VodColors.cream),
-              ),
-              if (widget.episodes.length > 1) ...[
-                const SizedBox(height: 5),
-                Text(
-                  _episodeDisplayLabel(_index),
-                  style: TextStyle(fontSize: form.isTv ? 16 : 13, color: VodColors.textSecondary),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
+  /// 首帧未出占位：复用直播的吉祥物电视雪花图 + 动态雪花
+  /// （VideoHoldBg），底部文案带集名；无中心大 loading。
+  /// 播放中缓冲不用雪花，保留已有画面，进度条扫光循环提示。
+  /// 影视强制品牌图，不跟随必应背景设置。
+  Widget _buildLoading() {
+    return const IgnorePointer(child: VideoHoldBg(toastString: '', useBingBg: false));
   }
 
   /// TV 报错层按钮：显式焦点节点 + 方向键在重试/返回间移动，
@@ -2877,7 +2864,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
 
   /// 进度条：缓冲段浅色显示，拖动时滑块放大、时间气泡跟随，
   /// 松手才真正 seek（拖动中反复 seek 在低端盒子上很卡）。
+  /// 播放中缓冲时轨道内扫光段无限循环（indeterminate），
+  /// 已播段与圆点位置保留，仍可拖动/遥控 seek。
   Widget _progressSlider(VideoPlayerValue value) {
+    final buffering = !_loading && _error == null && !_ended && !_scrubbing && value.isInitialized && value.isPlaying && value.isBuffering;
     final durationMs = value.duration.inMilliseconds;
     final fraction = _scrubFraction ?? (durationMs == 0 ? 0.0 : (value.position.inMilliseconds / durationMs).clamp(0.0, 1.0));
     final buffered = <(double, double)>[
@@ -2885,89 +2875,96 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
         for (final range in value.buffered)
           ((range.start.inMilliseconds / durationMs).clamp(0.0, 1.0), (range.end.inMilliseconds / durationMs).clamp(0.0, 1.0)),
     ];
-    Widget buildSlider({bool focused = false}) => LayoutBuilder(
-      builder: (context, constraints) {
-        final bubbleLeft = (fraction * constraints.maxWidth - 36).clamp(0.0, (constraints.maxWidth - 72).clamp(0.0, double.infinity));
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            TweenAnimationBuilder<double>(
-              tween: Tween(end: (_scrubbing || focused) ? 1 : 0),
-              duration: VodMotion.duration(context, VodMotion.fast),
-              curve: VodMotion.curve,
-              builder: (context, t, child) => SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 3.5 + 2 * t,
-                  // TV 聚焦只落在圆点：圆点放大，overlay 微光晕开，
-                  // 不给整条进度条画框。
-                  thumbShape: _GlowThumbShape(enabledThumbRadius: 6 + 9 * t, glow: t),
-                  overlayShape: RoundSliderOverlayShape(overlayRadius: 14 + 10 * t),
-                  trackShape: _BufferedSliderTrackShape(buffered),
+    Widget buildSlider({bool focused = false}) {
+      Widget buildLayout() => LayoutBuilder(
+        builder: (context, constraints) {
+          final bubbleLeft = (fraction * constraints.maxWidth - 36).clamp(0.0, (constraints.maxWidth - 72).clamp(0.0, double.infinity));
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: (_scrubbing || focused) ? 1 : 0),
+                duration: VodMotion.duration(context, VodMotion.fast),
+                curve: VodMotion.curve,
+                builder: (context, t, child) => SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3.5 + 2 * t + (buffering ? 1.5 : 0),
+                    // TV 聚焦只落在圆点：圆点放大，overlay 微光晕开，
+                    // 不给整条进度条画框。
+                    thumbShape: _GlowThumbShape(enabledThumbRadius: 6 + 9 * t, glow: t),
+                    overlayShape: RoundSliderOverlayShape(overlayRadius: 14 + 10 * t),
+                    trackShape: _BufferedSliderTrackShape(buffered, indeterminate: buffering ? _bufferingAnim.value : null),
+                  ),
+                  child: child!,
                 ),
-                child: child!,
-              ),
-              // Slider 本体不接焦点（TV 焦点在外层 AppFocusable 上，
-              // 左右 seek 由 _onProgressDirection 处理）；触摸拖动不受影响。
-              child: Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                child: Slider(
-                  value: fraction,
-                  activeColor: VodColors.brandRedBright,
-                  thumbColor: Colors.white,
-                  overlayColor: WidgetStatePropertyAll(VodColors.brandRedBright.withValues(alpha: focused ? 0.35 : 0.18)),
-                  inactiveColor: Colors.white24,
-                  onChangeStart: (ratio) {
-                    setState(() {
-                      _scrubbing = true;
-                      _scrubFraction = ratio;
-                    });
-                    _hideTimer?.cancel();
-                  },
-                  onChanged: (ratio) => setState(() => _scrubFraction = ratio),
-                  onChangeEnd: (ratio) {
-                    final target = Duration(milliseconds: (durationMs * ratio).round());
-                    _controller?.seekTo(target);
-                    _saveHistory(position: target);
-                    setState(() {
-                      _scrubbing = false;
-                      _scrubFraction = null;
-                    });
-                    _pokeControls();
-                  },
+                // Slider 本体不接焦点（TV 焦点在外层 AppFocusable 上，
+                // 左右 seek 由 _onProgressDirection 处理）；触摸拖动不受影响。
+                child: Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  child: Slider(
+                    value: fraction,
+                    activeColor: VodColors.brandRedBright,
+                    thumbColor: Colors.white,
+                    overlayColor: WidgetStatePropertyAll(VodColors.brandRedBright.withValues(alpha: focused ? 0.35 : 0.18)),
+                    inactiveColor: Colors.white24,
+                    onChangeStart: (ratio) {
+                      setState(() {
+                        _scrubbing = true;
+                        _scrubFraction = ratio;
+                      });
+                      _hideTimer?.cancel();
+                    },
+                    onChanged: (ratio) => setState(() => _scrubFraction = ratio),
+                    onChangeEnd: (ratio) {
+                      final target = Duration(milliseconds: (durationMs * ratio).round());
+                      _controller?.seekTo(target);
+                      _saveHistory(position: target);
+                      setState(() {
+                        _scrubbing = false;
+                        _scrubFraction = null;
+                      });
+                      _pokeControls();
+                    },
+                  ),
                 ),
               ),
-            ),
-            if (_scrubbing)
-              Positioned(
-                left: bubbleLeft,
-                top: -36,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 72,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    decoration: BoxDecoration(
-                      color: VodColors.surface.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: VodColors.brandRedBright.withValues(alpha: 0.55)),
-                    ),
-                    child: Text(
-                      _formatDuration(Duration(milliseconds: (durationMs * fraction).round())),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: VodColors.cream,
-                        fontFeatures: [FontFeature.tabularFigures()],
+              if (_scrubbing)
+                Positioned(
+                  left: bubbleLeft,
+                  top: -36,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 72,
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      decoration: BoxDecoration(
+                        color: VodColors.surface.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: VodColors.brandRedBright.withValues(alpha: 0.55)),
+                      ),
+                      child: Text(
+                        _formatDuration(Duration(milliseconds: (durationMs * fraction).round())),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: VodColors.cream,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        );
-      },
-    );
+            ],
+          );
+        },
+      );
+      if (!buffering) return buildLayout();
+      // 每帧重建 SliderTheme 换轨道扫光相位；Slider 本体走
+      // TweenAnimationBuilder 的 child 复用，不重建手势层。
+      return AnimatedBuilder(animation: _bufferingAnim, builder: (context, _) => buildLayout());
+    }
+
     if (!EnvUtil.isTV()) return buildSlider();
     // TV 进度条可聚焦但弱化呈现：不要整条焦点框/底色/微光，
     // 焦点只落在圆点上（圆点放大+微光，见 _GlowThumbShape）；
@@ -2984,7 +2981,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> {
       onDirection: _onProgressDirection,
       builder: (context, state, child) => SizedBox(
         height: 48,
-        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: buildSlider(focused: state.focused)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: buildSlider(focused: state.focused),
+        ),
       ),
       child: const SizedBox.shrink(),
     );
@@ -3086,11 +3086,15 @@ class _GlowThumbShape extends RoundSliderThumbShape {
 }
 
 /// 带缓冲段的进度条轨道：未缓冲深灰、已缓冲浅白、已播红色。
-/// 只做矩形绘制，低端盒子逐帧重绘也无压力。
+/// 播放中缓冲时另有一段扫光在轨道内无限循环（indeterminate），
+/// 已播段与圆点保留。只做矩形/渐变绘制，低端盒子逐帧重绘也无压力。
 class _BufferedSliderTrackShape extends RoundedRectSliderTrackShape {
   /// 缓冲区间（起止比例 0–1）。
   final List<(double, double)> buffered;
-  const _BufferedSliderTrackShape(this.buffered);
+
+  /// 缓冲扫光相位 0–1；null 表示不在缓冲，不画扫光。
+  final double? indeterminate;
+  const _BufferedSliderTrackShape(this.buffered, {this.indeterminate});
 
   @override
   void paint(
@@ -3135,6 +3139,31 @@ class _BufferedSliderTrackShape extends RoundedRectSliderTrackShape {
         RRect.fromLTRBR(trackRect.left, trackRect.top, thumbCenter.dx, trackRect.bottom, radius),
         Paint()..color = sliderTheme.activeTrackColor ?? VodColors.brandRedBright,
       );
+    }
+    // 缓冲扫光：亮段从轨道左外扫到右外循环，边缘渐隐；
+    // 白色核心在已播红段与未播灰段上都看得见。
+    final phase = indeterminate;
+    if (phase != null && trackRect.width > 0) {
+      final segmentWidth = trackRect.width * 0.3;
+      final segmentLeft = trackRect.left - segmentWidth + phase * (trackRect.width + segmentWidth);
+      final segmentRect = Rect.fromLTWH(segmentLeft, trackRect.top, segmentWidth, trackRect.height);
+      canvas.save();
+      canvas.clipRRect(RRect.fromRectAndRadius(trackRect, radius));
+      canvas.drawRect(
+        segmentRect,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              Colors.white.withValues(alpha: 0),
+              VodColors.brandRedBright.withValues(alpha: 0.55),
+              Colors.white.withValues(alpha: 0.95),
+              VodColors.brandRedBright.withValues(alpha: 0.55),
+              Colors.white.withValues(alpha: 0),
+            ],
+            stops: const [0, 0.3, 0.5, 0.7, 1],
+          ).createShader(segmentRect),
+      );
+      canvas.restore();
     }
   }
 }

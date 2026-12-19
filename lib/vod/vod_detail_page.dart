@@ -10,6 +10,7 @@ import 'playback_history.dart';
 import 'vod_home_page.dart' show VodPosterCard, openVodDetail, showVodPosterMenu;
 import 'vod_layout.dart';
 import 'vod_player_page.dart';
+import '../widget/app_focusable.dart';
 
 /// 影视详情页：按内容模型动态呈现——封面/横版图、标题、评分、
 /// 年份/地区/类型/状态、标签、简介、演职、线路切换、选集、相关推荐，
@@ -373,62 +374,44 @@ class _VodDetailPageState extends State<VodDetailPage> {
                     VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
                   ],
                   const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: VodPressable(
-                          pressedScale: 0.97,
-                          child: FilledButton.icon(
-                            onPressed: () => _play(detail, _currentEpisodeIndex),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: VodColors.brandRedBright,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 15),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            icon: const Icon(Icons.play_arrow, size: 24),
-                            label: AnimatedSwitcher(
-                              duration: VodMotion.duration(context, VodMotion.fast),
-                              child: Text(
-                                _playButtonLabel(detail),
-                                key: ValueKey(_playButtonLabel(detail)),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1,
-                                  leadingDistribution: TextLeadingDistribution.even,
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: VodPressable(
+                            pressedScale: 0.97,
+                            child: FilledButton.icon(
+                              onPressed: () => _play(detail, _currentEpisodeIndex),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: VodColors.brandRedBright,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 42),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              icon: const Icon(Icons.play_arrow, size: 24),
+                              label: AnimatedSwitcher(
+                                duration: VodMotion.duration(context, VodMotion.fast),
+                                child: Text(
+                                  _playButtonLabel(detail),
+                                  key: ValueKey(_playButtonLabel(detail)),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1,
+                                    leadingDistribution: TextLeadingDistribution.even,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      VodPressable(
-                        pressedScale: 0.94,
-                        child: OutlinedButton.icon(
-                          onPressed: () => _toggleFavorite(detail),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: _isFavorite ? VodColors.accent : Colors.white,
-                            side: BorderSide(color: _isFavorite ? VodColors.accent : VodColors.divider),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                          icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, size: 22),
-                          label: Text(
-                            _isFavorite ? S.current.vodFavorited : S.current.vodFavorite,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              height: 1,
-                              leadingDistribution: TextLeadingDistribution.even,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                        const SizedBox(width: 12),
+                        _favoriteCircleButton(detail, iconSize: 40),
+                      ],
+                    ),
                   ),
                   ..._detailSections(detail, VodForm.phonePortrait),
                 ],
@@ -579,22 +562,22 @@ class _VodDetailPageState extends State<VodDetailPage> {
                       VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
                     ],
                     const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        VodChip(
-                          title: _playButtonLabel(detail),
-                          icon: Icons.play_arrow,
-                          autofocus: true,
-                          onTap: () => _play(detail, _currentEpisodeIndex),
-                        ),
-                        const SizedBox(width: 12),
-                        VodChip(
-                          title: _isFavorite ? S.current.vodFavorited : S.current.vodFavorite,
-                          icon: _isFavorite ? Icons.favorite : Icons.favorite_border,
-                          selected: _isFavorite,
-                          onTap: () => _toggleFavorite(detail),
-                        ),
-                      ],
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          VodChip(
+                            title: _playButtonLabel(detail),
+                            icon: Icons.play_arrow,
+                            // 高度翻倍：原约 35(TV)/34，纵向内边距 9→26.5/26。
+                            vPadding: form.isTv ? 26.5 : 26,
+                            autofocus: true,
+                            onTap: () => _play(detail, _currentEpisodeIndex),
+                          ),
+                          const SizedBox(width: 12),
+                          _favoriteCircleButton(detail, iconSize: 28),
+                        ],
+                      ),
                     ),
                     ..._detailSections(detail, form),
                   ],
@@ -604,6 +587,59 @@ class _VodDetailPageState extends State<VodDetailPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 收藏钮：圆形纯 icon、无文字，直径与播放钮同高（Row 拉伸 +
+  /// 正方形比例保证等高）。已收藏主题色实心白心，未收藏深色底
+  /// 空心；TV 焦点框走圆形（focusRadius 999）。
+  Widget _favoriteCircleButton(VodDetail detail, {required double iconSize}) {
+    Widget circle(bool focused, bool pressed) {
+      final bg = _isFavorite
+          ? VodColors.brandRedBright
+          : focused
+          ? VodColors.surfaceHigh
+          : VodColors.surface;
+      return AnimatedScale(
+        scale: pressed ? 0.94 : 1.0,
+        duration: VodMotion.duration(context, const Duration(milliseconds: 130)),
+        curve: VodMotion.curve,
+        child: AnimatedContainer(
+          duration: VodMotion.duration(context, VodMotion.normal),
+          curve: VodMotion.curve,
+          decoration: BoxDecoration(
+            color: bg,
+            shape: BoxShape.circle,
+            border: _isFavorite ? null : Border.all(color: VodColors.divider),
+          ),
+          alignment: Alignment.center,
+          child: AnimatedSwitcher(
+            duration: VodMotion.duration(context, VodMotion.fast),
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: animation,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: Icon(
+              _isFavorite ? Icons.favorite : Icons.favorite_border,
+              key: ValueKey(_isFavorite),
+              size: iconSize,
+              color: _isFavorite || focused ? Colors.white : VodColors.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AspectRatio(
+      aspectRatio: 1,
+      child: AppFocusable(
+        focusRadius: 999,
+        semanticLabel: _isFavorite ? S.current.vodFavorited : S.current.vodFavorite,
+        onSelect: () => _toggleFavorite(detail),
+        builder: (context, state, child) =>
+            GestureDetector(onTap: () => _toggleFavorite(detail), child: circle(state.focused, state.pressed)),
+        child: GestureDetector(onTap: () => _toggleFavorite(detail), child: circle(false, false)),
+      ),
     );
   }
 

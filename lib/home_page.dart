@@ -32,12 +32,16 @@ class HomeCoverObserver extends RouteObserver<ModalRoute<void>> {
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPop(route, previousRoute);
     if (_isCoverRoute(route)) _update(-1);
+    // pop 回第一层（首页）：记时刻，TvBackScope 守卫同一次返回键的
+    // 第二次分发，避免刚回首页就误报「再按一次退出」。
+    if (previousRoute?.isFirst ?? false) tvLastPopToHomeAt = DateTime.now();
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didRemove(route, previousRoute);
     if (_isCoverRoute(route)) _update(-1);
+    if (previousRoute?.isFirst ?? false) tvLastPopToHomeAt = DateTime.now();
   }
 
   @override

@@ -52,6 +52,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   VideoPlayerController? _playerController;
 
+  /// 请求资源中（拉频道列表）：左上角小转圈，请求回来就消失。
+  bool _isRequesting = true;
+
+  /// 播放中缓冲：同位置左上角小转圈。未出首帧时由雪花占位图
+  /// 表达加载，不转圈（控制器初始化后监听才同步此状态）。
   bool isBuffering = false;
 
   bool isPlaying = false;
@@ -69,7 +74,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   Future<void> _playVideo(String entMsg) async {
     if (!widget.active) return;
-    if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) return;
+    if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) {
+      return;
+    }
     final generation = ++_playGeneration;
     _errorHandling = false;
     _channelSerialNum = _currentChannel!.serialNum ?? 1;
@@ -79,6 +86,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
       timeoutNum = context.read<ThemeProvider>().timeoutSwitchLine;
     }
     toastString = S.current.lineToast(_sourceIndex + 1, _currentChannel!.title ?? '');
+    isPlaying = false;
+    isBuffering = false;
     setState(() {});
     final url = _currentChannel!.urls![_sourceIndex > _currentChannel!.urls!.length - 1 ? 0 : _sourceIndex].toString();
     LogUtil.v('PlayVideo:【$entMsg】正在播放:$_sourceIndex::${_currentChannel!.toJson()}');
@@ -138,12 +147,19 @@ class _LiveHomePageState extends State<LiveHomePage> {
       controller.addListener(_videoListener);
       if (!widget.active) {
         // 初始化期间进了设置/订阅页：不启动，回首页再播。
+        if (mounted) {
+          setState(() {
+            isPlaying = controller.value.isPlaying;
+          });
+        }
         await controller.pause();
         return;
       }
       unawaited(controller.play());
       setState(() {
-        toastString = S.current.loading;
+        isPlaying = controller.value.isPlaying;
+        isBuffering = controller.value.isBuffering;
+        toastString = '';
         aspectRatio = _playerController?.value.aspectRatio ?? 16 / 9;
       });
     } catch (e) {
@@ -152,6 +168,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
       final handled = await _handlePlayFailure(e.toString());
       if (!handled && mounted) {
         setState(() {
+          isPlaying = false;
+          isBuffering = false;
           toastString = S.current.playError(_currentChannel!.title ?? '');
         });
       }
@@ -213,29 +231,28 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   Future<void> _videoListener() async {
-    if (_playerController == null || _currentChannel == null) return;
-    // LogUtil.v('播放状态:::::${_playerController!.value.toString()}');
-    if (_playerController!.value.hasError && !_playerController!.value.isCompleted) {
+    if (_playerController == null || _currentChannel == null || !mounted) return;
+    final value = _playerController!.value;
+    // 缓冲状态先同步再处理错误：报错分支 return 不能挡住
+    // buffering 结束的同步，否则左上角转圈残留。
+    final buffering = value.isInitialized && value.isBuffering;
+    if (isPlaying != value.isPlaying || isBuffering != buffering) {
+      setState(() {
+        isPlaying = value.isPlaying;
+        isBuffering = buffering;
+      });
+    }
+    if (value.hasError && !value.isCompleted) {
       if (_errorHandling) return;
       _errorHandling = true;
-      final handled = await _handlePlayFailure(_playerController!.value.errorDescription);
+      final handled = await _handlePlayFailure(value.errorDescription);
       if (!handled && mounted) {
         setState(() {
+          isPlaying = false;
+          isBuffering = false;
           toastString = S.current.playError(_currentChannel!.title ?? '');
         });
       }
-      return;
-    }
-    if (isBuffering != _playerController!.value.isBuffering) {
-      setState(() {
-        isBuffering = _playerController!.value.isBuffering;
-      });
-    }
-
-    if (isPlaying != _playerController!.value.isPlaying) {
-      setState(() {
-        isPlaying = _playerController!.value.isPlaying;
-      });
     }
   }
 
@@ -260,7 +277,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   Future<void> _loadData() async {
-    await RemoteUtil.getRemoteData(context);
+    await RemoteUtil.getRemoteData(context, false);
     await _parseData(true);
     if (mounted) {
       if (context.read<ThemeProvider>().useAutoUpdate && Platform.isAndroid) {
@@ -315,7 +332,15 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   Future<void> _parseData([bool isSkipRestSerialNum = false]) async {
-    final resMap = await M3uUtil.getDefaultM3uData();
+    if (mounted && !_isRequesting) setState(() => _isRequesting = true);
+    final PlayChannelListModel? resMap;
+    try {
+      resMap = await M3uUtil.getDefaultM3uData();
+    } finally {
+      // 请求回来（成功/失败）请求转圈就消失；之后起播靠雪花
+      // 占位，播放中缓冲再由缓冲状态驱动同一位置小转圈。
+      if (mounted && _isRequesting) setState(() => _isRequesting = false);
+    }
     _channelListModel = resMap;
     _sourceIndex = 0;
     if (mounted && !isSkipRestSerialNum) {
@@ -342,6 +367,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
           unawaited(old.pause().catchError((_) {}));
           unawaited(old.dispose().catchError((_) {}));
         }
+        isPlaying = false;
+        isBuffering = false;
         toastString = 'UNKNOWN';
       });
     }
@@ -356,8 +383,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
         onTapChannel: _onTapChannel,
         toastString: toastString,
         controller: _playerController,
-        isBuffering: isBuffering,
         isPlaying: isPlaying,
+        isRequesting: _isRequesting,
+        isBuffering: isBuffering,
         aspectRatio: aspectRatio,
         onChangeSubSource: _parseData,
         changeChannelSources: _changeChannelSources,
@@ -374,8 +402,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
               controller: _playerController,
               changeChannelSources: _changeChannelSources,
               isLandscape: false,
-              isBuffering: isBuffering,
               isPlaying: isPlaying,
+              isRequesting: _isRequesting,
+              isBuffering: isBuffering,
               aspectRatio: aspectRatio,
               onChangeSubSource: _parseData,
               drawChild: ChannelDrawerPage(channelListModel: _channelListModel, onTapChannel: _onTapChannel, isLandscape: false),
@@ -439,8 +468,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
                           : TableVideoWidget(
                               toastString: toastString,
                               controller: _playerController,
-                              isBuffering: isBuffering,
                               isPlaying: isPlaying,
+                              isRequesting: _isRequesting,
+                              isBuffering: isBuffering,
                               aspectRatio: aspectRatio,
                               drawerIsOpen: _drawerIsOpen,
                               changeChannelSources: _changeChannelSources,
@@ -716,4 +746,3 @@ class _LiveHomePageState extends State<LiveHomePage> {
     Scaffold.of(context).openDrawer();
   }
 }
-

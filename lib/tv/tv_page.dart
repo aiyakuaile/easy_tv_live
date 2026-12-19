@@ -5,6 +5,7 @@ import 'package:easy_tv_live/widget/app_focusable.dart';
 import 'package:dpad/dpad.dart';
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
 import 'package:easy_tv_live/tv/tv_channel_drawer_page.dart';
+import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/latency_checker_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
@@ -32,8 +33,12 @@ class TvPage extends StatefulWidget {
   final GestureTapCallback? onChangeSubSource;
   final String? toastString;
   final bool isLandscape;
-  final bool isBuffering;
   final bool isPlaying;
+
+  /// 请求资源中（拉频道列表）/播放中缓冲：左上角小转圈。
+  /// 未出首帧不转圈，由雪花占位图表达加载。
+  final bool isRequesting;
+  final bool isBuffering;
   final double aspectRatio;
 
   const TvPage({
@@ -45,8 +50,9 @@ class TvPage extends StatefulWidget {
     this.onChangeSubSource,
     this.toastString,
     this.isLandscape = false,
-    this.isBuffering = false,
     this.isPlaying = false,
+    this.isRequesting = false,
+    this.isBuffering = false,
     this.aspectRatio = 16 / 9,
     required this.channelSerialNum,
   });
@@ -80,16 +86,25 @@ class _TvPageState extends State<TvPage> {
 
   bool _drawerIsOpen = false;
 
-  final ValueNotifier<String> _digitSelValue = ValueNotifier('');
+  /// 切台/选台提示：结构化数据（频道号 + 名称）渲染成玻璃胶囊，
+  /// 不再拼【号】名称大字。visible 单独控制淡入淡出：
+  /// 先淡出再移除数据，避免消失时硬切。
+  final ValueNotifier<({String? number, String title, bool visible})?> _overlay = ValueNotifier(null);
+  String _digitInput = '';
+  Timer? _overlayRemoveTimer;
 
-  bool get _digitSelecting => _digitSelValue.value.isNotEmpty && _digitTimer != null;
+  bool get _digitSelecting => _digitInput.isNotEmpty && _digitTimer != null;
 
-  void _showOverlay(String text, {Duration duration = const Duration(seconds: 2)}) {
+  void _showOverlay({String? number, required String title, Duration duration = const Duration(seconds: 2)}) {
     _cancelTimer?.cancel();
-    _digitSelValue.value = text;
+    _overlayRemoveTimer?.cancel();
+    _overlay.value = (number: number, title: title, visible: true);
     _cancelTimer = Timer(duration, () {
       _cancelTimer = null;
-      _digitSelValue.value = '';
+      final current = _overlay.value;
+      if (current == null) return;
+      _overlay.value = (number: current.number, title: current.title, visible: false);
+      _overlayRemoveTimer = Timer(const Duration(milliseconds: 280), () => _overlay.value = null);
     });
   }
 
@@ -101,12 +116,12 @@ class _TvPageState extends State<TvPage> {
     final target = widget.channelSerialNum + offset;
     final channel = M3uUtil.serialNumMap[target.toString()];
     if (channel != null) {
-      _showOverlay('【${channel.serialNum}】${channel.title}');
+      _showOverlay(number: '${channel.serialNum}', title: channel.title ?? '');
       widget.channelListModel?.playChannelIndex = channel.channelIndex;
       widget.channelListModel?.playGroupIndex = channel.groupIndex;
       widget.onTapChannel?.call(channel);
     } else {
-      _showOverlay(offset < 0 ? S.current.firstChannel : S.current.lastChannel);
+      _showOverlay(title: offset < 0 ? S.current.firstChannel : S.current.lastChannel);
     }
   }
 
@@ -213,16 +228,21 @@ class _TvPageState extends State<TvPage> {
 
   void _handleDigitInput(String digitNum) {
     if (widget.channelListModel == null || _cancelTimer != null) return;
-    if (digitNum == '0' && _digitSelValue.value.isEmpty) return;
+    if (digitNum == '0' && _digitInput.isEmpty) return;
     _digitTimer?.cancel();
-    _digitSelValue.value += digitNum;
+    _overlayRemoveTimer?.cancel();
+    _digitInput += digitNum;
+    // 输入中只显示频道号胶囊（无名称），确认跳转后换成号+名称。
+    _overlay.value = (number: _digitInput, title: '', visible: true);
     _digitTimer = Timer(const Duration(seconds: 2), () {
       _digitTimer = null;
-      final channel = M3uUtil.serialNumMap[_digitSelValue.value];
+      final input = _digitInput;
+      _digitInput = '';
+      final channel = M3uUtil.serialNumMap[input];
       if (channel == null) {
-        _showOverlay(S.current.noProgramDataReselect);
+        _showOverlay(title: S.current.noProgramDataReselect);
       } else {
-        _showOverlay(S.current.startPlayingChannel(channel.title ?? ''));
+        _showOverlay(number: '${channel.serialNum}', title: channel.title ?? '');
         widget.channelListModel?.playChannelIndex = channel.channelIndex;
         widget.channelListModel?.playGroupIndex = channel.groupIndex;
         widget.onTapChannel?.call(channel);
@@ -234,9 +254,10 @@ class _TvPageState extends State<TvPage> {
   void dispose() {
     TvBackLayers.unregister(_closeDrawerLayer);
     _cancelTimer?.cancel();
+    _overlayRemoveTimer?.cancel();
     _digitTimer?.cancel();
     _videoNode.dispose();
-    _digitSelValue.dispose();
+    _overlay.dispose();
     super.dispose();
   }
 
@@ -293,23 +314,85 @@ class _TvPageState extends State<TvPage> {
                                     aspectRatio: widget.aspectRatio,
                                     child: SizedBox(width: double.infinity, child: VideoPlayer(widget.controller!)),
                                   )
-                                : VideoHoldBg(toastString: _drawerIsOpen ? '' : widget.toastString),
+                                : VideoHoldBg(toastString: _drawerIsOpen ? '' : widget.toastString, animateSnow: !_drawerIsOpen),
                             if (_drawerIsOpen) const DatePositionWidget(glass: true, large: true),
-                            if (widget.isBuffering && !_drawerIsOpen) const AppLoadingIndicator(size: 56),
-                            ValueListenableBuilder<String>(
-                              valueListenable: _digitSelValue,
-                              builder: (BuildContext context, String value, Widget? child) {
-                                if (value.isEmpty) return const SizedBox.shrink();
+                            // 请求资源/播放中缓冲时左上角小转圈；首帧未出只靠雪花。
+                            if ((widget.isRequesting || widget.isBuffering) && !_drawerIsOpen)
+                              const Positioned(top: 28, left: 28, child: IgnorePointer(child: AppLoadingIndicator(size: 28))),
+                            ValueListenableBuilder<({String? number, String title, bool visible})?>(
+                              valueListenable: _overlay,
+                              builder: (BuildContext context, overlay, Widget? child) {
+                                if (overlay == null) return const SizedBox.shrink();
                                 return Align(
                                   alignment: Alignment.topRight,
                                   child: Padding(
                                     padding: const EdgeInsets.all(28),
-                                    child: LiveGlassPanel(
-                                      radius: 24,
-                                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                                      child: Text(
-                                        value,
-                                        style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w700, height: 1.1),
+                                    child: IgnorePointer(
+                                      child: AnimatedOpacity(
+                                        opacity: overlay.visible ? 1 : 0,
+                                        duration: const Duration(milliseconds: 240),
+                                        curve: Curves.easeOut,
+                                        child: AnimatedSlide(
+                                          offset: overlay.visible ? Offset.zero : const Offset(0, -0.18),
+                                          duration: const Duration(milliseconds: 240),
+                                          curve: Curves.easeOut,
+                                          // 玻璃胶囊：主题色圆点 + 频道号 | 名称。
+                                          // alpha 调高 + 细描边，暗背景上也看得出胶囊边缘，
+                                          // 不再只剩一排大字。
+                                          child: LiveGlassPanel(
+                                            radius: 999,
+                                            alpha: 0.62,
+                                            borderColor: Colors.white.withValues(alpha: 0.14),
+                                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                                            child: ConstrainedBox(
+                                              constraints: const BoxConstraints(maxWidth: 440),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    width: 8,
+                                                    height: 8,
+                                                    decoration: BoxDecoration(color: AppTheme.accent, shape: BoxShape.circle),
+                                                  ),
+                                                  if (overlay.number != null) ...[
+                                                    const SizedBox(width: 10),
+                                                    Text(
+                                                      overlay.number!,
+                                                      style: TextStyle(
+                                                        color: AppTheme.accent,
+                                                        fontSize: 20,
+                                                        fontWeight: FontWeight.w700,
+                                                        height: 1,
+                                                        letterSpacing: 0.5,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                  if (overlay.title.isNotEmpty) ...[
+                                                    if (overlay.number != null) ...[
+                                                      const SizedBox(width: 12),
+                                                      Container(width: 1, height: 18, color: Colors.white.withValues(alpha: 0.22)),
+                                                      const SizedBox(width: 12),
+                                                    ] else
+                                                      const SizedBox(width: 10),
+                                                    Flexible(
+                                                      child: Text(
+                                                        overlay.title,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 22,
+                                                          fontWeight: FontWeight.w600,
+                                                          height: 1,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -327,4 +410,3 @@ class _TvPageState extends State<TvPage> {
     );
   }
 }
-

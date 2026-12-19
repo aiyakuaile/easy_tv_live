@@ -53,6 +53,11 @@ class AppFocusable extends StatefulWidget {
   /// 与按钮同圆角，高亮随之贴合。
   final double? focusRadius;
 
+  /// 非对称圆角版 [focusRadius]（如左圆右小圆角的书签标签）：
+  /// 微光容器与按钮同形状。传了优先于 [focusRadius]；高亮环本身
+  /// dpad 只支持单圆角，这类按钮还要自带自定义 highlight 画框。
+  final BorderRadius? focusBorderRadius;
+
   const AppFocusable({
     super.key,
     required this.child,
@@ -79,6 +84,7 @@ class AppFocusable extends StatefulWidget {
     this.focusScale = true,
     this.focusGlow = true,
     this.focusRadius,
+    this.focusBorderRadius,
   }) : assert(effects == null || builder == null, 'Provide either effects or builder, not both.');
 
   @override
@@ -113,7 +119,8 @@ class _AppFocusableState extends State<AppFocusable> {
         if (!widget.focusGlow && e is DpadGlowEffect) return false;
         return true;
       }).toList();
-      if (widget.focusRadius != null) {
+      final glowRadius = widget.focusBorderRadius ?? (widget.focusRadius == null ? null : BorderRadius.circular(widget.focusRadius!));
+      if (glowRadius != null) {
         themeEffects = themeEffects
             .map(
               (e) => e is DpadGlowEffect
@@ -122,7 +129,7 @@ class _AppFocusableState extends State<AppFocusable> {
                       blurRadius: e.blurRadius,
                       spreadRadius: e.spreadRadius,
                       opacity: e.opacity,
-                      borderRadius: BorderRadius.circular(widget.focusRadius!),
+                      borderRadius: glowRadius,
                       duration: e.duration,
                     )
                   : e,
@@ -223,6 +230,10 @@ class TvFocusEffect extends StatelessWidget {
   /// 胶囊/圆形按钮的焦点框变成小圆角矩形。
   final double? focusRadius;
 
+  /// 非对称圆角版 [focusRadius]，透传给
+  /// [AppFocusable.focusBorderRadius]。
+  final BorderRadius? focusBorderRadius;
+
   /// 整行宽控件（如源设置开关行）放大 1.06 会溢出弹窗，传 false
   /// 只去放大、保留微光与高亮框。
   final bool focusScale;
@@ -239,6 +250,7 @@ class TvFocusEffect extends StatelessWidget {
     this.onFocusChange,
     this.semanticLabel,
     this.focusRadius,
+    this.focusBorderRadius,
     this.focusScale = true,
     this.highlight,
   });
@@ -249,6 +261,7 @@ class TvFocusEffect extends StatelessWidget {
     return AppFocusable(
       autofocus: autofocus,
       focusRadius: focusRadius,
+      focusBorderRadius: focusBorderRadius,
       focusScale: focusScale,
       highlight: highlight,
       enabled: onSelect != null,

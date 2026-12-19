@@ -19,8 +19,12 @@ class TableVideoWidget extends StatefulWidget {
   final GestureTapCallback? changeChannelSources;
   final String? toastString;
   final bool isLandscape;
-  final bool isBuffering;
   final bool isPlaying;
+
+  /// 请求资源中（拉频道列表）/播放中缓冲：左上角小转圈。
+  /// 未出首帧不转圈，由雪花占位图表达加载。
+  final bool isRequesting;
+  final bool isBuffering;
   final double aspectRatio;
   final bool drawerIsOpen;
   final GestureTapCallback onChangeSubSource;
@@ -30,8 +34,9 @@ class TableVideoWidget extends StatefulWidget {
   const TableVideoWidget({
     super.key,
     required this.controller,
-    required this.isBuffering,
     required this.isPlaying,
+    this.isRequesting = false,
+    this.isBuffering = false,
     required this.aspectRatio,
     required this.drawerIsOpen,
     required this.onChangeSubSource,
@@ -164,19 +169,21 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                         aspectRatio: widget.aspectRatio,
                         child: SizedBox(width: double.infinity, child: VideoPlayer(widget.controller!)),
                       ),
-                      if (!widget.isPlaying && !widget.drawerIsOpen)
+                      if (!widget.isPlaying && !widget.isBuffering && !widget.drawerIsOpen)
                         GestureDetector(
                           onTap: () {
                             widget.controller?.play();
                           },
                           child: const Icon(Icons.play_circle_outline, color: Colors.white, size: 50),
                         ),
-                      if (widget.isBuffering && !widget.drawerIsOpen) const AppLoadingIndicator(size: 48),
                     ],
                   )
-                : VideoHoldBg(toastString: widget.drawerIsOpen ? '' : widget.toastString),
+                : VideoHoldBg(toastString: widget.drawerIsOpen ? '' : widget.toastString, animateSnow: !widget.drawerIsOpen),
           ),
         ),
+        // 请求资源/播放中缓冲时左上角小转圈，结束即消失。
+        if ((widget.isRequesting || widget.isBuffering) && !widget.drawerIsOpen)
+          const Positioned(top: 20, left: 20, child: IgnorePointer(child: AppLoadingIndicator(size: 24))),
         if (_isShowOpView) ...[
           if (widget.drawerIsOpen || (!widget.drawerIsOpen && _isShowMenuBar && widget.isLandscape)) const DatePositionWidget(glass: true),
           if (widget.isLandscape)

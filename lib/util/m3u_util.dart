@@ -47,7 +47,10 @@ class M3uUtil {
           return null;
         }
       } else {
-        final newRes = await HttpUtil().getRequest(defaultModel.link == 'default' ? EnvUtil.videoDefaultChannelHost() : defaultModel.link!);
+        final newRes = await HttpUtil().getRequest(
+          defaultModel.link == 'default' ? EnvUtil.videoDefaultChannelHost() : defaultModel.link!,
+          isShowLoading: false,
+        );
         if (newRes != null) {
           LogUtil.v('已获取新数据::::::');
           m3uData = newRes;
@@ -121,7 +124,7 @@ class M3uUtil {
 
   static Future<String> _fetchData() async {
     final defaultM3u = EnvUtil.videoDefaultChannelHost();
-    final res = await HttpUtil().getRequest(defaultM3u);
+    final res = await HttpUtil().getRequest(defaultM3u, isShowLoading: false);
     if (res == null) {
       AppToast.show(S.current.getDefaultError);
       return '';
