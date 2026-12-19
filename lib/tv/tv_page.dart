@@ -10,6 +10,7 @@ import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
 import 'package:easy_tv_live/widget/live_glass.dart';
+import 'package:easy_tv_live/widget/tv_back_scope.dart';
 import 'package:easy_tv_live/widget/empty_page.dart';
 import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:flutter/services.dart';
@@ -57,6 +58,21 @@ class TvPage extends StatefulWidget {
 
 class _TvPageState extends State<TvPage> {
   final _videoNode = FocusNode(debugLabel: 'tv-video-surface');
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  /// 频道列表是抽屉不是路由：注册为内层返回层，列表打开时
+  /// 返回只关列表，不退出应用。
+  bool _closeDrawerLayer() {
+    if (!_drawerIsOpen) return false;
+    _scaffoldKey.currentState?.closeDrawer();
+    return true;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    TvBackLayers.register(_closeDrawerLayer);
+  }
 
   DateTime _lastChannelSwitch = DateTime.fromMillisecondsSinceEpoch(0);
   bool _busy = false;
@@ -217,6 +233,7 @@ class _TvPageState extends State<TvPage> {
 
   @override
   void dispose() {
+    TvBackLayers.unregister(_closeDrawerLayer);
     _cancelTimer?.cancel();
     _digitTimer?.cancel();
     _videoNode.dispose();
@@ -227,6 +244,7 @@ class _TvPageState extends State<TvPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: Colors.black,
       drawer: TVChannelDrawerPage(channelListModel: widget.channelListModel, onTapChannel: widget.onTapChannel),
       drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.3,

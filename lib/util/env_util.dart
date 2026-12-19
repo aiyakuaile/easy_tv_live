@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// 单个 Android 安装包同时支持手机与电视：启动时通过原生层
@@ -41,6 +42,9 @@ class EnvUtil {
 
 
   static bool isTV() => _detectedTV;
+
+  @visibleForTesting
+  static set debugDetectedTV(bool value) => _detectedTV = value;
 
   static bool get isMobile {
     if (_isMobile != null) return _isMobile!;

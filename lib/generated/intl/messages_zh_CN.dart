@@ -288,6 +288,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodErrorSourceUnavailable": MessageLookupByLibrary.simpleMessage("该源暂时不可用，请稍后重试或切换其他源"),
     "vodErrorServer": MessageLookupByLibrary.simpleMessage("源服务异常，请稍后重试"),
     "vodErrorPlaybackRetry": MessageLookupByLibrary.simpleMessage("播放失败，请切换线路或稍后重试"),
+    "pressBackAgainToExit": MessageLookupByLibrary.simpleMessage("再按一次返回退出"),
     "vodBackToTop": MessageLookupByLibrary.simpleMessage("回到顶部"),
     "vodBrightness": m24,
     "vodBrowseHome": MessageLookupByLibrary.simpleMessage("去首页看看"),

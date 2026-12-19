@@ -4,6 +4,8 @@ import 'package:easy_tv_live/generated/l10n.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/tv/tv_channel_drawer_page.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
+import 'package:easy_tv_live/util/app_theme.dart';
+import 'package:easy_tv_live/widget/channel_list_panel.dart';
 import 'package:easy_tv_live/widget/live_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -47,7 +49,12 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      app(Align(alignment: Alignment.centerLeft, child: ChannelDrawerPage(channelListModel: model(), onTapChannel: (_) {}))),
+      app(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ChannelDrawerPage(channelListModel: model(), onTapChannel: (_) {}),
+        ),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(LiveGlassPanel), findsOneWidget);
@@ -64,7 +71,12 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      app(Align(alignment: Alignment.centerLeft, child: TVChannelDrawerPage(channelListModel: model(), onTapChannel: (_) {}))),
+      app(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TVChannelDrawerPage(channelListModel: model(), onTapChannel: (_) {}),
+        ),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(LiveGlassPanel), findsOneWidget);
@@ -72,6 +84,31 @@ void main() {
     expect(find.text('CCTV-1 综合'), findsOneWidget);
     // 无节目单数据时保持两栏宽（640 + 左边距 28），不占空宽。
     expect(tester.getSize(find.byType(TVChannelDrawerPage)).width, 668);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('分组与频道选中效果和圆角一致，未选中分组无选中底', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(ChannelListPanel(channelListModel: model(), onTapChannel: (_) {}, glassStyle: true)));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    BoxDecoration decorationOf(String text) {
+      final container = tester.widget<Container>(find.ancestor(of: find.text(text), matching: find.byType(Container)).first);
+      return container.decoration! as BoxDecoration;
+    }
+
+    final group = decorationOf('央视');
+    final channel = decorationOf('CCTV-1 综合');
+    // 同一渐变、同一圆角（dpad 高亮读取此圆角跟随）。
+    expect(group.gradient, channel.gradient);
+    expect(group.borderRadius, channel.borderRadius);
+    expect(group.borderRadius, BorderRadius.circular(14));
+    expect((group.gradient! as LinearGradient).colors, [AppTheme.bright, AppTheme.deep]);
+    // 未播放的分组没有选中底，选中不随预览/焦点移动。
+    expect(decorationOf('卫视').gradient, isNull);
+    expect(decorationOf('CCTV-2 财经').gradient, isNull);
     expect(tester.takeException(), isNull);
   });
 

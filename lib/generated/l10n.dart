@@ -758,6 +758,11 @@ class S {
     return Intl.message('播放失败，请切换线路或稍后重试', name: 'vodErrorPlaybackRetry', desc: '', args: []);
   }
 
+  /// `再按一次返回退出`
+  String get pressBackAgainToExit {
+    return Intl.message('再按一次返回退出', name: 'pressBackAgainToExit', desc: '', args: []);
+  }
+
   String get vodBackToTop {
     return Intl.message('回到顶部', name: 'vodBackToTop', desc: '', args: []);
   }

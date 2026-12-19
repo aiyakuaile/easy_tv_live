@@ -4,6 +4,7 @@ import 'live_home_page.dart';
 import 'plugin/plugin_store.dart';
 import 'router_keys.dart';
 import 'vod/vod_home_page.dart';
+import 'widget/tv_back_scope.dart';
 
 /// 设置/订阅页覆盖首页时为 true：首页不切换、不启动播放，
 /// 切源只更新状态，回首页才按最新订阅重建并播放。
@@ -100,7 +101,10 @@ class _HomePageState extends State<HomePage> {
               _pendingSwitch = false;
             }
             _shown = current;
-            return _buildChild(current, covered: false);
+            // TV 返回：一层层 pop，最后一层双击才退出（内层如
+            // 频道抽屉先关）。covered 时前台是设置/订阅路由，
+            // 返回先 pop 那一层，不经这里。
+            return TvBackScope(child: _buildChild(current, covered: false));
           },
         );
       },

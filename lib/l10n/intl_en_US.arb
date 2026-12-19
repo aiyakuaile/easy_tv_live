@@ -602,5 +602,6 @@
   "vodErrorResourceNotFound": "This resource no longer exists. Try another source.",
   "vodErrorSourceUnavailable": "This source is unavailable right now. Try again later or switch sources.",
   "vodErrorServer": "The source service returned an error. Please try again later.",
-  "vodErrorPlaybackRetry": "Playback failed. Try another line or try again later."
+  "vodErrorPlaybackRetry": "Playback failed. Try another line or try again later.",
+  "pressBackAgainToExit": "Press back again to exit"
 }

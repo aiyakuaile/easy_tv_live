@@ -602,5 +602,6 @@
   "vodErrorResourceNotFound": "资源不存在或已失效，请切换其他源",
   "vodErrorSourceUnavailable": "该源暂时不可用，请稍后重试或切换其他源",
   "vodErrorServer": "源服务异常，请稍后重试",
-  "vodErrorPlaybackRetry": "播放失败，请切换线路或稍后重试"
+  "vodErrorPlaybackRetry": "播放失败，请切换线路或稍后重试",
+  "pressBackAgainToExit": "再按一次返回退出"
 }

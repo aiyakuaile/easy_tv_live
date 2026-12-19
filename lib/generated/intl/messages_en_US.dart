@@ -304,6 +304,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "vodErrorServer": MessageLookupByLibrary.simpleMessage("The source service returned an error. Please try again later."),
     "vodErrorPlaybackRetry": MessageLookupByLibrary.simpleMessage("Playback failed. Try another line or try again later."),
+    "pressBackAgainToExit": MessageLookupByLibrary.simpleMessage("Press back again to exit"),
     "vodBackToTop": MessageLookupByLibrary.simpleMessage("Back to Top"),
     "vodBrightness": m24,
     "vodBrowseHome": MessageLookupByLibrary.simpleMessage("Browse Home"),

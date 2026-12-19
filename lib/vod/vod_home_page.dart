@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../widget/app_focusable.dart';
+import '../widget/tv_back_scope.dart';
 
 import 'package:flutter/gestures.dart' show Drag;
 import 'package:material_ui/material_ui.dart';
@@ -124,9 +125,24 @@ class _VodHomePageState extends State<VodHomePage> {
 
   static String _cacheKey(PluginSourceInfo source) => '${source.id}\n${source.url}';
 
+  /// 分类/收藏是首页内层不是路由：TV 返回先退回源首页一层，
+  /// 不直接退出应用（最后一层的双击退出由 TvBackScope 处理）。
+  bool _closeInnerLayer() {
+    if (_entry == _VodEntry.catalog && !_showFavorites) {
+      _exitCatalog();
+      return true;
+    }
+    if (_showFavorites) {
+      setState(() => _showFavorites = false);
+      return true;
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
+    TvBackLayers.register(_closeInnerLayer);
     _initSources();
   }
 
@@ -166,6 +182,7 @@ class _VodHomePageState extends State<VodHomePage> {
 
   @override
   void dispose() {
+    TvBackLayers.unregister(_closeInnerLayer);
     _sourceGeneration++;
     for (final session in _sessionCache.values) {
       session.dispose();
