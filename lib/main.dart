@@ -138,7 +138,7 @@ class MyApp extends StatelessWidget {
           // 桌面只保留边缘缩放区：标题栏是原生 normal 样式，拖拽窗口走
           // 系统标题栏即可。内容区不能再包 DragToMoveArea，否则按住鼠标
           // 左键拖 Tab/横滑列表会被窗口拖拽抢走。
-          home: Platform.isWindows || Platform.isLinux ? const DragToResizeArea(child: HomePage()) : const HomePage(),
+          home: Platform.isWindows || Platform.isLinux ? DragToResizeArea(child: HomePage()) : const HomePage(),
           builder: (context, child) {
             // dpad 只在安卓 TV 启用：全局遥控焦点导航包住 Navigator，
             // 路由/dialog/sheet 都覆盖，debug overlay 也只在 TV debug 出现。
