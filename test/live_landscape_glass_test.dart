@@ -112,6 +112,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('TV 频道抽屉为浮动毛玻璃面板，两栏带标题', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(Align(alignment: Alignment.centerLeft, child: TVChannelDrawerPage(channelListModel: model(), onTapChannel: (_) {}))),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(LiveGlassPanel), findsOneWidget);
+    expect(find.text('频道列表'), findsOneWidget);
+    expect(find.text('CCTV-1 综合'), findsOneWidget);
+    // 无节目单数据时保持两栏宽（600 + 左边距 28），不占空宽。
+    expect(tester.getSize(find.byType(TVChannelDrawerPage)).width, 628);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('时间卡片毛玻璃胶囊显示时间与日期', (tester) async {
     await tester.pumpWidget(app(const Stack(children: [DatePositionWidget(glass: true)])));
     await tester.pump();
