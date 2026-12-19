@@ -382,8 +382,6 @@
   "setTimeoutSwitchLineSubtitle": "超过多少秒未播放则自动切换下一个线路",
   "setAppearance": "外观",
   "setFont": "字体",
-  "setBackground": "背景美化",
-  "setBackgroundSubtitle": "未播放时的屏幕背景,每日更换图片",
   "setPlaybackNetwork": "播放与网络",
   "setPhoneAssistConnected": "协助已连接",
   "setPhoneAssist": "手机协助",
@@ -436,7 +434,6 @@
   "setSyncAllSettings": "同步所有设置",
   "setSyncSubscriptions": "同步订阅源",
   "setSyncFontSettings": "同步字体设置",
-  "setSyncBackgroundSettings": "同步美化设置",
   "setSourcesEnabledCount": "已开启 {enabled}/{total} 个源",
   "@setSourcesEnabledCount": {
     "placeholders": {

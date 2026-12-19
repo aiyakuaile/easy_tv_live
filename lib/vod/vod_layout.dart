@@ -848,8 +848,19 @@ class VodChip extends StatelessWidget {
   final double? fontSize;
   final double? hPadding;
 
-  /// 纵向内边距；详情页播放/收藏钮传大值把按钮高度翻倍。
+  /// 纵向内边距；详情页播放钮传 15 与竖屏同高（图标 24 + 上下 15 = 54）。
   final double? vPadding;
+
+  /// 图标尺寸；不传走旧默认 16（详情页播放钮传 24 与竖屏一致）。
+  final double? iconSize;
+
+  /// 圆角半径；不传走旧默认 999 胶囊（详情页播放钮传 12 与竖屏一致），
+  /// 焦点框/微光同此半径贴合形状。
+  final double? borderRadius;
+
+  /// 长按钮（外层给固定宽度）时内容居中；默认内容贴左
+  /// 按文字宽度收缩。只在有确定宽度约束时传 true。
+  final bool centerContent;
   const VodChip({
     super.key,
     required this.title,
@@ -865,6 +876,9 @@ class VodChip extends StatelessWidget {
     this.fontSize,
     this.hPadding,
     this.vPadding,
+    this.iconSize,
+    this.borderRadius,
+    this.centerContent = false,
   });
 
   @override
@@ -886,23 +900,25 @@ class VodChip extends StatelessWidget {
       return AnimatedScale(
         // TV 遥控焦点由飞移高亮贴边呈现，组件不再自放大，
         // 否则组件长出高亮框、高亮内缩成双层（详情 Play 钮）。
-        scale: pressed ? 0.94 : (focused && !form.usesRemoteFocus ? 1.07 : 1.0),
+        // 长按钮放大 1.07 会横向溢出，只保留按下反馈。
+        scale: pressed ? 0.94 : (focused && !form.usesRemoteFocus && !centerContent ? 1.07 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 180)),
         curve: VodMotion.curve,
         child: AnimatedContainer(
           duration: VodMotion.duration(context, VodMotion.normal),
           curve: VodMotion.curve,
+          alignment: centerContent ? Alignment.center : null,
           padding: EdgeInsets.symmetric(horizontal: hPadding ?? (form.isTv ? 22 : 16), vertical: vPadding ?? 9),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(borderRadius ?? 999),
             boxShadow: focused && !form.usesRemoteFocus
                 ? [BoxShadow(color: VodColors.accent.withValues(alpha: 0.45), blurRadius: 18)]
                 : null,
           ),
           child: IconLabel(
             icon: icon,
-            iconSize: 16,
+            iconSize: iconSize ?? 16,
             label: title,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -919,12 +935,12 @@ class VodChip extends StatelessWidget {
       return VodPressable(
         pressedScale: 0.94,
         enabled: enabled,
-        child: InkWell(onTap: enabled ? onTap : null, borderRadius: BorderRadius.circular(999), child: chip(false)),
+        child: InkWell(onTap: enabled ? onTap : null, borderRadius: BorderRadius.circular(borderRadius ?? 999), child: chip(false)),
       );
     }
     return AppFocusable(
-      // 胶囊本体 999 圆角：微光容器同圆角，高亮贴胶囊边。
-      focusRadius: 999,
+      // 焦点框/微光与本体同圆角（默认胶囊 999，播放钮 12），高亮贴边。
+      focusRadius: borderRadius ?? 999,
       autofocus: autofocus,
       entry: entry,
       focusNode: focusNode,
@@ -1425,7 +1441,9 @@ class VodCoverImage extends StatelessWidget {
                   );
           }
           // 海报统一占位图铺满整个封面区，加载/失败/无图都不叠首字。
-          return const SizedBox.expand(child: VodPlaceholderImage(asset: VodPlaceholders.poster, width: double.infinity, height: double.infinity, cacheWidth: 400));
+          return const SizedBox.expand(
+            child: VodPlaceholderImage(asset: VodPlaceholders.poster, width: double.infinity, height: double.infinity, cacheWidth: 400),
+          );
         },
       ),
     );
@@ -1579,54 +1597,104 @@ class VodErrorState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 40),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                VodPlaceholderImage(
-                  asset: VodPlaceholders.empty,
-                  width: form.isTv ? 220 : 180,
-                  height: form.isTv ? 220 : 180,
-                  radius: 20,
-                  cacheWidth: 480,
-                ),
-                Positioned(
-                  right: -10,
-                  bottom: -10,
-                  child: Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(color: VodColors.brandRed, shape: BoxShape.circle),
-                    child: const Icon(Icons.cloud_off_outlined, size: 18, color: VodColors.cream),
+    final imageSize = form.isTv ? 220.0 : 180.0;
+    // 竖排完整高度：插图 + 间距 + 标题 + 原因 + 重试按钮（约数，含徽标外溢）。
+    final fullHeight = imageSize + 20 + 30 + (error != null ? 8 + 24 : 0) + (onRetry != null ? 22 + 40 : 0) + 16;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 横屏剩余高度放不下竖排（如手机横屏顶栏下只剩 ~260）：
+        // 改横排紧凑版——插图缩小在左，标题/原因/重试在右，
+        // 全部完整显示不溢出。竖屏与高度充足的大屏保持原竖排。
+        final compact = !form.isPortrait && constraints.maxHeight.isFinite && constraints.maxHeight < fullHeight;
+        if (compact) {
+          final compactImage = (constraints.maxHeight - 36).clamp(96.0, 150.0);
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _illustration(compactImage),
+                  const SizedBox(width: 28),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title ?? S.current.vodLoadFailed,
+                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
+                          ),
+                          if (error != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              vodFriendlyError(error!),
+                              style: const TextStyle(fontSize: 14, color: VodColors.textSecondary, height: 1.45),
+                            ),
+                          ],
+                          if (onRetry != null) ...[
+                            const SizedBox(height: 16),
+                            VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, onTap: onRetry),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
+                ],
+              ),
+            ),
+          );
+        }
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 40),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _illustration(imageSize),
+                const SizedBox(height: 20),
+                Text(
+                  title ?? S.current.vodLoadFailed,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
                 ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    vodFriendlyError(error!),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: form.isTv ? 17 : 14, color: VodColors.textSecondary, height: 1.5),
+                  ),
+                ],
+                if (onRetry != null) ...[
+                  const SizedBox(height: 22),
+                  VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, onTap: onRetry),
+                ],
               ],
             ),
-            const SizedBox(height: 20),
-            Text(
-              title ?? S.current.vodLoadFailed,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: form.isTv ? 24 : 18, fontWeight: FontWeight.w700, color: VodColors.textPrimary),
-            ),
-            if (error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                vodFriendlyError(error!),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: form.isTv ? 17 : 14, color: VodColors.textSecondary, height: 1.5),
-              ),
-            ],
-            if (onRetry != null) ...[
-              const SizedBox(height: 22),
-              VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, onTap: onRetry),
-            ],
-          ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _illustration(double size) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        VodPlaceholderImage(asset: VodPlaceholders.empty, width: size, height: size, radius: 20, cacheWidth: 480),
+        Positioned(
+          right: -10,
+          bottom: -10,
+          child: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(color: VodColors.brandRed, shape: BoxShape.circle),
+            child: const Icon(Icons.cloud_off_outlined, size: 18, color: VodColors.cream),
+          ),
         ),
-      ),
+      ],
     );
   }
 }

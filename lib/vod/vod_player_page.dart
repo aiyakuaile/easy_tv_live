@@ -1654,7 +1654,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   /// 播放中缓冲不用雪花，保留已有画面，进度条扫光循环提示。
   /// 影视强制品牌图，不跟随必应背景设置。
   Widget _buildLoading() {
-    return const IgnorePointer(child: VideoHoldBg(toastString: '', useBingBg: false));
+    return const IgnorePointer(child: VideoHoldBg(toastString: ''));
   }
 
   /// TV 报错层按钮：显式焦点节点 + 方向键在重试/返回间移动，
@@ -2014,7 +2014,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   }
 
   /// 控制条统一按钮：一套 Material 图标、统一圆底衬（半透明白），
-  /// 主播放键品牌红大圆；TV 遥控焦点由飞移高亮呈现，桌面悬停无框，
+  /// 主播放键非 TV 主题色实心大圆、TV 保持深色半透（纯主题色只给
+  /// 选中态）；TV 遥控焦点由飞移高亮呈现，桌面悬停无框，
   /// 一眼可见。竖屏纯触摸（按压缩放），横屏/TV 可遥控聚焦，
   /// 同时保留触摸点击。禁用态不登记进焦点顺序。
   Widget _controlButton({
@@ -2043,7 +2044,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     final fg = enabled ? Colors.white : Colors.white38;
 
     Widget visual(bool focused, bool pressed) {
-      final bg = Colors.white.withValues(alpha: primary ? 0.18 : 0.12);
+      // 主播放键：非 TV（手机竖/横屏、桌面）主题色实心高亮；
+      // 真 TV 深色半透。用 EnvUtil.isTV() 判，桌面 form 归 tv 形态不误判。
+      final bg = primary && !EnvUtil.isTV() ? VodColors.brandRedBright : Colors.white.withValues(alpha: primary ? 0.18 : 0.12);
       return AnimatedScale(
         scale: pressed ? 0.94 : (focused && !form.usesRemoteFocus ? 1.08 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 160)),

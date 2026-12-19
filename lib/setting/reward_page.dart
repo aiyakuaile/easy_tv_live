@@ -303,6 +303,7 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
     final content = Row(
       children: [
         Expanded(
+          flex: 3,
           child: LayoutBuilder(
             builder: (context, constraints) {
               // 赞赏码方形适中居中，不再整栏铺满白图。
@@ -314,7 +315,9 @@ class _RewardLandscapeViewState extends State<RewardLandscapeView> {
           ),
         ),
         const SizedBox(width: 32),
+        // 名单只显示名字、不显示金额，列宽收窄，不占一半。
         Expanded(
+          flex: 2,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

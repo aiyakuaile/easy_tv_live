@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart';
+import '../util/env_util.dart';
 import 'episode_groups.dart';
 import 'favorites.dart';
 import 'playback_history.dart';
@@ -390,7 +391,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
                               style: FilledButton.styleFrom(
                                 backgroundColor: VodColors.brandRedBright,
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 42),
+                                padding: const EdgeInsets.symmetric(vertical: 15),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                               ),
                               icon: const Icon(Icons.play_arrow, size: 24),
@@ -413,7 +414,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        _favoriteCircleButton(detail, iconSize: 40),
+                        _favoriteCircleButton(detail, iconSize: 24),
                       ],
                     ),
                   ),
@@ -581,16 +582,31 @@ class _VodDetailPageState extends State<VodDetailPage> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            VodChip(
-                              title: _playButtonLabel(detail),
-                              icon: Icons.play_arrow,
-                              // 高度翻倍：原约 35(TV)/34，纵向内边距 9→26.5/26。
-                              vPadding: form.isTv ? 26.5 : 26,
-                              autofocus: true,
-                              onTap: () => _play(detail, _currentEpisodeIndex),
+                            // 固定宽度与竖屏一致：竖屏播放钮宽 =
+                            // 屏宽 - 左右边距 32 - 间距 12 - 收藏圆 54，
+                            // 360~393 宽手机约 262~295，取 280 固定值，
+                            // 不随横屏右栏拉长；收藏圆同高贴其右。
+                            SizedBox(
+                              width: 280,
+                              child: VodChip(
+                                title: _playButtonLabel(detail),
+                                icon: Icons.play_arrow,
+                                // 形状/高度与竖屏一致：圆角 12、图标 24、
+                                // 字号 17、纵向内边距 15，高 54；收藏圆同高 54。
+                                vPadding: 15,
+                                fontSize: 17,
+                                iconSize: 24,
+                                borderRadius: 12,
+                                centerContent: true,
+                                // 非 TV（竖屏/横屏/桌面）播放钮主题色高亮；
+                                // TV 保持深色，纯主题色只给选中态。
+                                selected: !EnvUtil.isTV(),
+                                autofocus: true,
+                                onTap: () => _play(detail, _currentEpisodeIndex),
+                              ),
                             ),
                             const SizedBox(width: 12),
-                            _favoriteCircleButton(detail, iconSize: 28),
+                            _favoriteCircleButton(detail, iconSize: 24),
                           ],
                         ),
                       ),

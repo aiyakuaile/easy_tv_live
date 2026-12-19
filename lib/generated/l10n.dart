@@ -1108,15 +1108,7 @@ class S {
     return Intl.message('字体', name: 'setFont', desc: '', args: []);
   }
 
-  /// `背景美化`
-  String get setBackground {
-    return Intl.message('背景美化', name: 'setBackground', desc: '', args: []);
-  }
 
-  /// `未播放时的屏幕背景,每日更换图片`
-  String get setBackgroundSubtitle {
-    return Intl.message('未播放时的屏幕背景,每日更换图片', name: 'setBackgroundSubtitle', desc: '', args: []);
-  }
 
   /// `播放与网络`
   String get setPlaybackNetwork {
@@ -1355,10 +1347,6 @@ class S {
     return Intl.message('同步字体设置', name: 'setSyncFontSettings', desc: '', args: []);
   }
 
-  /// `同步美化设置`
-  String get setSyncBackgroundSettings {
-    return Intl.message('同步美化设置', name: 'setSyncBackgroundSettings', desc: '', args: []);
-  }
 
   /// `已开启 {enabled}/{total} 个源`
   String setSourcesEnabledCount(Object enabled, Object total) {

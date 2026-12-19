@@ -29,15 +29,10 @@ class DeviceSyncUtil {
     final textScaleFactor = syncMap['textScaleFactor'];
     final fontFamily = syncMap['fontFamily'];
     final fontUrl = syncMap['fontUrl'];
-    final isBingBg = syncMap['isBingBg'];
     final videoSource = syncMap['videoSource'];
 
     if (textScaleFactor != null) {
       context.read<ThemeProvider>().setTextScale(textScaleFactor);
-    }
-
-    if (isBingBg != null) {
-      context.read<ThemeProvider>().setBingBg(isBingBg);
     }
 
     if (fontUrl != null || fontFamily != null) {
@@ -59,15 +54,8 @@ class DeviceSyncUtil {
     final textScaleFactor = context.read<ThemeProvider>().textScaleFactor;
     final fontFamily = context.read<ThemeProvider>().fontFamily;
     final fontUrl = context.read<ThemeProvider>().fontUrl;
-    final isBingBg = context.read<ThemeProvider>().isBingBg;
     final source = await _getVideoSource();
-    final msg = {
-      'textScaleFactor': textScaleFactor,
-      'fontFamily': fontFamily,
-      'fontUrl': fontUrl,
-      'isBingBg': isBingBg,
-      'videoSource': source,
-    };
+    final msg = {'textScaleFactor': textScaleFactor, 'fontFamily': fontFamily, 'fontUrl': fontUrl, 'videoSource': source};
     return msg;
   }
 
@@ -82,12 +70,6 @@ class DeviceSyncUtil {
     final fontFamily = context.read<ThemeProvider>().fontFamily;
     final fontUrl = context.read<ThemeProvider>().fontUrl;
     final msg = {'textScaleFactor': textScaleFactor, 'fontFamily': fontFamily, 'fontUrl': fontUrl};
-    return msg;
-  }
-
-  static Future<Map<String, dynamic>> syncPrettify(BuildContext context) async {
-    final isBingBg = context.read<ThemeProvider>().isBingBg;
-    final msg = {'isBingBg': isBingBg};
     return msg;
   }
 

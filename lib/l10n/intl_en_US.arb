@@ -382,8 +382,6 @@
   "setTimeoutSwitchLineSubtitle": "Switch to the next line if playback does not start within the selected time",
   "setAppearance": "Appearance",
   "setFont": "Font",
-  "setBackground": "Background",
-  "setBackgroundSubtitle": "Screen background when nothing is playing, changed daily",
   "setPlaybackNetwork": "Playback & Network",
   "setPhoneAssistConnected": "Phone Assist Connected",
   "setPhoneAssist": "Phone Assist",
@@ -436,7 +434,6 @@
   "setSyncAllSettings": "Sync All Settings",
   "setSyncSubscriptions": "Sync Subscription Sources",
   "setSyncFontSettings": "Sync Font Settings",
-  "setSyncBackgroundSettings": "Sync Background Settings",
   "setSourcesEnabledCount": "{enabled}/{total} sources enabled",
   "@setSourcesEnabledCount": {
     "placeholders": {

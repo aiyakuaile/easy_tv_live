@@ -1,6 +1,7 @@
 import 'package:dpad/dpad.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 
+import '../widget/ambient_background.dart';
 import '../widget/app_focusable.dart';
 import '../widget/icon_label.dart';
 
@@ -21,7 +22,6 @@ import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
-import '../widget/ambient_background.dart';
 import '../provider/theme_provider.dart';
 
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
@@ -65,14 +65,13 @@ class _SettingPageState extends State<SettingPage> {
   /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体/远程配置）；
   /// null 表示右栏显示选中分组。选中入口不 push 新页，右栏直接切换，
   /// 返回或再选分组切回分组内容。
-  /// 桌面端默认选中左栏第一项「赞赏榜」，不落到第一个分组「外观」；
-  /// TV / 手机横屏仍默认第一个分组（TV 初始焦点也在该分组）。
-  _SidePage? _sidePage = (!EnvUtil.isMobile || EnvUtil.isTV()) ? _SidePage.donate : null;
+  /// 各端双栏（横屏 / TV / 桌面 / 平板宽窗口）统一默认选中左栏
+  /// 第一项「赞赏」，不落到第一个分组「外观」；竖屏单列不读此值。
+  _SidePage? _sidePage = _SidePage.donate;
 
-  /// 当前内嵌页是否为进入设置时的默认选中（桌面默认赞赏榜）：
-  /// 默认页按返回直接退出设置，不先切回分组；用户主动选中的入口页
-  /// 仍按原行为返回先切回分组内容。
-  bool _sidePageIsDefault = !EnvUtil.isMobile || EnvUtil.isTV();
+  /// 当前内嵌页是否为进入设置时的默认选中（默认赞赏）：
+  /// 决定 TV 初始 autofocus 落在赞赏项而非「外观」分组。
+  bool _sidePageIsDefault = true;
 
   /// 左栏初始 autofocus 只在进页首帧有效，之后立即关闭。
   /// 若常驻：选中订阅管理后 _sidePageIsDefault 变 false，「外观」
@@ -227,7 +226,8 @@ class _SettingPageState extends State<SettingPage> {
     final theme = context.watch<ThemeProvider>();
     final size = MediaQuery.sizeOf(context);
     // 双栏条件：安卓 TV、任意横屏、或桌面/平板宽窗口；只有竖屏窄窗口单列。
-    final twoPane = EnvUtil.isTV() || size.width > size.height || size.width >= 840;
+    final landscape = size.width > size.height;
+    final twoPane = EnvUtil.isTV() || landscape || size.width >= 840;
     // 扫一扫是手机端操作，放页面右上角；订阅管理各端都有。
     final showMobileEntries = EnvUtil.isMobile && !EnvUtil.isTV();
     // 焦点语言只给 TV（dpad 遥控）：不设 autofocus、不做聚焦预览；
@@ -240,7 +240,6 @@ class _SettingPageState extends State<SettingPage> {
     if (!twoPane) {
       return Scaffold(
         backgroundColor: Colors.black,
-        // 底色氛围：深色渐变 + 主题色/暖色微光晕染（静态渐变）。
         body: AmbientBackground(
           child: CustomScrollView(
             // 每次进入都从顶部起始，不恢复上次滚动位置。
@@ -255,7 +254,6 @@ class _SettingPageState extends State<SettingPage> {
                       // 分组区圆角上浮压住头部底边，沉浸式衔接。
                       offset: const Offset(0, -20),
                       child: Container(
-                        // 半透明深底：氛围光晕透出一点，分组卡片仍可读。
                         decoration: BoxDecoration(
                           color: const Color(0xFF0B0D12).withValues(alpha: 0.55),
                           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -287,9 +285,12 @@ class _SettingPageState extends State<SettingPage> {
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        // 底色氛围铺满整屏（含限宽居中两侧留白），无色差断层。
         body: AmbientBackground(
           child: SafeArea(
+            left: !landscape,
+            right: !landscape,
+            top: !landscape,
+            bottom: !landscape,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 // 桌面窗口铺满（键鼠操作，居中留空浪费宽度）；
@@ -400,15 +401,6 @@ class _SettingPageState extends State<SettingPage> {
         rows: [
           // 双栏时字体在左栏滚动列表，外观组不再重复；单列保留此行。
           if (!twoPane) _SettingRow(icon: Icons.font_download_outlined, title: S.current.setFont, onTap: () => _openFont(context)),
-          _SettingRow(
-            icon: Icons.wallpaper_outlined,
-            title: S.current.setBackground,
-            subtitle: S.current.setBackgroundSubtitle,
-            trailing: _SettingSwitch(value: theme.isBingBg),
-            onTap: () {
-              context.read<ThemeProvider>().setBingBg(!theme.isBingBg);
-            },
-          ),
         ],
       ),
       // 播放（超时切线）并入网络组，一组看完播放与网络相关项。
@@ -565,7 +557,6 @@ class _SettingPageState extends State<SettingPage> {
             SizedBox(
               width: leftWidth,
               child: Container(
-                // 半透明左栏：氛围光晕透出，导航文字仍在深底上可读。
                 decoration: BoxDecoration(
                   color: const Color(0xFF11151B).withValues(alpha: 0.42),
                   border: Border(right: BorderSide(color: const Color(0xFF232830).withValues(alpha: 0.7))),

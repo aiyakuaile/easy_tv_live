@@ -13,7 +13,6 @@ class RemoteModel {
     this.fontScale,
     this.appFontFamily,
     this.appFontUrl,
-    this.bingBg,
     this.autoUpdate,
     this.lightVersionCheck,
   });
@@ -48,7 +47,6 @@ class RemoteModel {
     } else {
       appFontUrl = '';
     }
-    bingBg = json['bingBg'];
     autoUpdate = json['autoUpdate'];
     lightVersionCheck = json['lightVersionCheck'];
   }
@@ -60,7 +58,6 @@ class RemoteModel {
   double? fontScale;
   String? appFontFamily;
   String? appFontUrl;
-  bool? bingBg;
   bool? autoUpdate;
   bool? lightVersionCheck;
 }

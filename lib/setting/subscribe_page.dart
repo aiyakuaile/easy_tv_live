@@ -861,12 +861,6 @@ class _SubScribePageState extends State<SubScribePage> {
                 Navigator.pop(context, 2);
               },
             ),
-            ListTile(
-              title: Text(S.current.setSyncBackgroundSettings),
-              onTap: () {
-                Navigator.pop(context, 3);
-              },
-            ),
           ],
         );
       },
@@ -887,9 +881,6 @@ class _SubScribePageState extends State<SubScribePage> {
       } else if (type == 2) {
         if (!mounted) return;
         params = await DeviceSyncUtil.syncFont(context);
-      } else if (type == 3) {
-        if (!mounted) return;
-        params = await DeviceSyncUtil.syncPrettify(context);
       } else {
         params = {};
       }

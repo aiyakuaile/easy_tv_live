@@ -12,7 +12,7 @@ class SettingPaneStyle {
   static const panelColor = Color(0xFF161A20);
 
   /// 行间细分隔线颜色。
-  static const dividerColor = Color(0xFF232830);
+  static const dividerColor = Color(0x08FFFFFF);
 }
 
 /// 右栏内容区头：与分组标题同规格（13 号、白色 54%、字距 1.2），

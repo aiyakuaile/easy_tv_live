@@ -11,7 +11,6 @@ class ThemeProvider extends ChangeNotifier {
   String _fontFamily = 'system';
   double _textScaleFactor = 1.0;
   String _fontUrl = '';
-  bool _isBingBg = false;
   bool _useLightVersionCheck = true;
   bool _useAutoUpdate = false;
   bool _useLeftRightSelect = false;
@@ -23,13 +22,13 @@ class ThemeProvider extends ChangeNotifier {
   bool get useLeftRightSelect => _useLeftRightSelect;
   bool get useAutoUpdate => _useAutoUpdate;
   bool get useLightVersionCheck => _useLightVersionCheck;
+
   /// 数据代理模式（关闭直连/手动选线），旧设置已在 GithubProxy 内迁移。
   DataProxyMode get dataProxyMode => GithubProxy.mode;
   ProxyRoute get dataProxyManualRoute => GithubProxy.manualRoute;
   String get fontFamily => _fontFamily;
   double get textScaleFactor => _textScaleFactor;
   String get fontUrl => _fontUrl;
-  bool get isBingBg => _isBingBg;
   int get prePlaySerialNum => _prePlaySerialNum;
   int get timeoutSwitchLine => _timeoutSwitchLine;
   bool get isOpenRemoteControl => _remoteControlLink != null && _remoteControlLink!.isNotEmpty;
@@ -45,7 +44,6 @@ class ThemeProvider extends ChangeNotifier {
     _fontFamily = SpUtil.getString('appFontFamily', defValue: 'system')!;
     _fontUrl = SpUtil.getString('appFontUrl', defValue: '')!;
     _textScaleFactor = SpUtil.getDouble('fontScale', defValue: 1.0)!;
-    _isBingBg = SpUtil.getBool('bingBg', defValue: false)!;
     _prePlaySerialNum = SpUtil.getInt('prePlaySerialNum', defValue: 1)!;
     _timeoutSwitchLine = SpUtil.getInt('timeoutSwitchLine', defValue: 15)!;
     _remoteControlLink = SpUtil.getString('remoteControlLink', defValue: '');
@@ -77,12 +75,6 @@ class ThemeProvider extends ChangeNotifier {
   void setTextScale(double textScaleFactor) {
     SpUtil.putDouble('fontScale', textScaleFactor);
     _textScaleFactor = textScaleFactor;
-    notifyListeners();
-  }
-
-  void setBingBg(bool isOpen) {
-    SpUtil.putBool('bingBg', isOpen);
-    _isBingBg = isOpen;
     notifyListeners();
   }
 
@@ -146,8 +138,6 @@ class ThemeProvider extends ChangeNotifier {
     _useLeftRightSelect = model.leftRightSelect!;
     SpUtil.putDouble('fontScale', model.fontScale!);
     _textScaleFactor = model.fontScale!;
-    SpUtil.putBool('bingBg', model.bingBg!);
-    _isBingBg = model.bingBg!;
     SpUtil.putBool('autoUpdate', model.autoUpdate!);
     _useAutoUpdate = model.autoUpdate!;
     SpUtil.putBool('lightVersionCheck', model.lightVersionCheck!);

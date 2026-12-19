@@ -1,29 +1,20 @@
 import 'dart:math' as math;
 
-import 'package:easy_tv_live/util/bing_util.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
-import '../provider/theme_provider.dart';
 
 /// 视频未播放/加载中的背景：复古电视横版占位图铺满 + 压暗，
 /// 电视屏幕区域叠代码动态雪花模拟视频加载，加载文案叠在下方。
 /// 这里不放转圈：左上角小转圈是请求资源（拉频道列表）的指示，
 /// 由页面层叠加，请求完消失；视频起播/缓冲只靠雪花。
-/// 用户开了必应背景时仍用必应图（功能项，不换），必应图没回来
-/// 之前先垫占位图；必应图没有电视屏幕，不叠雪花。
 class VideoHoldBg extends StatelessWidget {
   final String? toastString;
 
   /// 是否动雪花。抽屉打开时调用方传 false，只剩静态图。
   final bool animateSnow;
 
-  /// 是否跟随必应背景设置。影视播放页复用雪花设计时传 false，
-  /// 强制品牌占位图 + 雪花，不被必应图顶掉。
-  final bool useBingBg;
-
-  const VideoHoldBg({super.key, required this.toastString, this.animateSnow = true, this.useBingBg = true});
+  const VideoHoldBg({super.key, required this.toastString, this.animateSnow = true});
 
   Widget _content() {
     return Column(
@@ -80,36 +71,7 @@ class VideoHoldBg extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!useBingBg) return _brandBackground();
-    return Selector<ThemeProvider, bool>(
-      selector: (_, provider) => provider.isBingBg,
-      builder: (BuildContext context, bool isBingBg, Widget? child) {
-        if (isBingBg) {
-          return FutureBuilder(
-            future: BingUtil.getBingImgUrl(),
-            builder: (BuildContext context, AsyncSnapshot<String?> snapshot) {
-              if (snapshot.hasData && snapshot.data != null) {
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        image: DecorationImage(fit: BoxFit.cover, image: NetworkImage(snapshot.data!)),
-                      ),
-                    ),
-                    Padding(padding: const EdgeInsets.only(top: 30, bottom: 30), child: _content()),
-                  ],
-                );
-              }
-              return _brandBackground();
-            },
-          );
-        }
-        return _brandBackground();
-      },
-    );
-  }
+  Widget build(BuildContext context) => _brandBackground();
 }
 
 /// 电视雪花：约 12fps 换一帧随机噪点（关键帧式跳帧，不做平滑过渡，

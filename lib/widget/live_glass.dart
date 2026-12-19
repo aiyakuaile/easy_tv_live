@@ -19,14 +19,13 @@ class LiveGlassPanel extends StatelessWidget {
   /// 细描边（可选）：小胶囊靠它在暗背景上界定边缘，大面板不用。
   final Color? borderColor;
 
-  /// 玻璃底色调。默认近黑；压在氛围底上时可换蓝灰，
-  /// 让面板与底色同色系、不显一块黑板。
+  /// 玻璃底色调（默认近黑；氛围底上可换同族蓝灰）。
   final Color tint;
 
-  /// 背景模糊强度。默认 16；氛围底上调大更透、光晕晕开。
+  /// 背景模糊强度。
   final double blurSigma;
 
-  /// 投影浓度。默认 0.45；氛围底上调低，避免黑影割裂底色。
+  /// 阴影不透明度。
   final double shadowAlpha;
 
   const LiveGlassPanel({
