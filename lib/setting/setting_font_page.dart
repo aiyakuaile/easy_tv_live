@@ -109,7 +109,8 @@ class _SettingFontPageState extends State<SettingFontPage> {
   }
 
   Future<List<FontModel>?> _fetchFontList() async {
-    final res = await HttpUtil().getRequest('$_fontLink/font.json');
+    // 静默请求：字体列表不弹全局 loading（失败也不弹提示，列表为空即可）。
+    final res = await HttpUtil().getRequest('$_fontLink/font.json', isShowLoading: false);
     if (res == null) return null;
     try {
       final List val = json.decode(res);

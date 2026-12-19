@@ -32,7 +32,7 @@ class PhoneAssistButton extends StatelessWidget {
     if (compact) {
       return TvFocusEffect(
         focusRadius: 999,
-        onSelect: () => showPhoneAssistQrDialog(context, onFill),
+        onSelect: () => showPhoneAssistQrDialog(context, onFill, tab: tab),
         semanticLabel: S.current.setPhoneAssist,
         child: IconButton(
           tooltip: S.current.setPhoneAssist,
@@ -42,14 +42,14 @@ class PhoneAssistButton extends StatelessWidget {
             minimumSize: const Size(48, 48),
             shape: const CircleBorder(),
           ),
-          onPressed: () => showPhoneAssistQrDialog(context, onFill),
+          onPressed: () => showPhoneAssistQrDialog(context, onFill, tab: tab),
           icon: const Icon(Icons.qr_code_2_outlined, size: 22),
         ),
       );
     }
     return TvFocusEffect(
       focusRadius: 13,
-      onSelect: () => showPhoneAssistQrDialog(context, onFill),
+      onSelect: () => showPhoneAssistQrDialog(context, onFill, tab: tab),
       child: TextButton.icon(
         style:
             TextButton.styleFrom(
@@ -64,7 +64,7 @@ class PhoneAssistButton extends StatelessWidget {
                     : Colors.transparent,
               ),
             ),
-        onPressed: () => showPhoneAssistQrDialog(context, onFill),
+        onPressed: () => showPhoneAssistQrDialog(context, onFill, tab: tab),
         icon: const Icon(Icons.qr_code_2_outlined, size: 20),
         label: Text(S.current.setPhoneAssist, style: IconLabel.textStyle(const TextStyle())),
       ),

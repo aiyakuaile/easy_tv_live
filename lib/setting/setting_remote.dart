@@ -12,7 +12,11 @@ import '../util/app_theme.dart';
 import '../util/log_util.dart';
 import '../widget/app_loading.dart';
 import '../widget/app_toast.dart';
+
+import 'package:pretty_qr_code/pretty_qr_code.dart';
+
 import 'phone_assist_button.dart';
+import 'phone_assist_service.dart';
 import 'setting_pane_style.dart';
 import '../widget/app_focusable.dart';
 
@@ -27,6 +31,31 @@ class SettingRemote extends StatefulWidget {
 
 class _SettingRemoteState extends State<SettingRemote> {
   bool _applying = false;
+
+  /// TV 未设置远程地址时页内直接展示的扫码地址（手机协助统一端口）。
+  String? _qrAddress;
+  bool _qrFillActive = false;
+
+  void _onPhoneFill(String text) {
+    if (!mounted) return;
+    _controller.text = text;
+    _onApply(context.read<ThemeProvider>());
+  }
+
+  /// 未设置地址：注册回填并取地址出码；已设置：注销回填（改走修改弹窗）。
+  void _syncInlineQr(bool showQr) {
+    if (showQr && !_qrFillActive) {
+      _qrFillActive = true;
+      PhoneAssistService.instance.pushFillHandler(_onPhoneFill);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final address = await PhoneAssistService.instance.acquire(context);
+        if (mounted && _qrFillActive) setState(() => _qrAddress = address);
+      });
+    } else if (!showQr && _qrFillActive) {
+      _qrFillActive = false;
+      PhoneAssistService.instance.popFillHandler(_onPhoneFill);
+    }
+  }
 
   late final TextEditingController _controller;
 
@@ -59,6 +88,7 @@ class _SettingRemoteState extends State<SettingRemote> {
 
   @override
   void dispose() {
+    if (_qrFillActive) PhoneAssistService.instance.popFillHandler(_onPhoneFill);
     _controller.dispose();
     super.dispose();
   }
@@ -77,6 +107,9 @@ class _SettingRemoteState extends State<SettingRemote> {
 
   Widget _buildMainCard(ThemeProvider themeProvider) {
     if (EnvUtil.isTV()) {
+      final address = themeProvider.remoteControlLink?.trim() ?? '';
+      final hasAddress = address.isNotEmpty;
+      _syncInlineQr(!hasAddress);
       return _panel(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -84,22 +117,54 @@ class _SettingRemoteState extends State<SettingRemote> {
           children: [
             SettingPaneRow(icon: Icons.cloud_outlined, title: S.current.setRemoteConfigAddress, subtitle: S.current.setRemoteConfigDesc),
             const SettingPaneDivider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: PhoneAssistButton(
-                  tab: PhoneAssistTab.remote,
-                  onFill: (text) {
-                    _controller.text = text;
-                    _onApply(themeProvider);
-                  },
+            if (!hasAddress) ...[
+              // 未设置远程地址：直接出二维码，扫码填地址后自动应用。
+              const SizedBox(height: 20),
+              Center(
+                child: Container(
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                  padding: const EdgeInsets.all(16),
+                  width: 220,
+                  child: _qrAddress == null ? const SizedBox(height: 188) : PrettyQrView.data(data: '$_qrAddress/?tab=remote&fill=1'),
                 ),
               ),
-            ),
-            if (themeProvider.isOpenRemoteControl)
+              const SizedBox(height: 16),
+              Text(
+                S.current.setRemoteConfigScanTip,
+                style: const TextStyle(fontSize: 14, height: 1.5, color: Colors.white70),
+                textAlign: TextAlign.center,
+              ),
+              if (_qrAddress != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '$_qrAddress/?tab=remote&fill=1',
+                  style: const TextStyle(fontSize: 12, color: Colors.white38),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              const SizedBox(height: 16),
+            ] else ...[
+              // 已设置：显示地址，修改走手机协助扫码弹窗，删除后回到出码状态。
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.link, size: 20, color: AppTheme.accent),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        address,
+                        style: const TextStyle(fontSize: 15, height: 1.45, color: Colors.white),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -111,6 +176,43 @@ class _SettingRemoteState extends State<SettingRemote> {
                   ],
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [
+                    PhoneAssistButton(tab: PhoneAssistTab.remote, onFill: _onPhoneFill),
+                    TvFocusEffect(
+                      focusRadius: 13,
+                      onSelect: _applying
+                          ? null
+                          : () {
+                              themeProvider.setRemoteControlLink('');
+                              _controller.text = '';
+                            },
+                      child: OutlinedButton.icon(
+                        onPressed: _applying
+                            ? null
+                            : () {
+                                themeProvider.setRemoteControlLink('');
+                                _controller.text = '';
+                              },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white70,
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          side: BorderSide(color: AppTheme.accent.withValues(alpha: 0.45)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                        ),
+                        icon: const Icon(Icons.delete_outline, size: 20),
+                        label: Text(S.current.setDeleteRemoteConfig),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       );

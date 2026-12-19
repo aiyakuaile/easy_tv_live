@@ -1,4 +1,5 @@
 import 'package:dpad/dpad.dart';
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 
 import '../widget/app_focusable.dart';
 import '../widget/icon_label.dart';
@@ -61,14 +62,6 @@ class _SettingPageState extends State<SettingPage> {
   /// 双栏形态当前选中的分组下标。
   int _selectedGroupIndex = 0;
 
-  /// 用户真正选中过的最后一个分组下标（null 表示从未选过分组，
-  /// 如进设置默认赞赏后直接去了订阅管理）。从内嵌页返回切回分组
-  /// 时只能落到这里；从未选过分组就直接退出设置，绝不默认落到
-  /// 下标 0 的「外观」——旧写法返回时 setState 清 _sidePage，
-  /// 右栏便按 _selectedGroupIndex 的默认值 0 显示外观，等于
-  /// 自动选中了用户从没选过的外观。
-  int? _lastSelectedGroupIndex;
-
   /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体/远程配置）；
   /// null 表示右栏显示选中分组。选中入口不 push 新页，右栏直接切换，
   /// 返回或再选分组切回分组内容。
@@ -92,9 +85,15 @@ class _SettingPageState extends State<SettingPage> {
   /// [_selectedGroupIndex]。弹窗关闭、焦点恢复时焦点可能瞬时落到
   /// 「外观」再回订阅管理，旧写法 onFocus 直接 _selectGroup 会把
   /// 选中页永久切成外观、内容区也停在外观；现在瞬时聚焦只产生
-  /// 预览，焦点回到订阅管理（入口项聚焦清预览）即恢复原页。
+  /// 预览，焦点回到订阅管理（其聚焦预览即该页）即恢复原页。
   /// 确认键选中、或右移进入内容区，才把预览提交为选中。
   int? _previewGroupIndex;
+
+  /// 左栏入口页聚焦预览的页面（null 表示无预览）。与分组预览同一
+  /// 规则：赞赏/订阅管理/手机协助/字体/远程配置聚焦即在右栏显示，
+  /// 不再要按确认才切；预览不改 [_sidePage]，确认键选中、或右移
+  /// 进入内容区，才提交为选中。两者至多一个非空。
+  _SidePage? _previewSidePage;
 
   /// 右栏已访问过的页面 key（分组 / 入口页）：懒保活——首次显示才
   /// 构建，之后切走只 Offstage 隐藏、不销毁 State。旧写法右栏靠
@@ -103,6 +102,17 @@ class _SettingPageState extends State<SettingPage> {
   /// 所有右栏页都会重新发请求。保活后切页不重建、不重请求，
   /// 滚动位置也保留；未访问的页不构建，进设置不会预发全部请求。
   final Set<String> _visitedRightPanes = {};
+
+  /// 焦点当前是否在右栏内容区。返回键按焦点所在栏分层：
+  /// 左栏（导航/返回栏）按返回直接退出设置；右栏按返回只把
+  /// 焦点送回左栏当前项，不退出、也不切到上一个选中项。
+  bool _focusInContent = false;
+
+  /// 左栏各条目的焦点节点（key：side-<页名> / group-<下标>），
+  /// 右栏返回时显式落回当前显示页对应的左栏条目。
+  final Map<String, FocusNode> _navFocusNodes = {};
+
+  FocusNode _navFocusNode(String key) => _navFocusNodes.putIfAbsent(key, () => FocusNode(debugLabel: 'setting-nav-$key'));
 
   @override
   void initState() {
@@ -121,55 +131,95 @@ class _SettingPageState extends State<SettingPage> {
   @override
   void dispose() {
     _sideNavScrollController.dispose();
+    for (final node in _navFocusNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
   void _selectGroup(int index) {
-    if (_selectedGroupIndex == index && _sidePage == null && _previewGroupIndex == null) return;
+    if (_selectedGroupIndex == index && _sidePage == null && _previewGroupIndex == null && _previewSidePage == null) return;
     setState(() {
       _selectedGroupIndex = index;
-      _lastSelectedGroupIndex = index;
       _sidePage = null;
       _sidePageIsDefault = false;
       _previewGroupIndex = null;
+      _previewSidePage = null;
     });
   }
 
   void _selectSidePage(_SidePage page) {
-    if (_sidePage == page && _previewGroupIndex == null) return;
+    if (_sidePage == page && _previewGroupIndex == null && _previewSidePage == null) return;
     setState(() {
       _sidePage = page;
       _sidePageIsDefault = false;
       _previewGroupIndex = null;
+      _previewSidePage = null;
     });
   }
 
   /// 分组聚焦只预览，不改变当前选中页（见 [_previewGroupIndex]）。
   void _previewGroup(int index) {
     final preview = (_sidePage == null && _selectedGroupIndex == index) ? null : index;
-    if (_previewGroupIndex == preview) return;
-    setState(() => _previewGroupIndex = preview);
+    if (_previewGroupIndex == preview && _previewSidePage == null) return;
+    setState(() {
+      _previewGroupIndex = preview;
+      _previewSidePage = null;
+    });
   }
 
-  /// 从内嵌入口页返回：只有用户真正选过分组时才切回那个分组；
-  /// 从未选过分组（如默认赞赏→订阅管理）返回即退出设置，
-  /// 不 setState 清 _sidePage 落到默认下标 0 的「外观」。
-  /// 返回 true 表示已切回分组、不要再 pop 设置页。
-  bool _backFromSidePage() {
-    final lastGroup = _lastSelectedGroupIndex;
-    if (_sidePage == null || _sidePageIsDefault || lastGroup == null) return false;
+  /// 入口页聚焦只预览，与分组同一规则：聚焦即显示，不等确认。
+  void _previewSide(_SidePage page) {
+    final preview = _sidePage == page ? null : page;
+    if (_previewSidePage == preview && _previewGroupIndex == null) return;
     setState(() {
-      _selectedGroupIndex = lastGroup;
-      _sidePage = null;
+      _previewSidePage = preview;
       _previewGroupIndex = null;
     });
-    return true;
   }
 
-  /// 焦点回到入口项 / 返回栏：清掉分组预览，右栏恢复当前选中页。
+  void _setFocusInContent(bool value) {
+    if (_focusInContent == value) return;
+    final phase = WidgetsBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle || phase == SchedulerPhase.postFrameCallbacks) {
+      // 同步更新 PopScope，避免刚进右栏就按返回时仍按左栏退出。
+      setState(() => _focusInContent = value);
+    } else {
+      // 焦点回调可能发生在 build 期，延后一帧再更新。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _focusInContent != value) {
+          setState(() => _focusInContent = value);
+        }
+      });
+    }
+  }
+
+  /// 右栏按返回：焦点回左栏当前显示页对应的条目（预览优先，
+  /// 与右栏画面、左栏选中态三者一致），不切页、不退出。
+  void _focusCurrentNavItem() {
+    final key = _previewGroupIndex != null
+        ? 'group-$_previewGroupIndex'
+        : _previewSidePage != null
+        ? 'side-${_previewSidePage!.name}'
+        : _sidePage != null
+        ? 'side-${_sidePage!.name}'
+        : 'group-$_selectedGroupIndex';
+    final node = _navFocusNodes[key];
+    if (node == null) return;
+    node.requestFocus();
+    final nodeContext = node.context;
+    if (nodeContext != null) {
+      Scrollable.ensureVisible(nodeContext, alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
+    }
+  }
+
+  /// 焦点回到返回栏：清掉预览，右栏恢复当前选中页。
   void _clearPreview() {
-    if (_previewGroupIndex == null) return;
-    setState(() => _previewGroupIndex = null);
+    if (_previewGroupIndex == null && _previewSidePage == null) return;
+    setState(() {
+      _previewGroupIndex = null;
+      _previewSidePage = null;
+    });
   }
 
   @override
@@ -226,14 +276,14 @@ class _SettingPageState extends State<SettingPage> {
     }
 
     return PopScope(
-      // 右栏内嵌入口页且用户选过分组时，返回先切回那个分组；
-      // 默认页、或从未选过分组时返回直接退出设置，不默认落「外观」。
-      canPop: _sidePage == null || _sidePageIsDefault || _lastSelectedGroupIndex == null,
+      // 返回按焦点所在栏分层：左栏直接退出设置；右栏只回左栏当前项。
+      // 不再按旧选中页拦截返回（旧写法会先切回上一个分组，
+      // 表现为按返回没退出、还跳回上一个左栏选中项）。
+      canPop: !_focusInContent,
       onPopInvokedWithResult: (didPop, _) {
-        // 上面还压着弹窗（如源设置）时，这次返回是关弹窗的，
-        // 不是退出内嵌页，绝不能在这里 setState 切页。
+        // 上面还压着弹窗（如源设置）时，这次返回是关弹窗的。
         if (didPop || ModalRoute.of(context)?.isCurrent != true) return;
-        _backFromSidePage();
+        if (_focusInContent) _focusCurrentNavItem();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -498,9 +548,11 @@ class _SettingPageState extends State<SettingPage> {
         ? 20.0
         : 32.0;
     final selectedIndex = _selectedGroupIndex.clamp(0, groups.length - 1);
-    // 右栏显示：有分组预览时显示预览组，否则显示当前选中页。
+    // 右栏显示：聚焦预览优先（分组或入口页，至多一个），
+    // 无预览时显示当前选中页。左栏所有条目聚焦即显示，规则统一。
     final previewIndex = _previewGroupIndex?.clamp(0, groups.length - 1);
-    final showGroup = previewIndex != null || _sidePage == null;
+    final displaySidePage = _previewSidePage ?? _sidePage;
+    final showGroup = previewIndex != null || displaySidePage == null;
     final contentGroupIndex = previewIndex ?? selectedIndex;
 
     // 分组划分与竖屏完全一致（同一份 groups）；横屏只是左栏选组、
@@ -535,20 +587,29 @@ class _SettingPageState extends State<SettingPage> {
                 leftEdge: DpadEdgeBehavior.leave,
                 rightEdge: DpadEdgeBehavior.stop,
                 verticalEdge: DpadEdgeBehavior.stop,
-                // 右移进入内容区即提交分组预览为选中，左移回左栏时
-                // 入口落点（entry）随之指向该分组，不再跳回旧选中页。
+                // 右移进入内容区即提交预览为选中（分组或入口页），
+                // 左移回左栏时入口落点（entry）随之指向该条目，
+                // 不再跳回旧选中页。
                 onFocusChange: (focused) {
-                  final preview = _previewGroupIndex;
-                  if (focused && preview != null) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && _previewGroupIndex == preview) _selectGroup(preview);
-                    });
-                  }
+                  _setFocusInContent(focused);
+                  if (!focused) return;
+                  final previewGroup = _previewGroupIndex;
+                  final previewSide = _previewSidePage;
+                  if (previewGroup == null && previewSide == null) return;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted) return;
+                    if (previewGroup != null && _previewGroupIndex == previewGroup) {
+                      _selectGroup(previewGroup);
+                    } else if (previewSide != null && _previewSidePage == previewSide) {
+                      _selectSidePage(previewSide);
+                    }
+                  });
                 },
                 child: _buildRightPanes(
                   groups,
                   contentGroupIndex: contentGroupIndex,
                   showGroup: showGroup,
+                  displaySidePage: displaySidePage,
                   contentPadding: contentPadding,
                   compact: compact,
                   focusable: focusable,
@@ -569,11 +630,12 @@ class _SettingPageState extends State<SettingPage> {
     List<_SettingGroupDef> groups, {
     required int contentGroupIndex,
     required bool showGroup,
+    required _SidePage? displaySidePage,
     required double contentPadding,
     required bool compact,
     required bool focusable,
   }) {
-    final currentKey = showGroup ? 'group-$contentGroupIndex' : 'side-${_sidePage!.name}';
+    final currentKey = showGroup ? 'group-$contentGroupIndex' : 'side-${displaySidePage!.name}';
     // 懒构建：当前页首次显示才加入保活栈（build 内只登记 key、
     // 不 setState，本帧随即按登记结果构建该页）。
     _visitedRightPanes.add(currentKey);
@@ -667,6 +729,9 @@ class _SettingPageState extends State<SettingPage> {
       leftEdge: DpadEdgeBehavior.stop,
       rightEdge: DpadEdgeBehavior.leave,
       verticalEdge: DpadEdgeBehavior.stop,
+      onFocusChange: (focused) {
+        if (focused) _setFocusInContent(false);
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -700,9 +765,8 @@ class _SettingPageState extends State<SettingPage> {
             ),
           ),
           // 滚动区：赞赏/订阅管理/字体/远程配置与分组导航同在一个列表一起滚动，
-          // 条目同一样式；只有返回栏固定。选中入口右栏内嵌对应页，不 push 新页；
-          // 聚焦入口不预览（订阅页会起服务/读剪贴板），确认才切换，
-          // 再聚焦/确认任一分组即切回分组内容。
+          // 条目同一样式；只有返回栏固定。所有条目统一聚焦即在右栏显示
+          // （预览），确认或右移进内容区才提交选中，不 push 新页。
           Expanded(
             child: ListView(
               key: const ValueKey('setting-side-nav-scroll'),
@@ -714,9 +778,10 @@ class _SettingPageState extends State<SettingPage> {
                   icon: Icons.card_giftcard_outlined,
                   title: EnvUtil.isTV() ? S.current.setScanToDonate : S.current.setDonateList,
                   compact: compact,
-                  selected: _sidePage == _SidePage.donate,
+                  selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.donate,
                   autofocus: focusable && _initialNavAutofocus && _sidePageIsDefault,
-                  onFocus: focusable ? _clearPreview : null,
+                  onFocus: focusable ? () => _previewSide(_SidePage.donate) : null,
+                  focusNode: _navFocusNode('side-donate'),
                   onSelect: () => _selectSidePage(_SidePage.donate),
                 ),
                 const SizedBox(height: 6),
@@ -724,8 +789,9 @@ class _SettingPageState extends State<SettingPage> {
                   icon: Icons.subscriptions_outlined,
                   title: S.current.setSubscriptionManagement,
                   compact: compact,
-                  selected: _sidePage == _SidePage.subscription,
-                  onFocus: focusable ? _clearPreview : null,
+                  selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.subscription,
+                  onFocus: focusable ? () => _previewSide(_SidePage.subscription) : null,
+                  focusNode: _navFocusNode('side-subscription'),
                   onSelect: () => _selectSidePage(_SidePage.subscription),
                 ),
                 // 手机协助仅 TV 有：一个码统一扫码推送与 App 同步。
@@ -735,8 +801,9 @@ class _SettingPageState extends State<SettingPage> {
                     icon: Icons.phone_android_outlined,
                     title: S.current.setPhoneAssist,
                     compact: compact,
-                    selected: _sidePage == _SidePage.phoneAssist,
-                    onFocus: focusable ? _clearPreview : null,
+                    selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.phoneAssist,
+                    onFocus: focusable ? () => _previewSide(_SidePage.phoneAssist) : null,
+                    focusNode: _navFocusNode('side-phoneAssist'),
                     onSelect: () => _selectSidePage(_SidePage.phoneAssist),
                   ),
                 ],
@@ -745,8 +812,9 @@ class _SettingPageState extends State<SettingPage> {
                   icon: Icons.font_download_outlined,
                   title: S.current.setFont,
                   compact: compact,
-                  selected: _sidePage == _SidePage.font,
-                  onFocus: focusable ? _clearPreview : null,
+                  selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.font,
+                  onFocus: focusable ? () => _previewSide(_SidePage.font) : null,
+                  focusNode: _navFocusNode('side-font'),
                   onSelect: () => _selectSidePage(_SidePage.font),
                 ),
                 const SizedBox(height: 6),
@@ -754,8 +822,9 @@ class _SettingPageState extends State<SettingPage> {
                   icon: Icons.settings_remote_outlined,
                   title: S.current.setRemoteConfig,
                   compact: compact,
-                  selected: _sidePage == _SidePage.remote,
-                  onFocus: focusable ? _clearPreview : null,
+                  selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.remote,
+                  onFocus: focusable ? () => _previewSide(_SidePage.remote) : null,
+                  focusNode: _navFocusNode('side-remote'),
                   onSelect: () => _selectSidePage(_SidePage.remote),
                 ),
                 const SizedBox(height: 6),
@@ -764,12 +833,16 @@ class _SettingPageState extends State<SettingPage> {
                   _SideNavItem(
                     title: groups[i].title,
                     icon: groups[i].icon,
-                    selected: _sidePage == null && i == selectedIndex,
+                    selected:
+                        _previewSidePage == null &&
+                        i == (_previewGroupIndex ?? selectedIndex) &&
+                        (_previewGroupIndex != null || _sidePage == null),
                     // TV/桌面初始焦点落第一个分组导航，不落返回按钮；
                     // 手机/平板触摸点选，不抢焦点、不做聚焦预览。
                     autofocus: focusable && _initialNavAutofocus && !_sidePageIsDefault && i == 0,
                     compact: compact,
                     onFocus: focusable ? () => _previewGroup(i) : null,
+                    focusNode: _navFocusNode('group-$i'),
                     onSelect: () => _selectGroup(i),
                   ),
                 ],
@@ -828,11 +901,9 @@ class _SettingPageState extends State<SettingPage> {
         if (focused) _clearPreview();
       },
       onSelect: () {
-        // 与系统返回同一逻辑：选过分组才切回该分组，否则退出设置，
-        // 不默认落「外观」。
-        if (!_backFromSidePage()) {
-          Navigator.of(context).maybePop();
-        }
+        // 返回按钮在左栏：直接退出设置，不先切回上一个选中页。
+        // 用 pop 而非 maybePop，避免右栏焦点状态下 PopScope 拦截。
+        Navigator.of(context).pop();
       },
       builder: (context, state, child) => content(state.focused, state.pressed),
       child: content(false, false),
@@ -1251,8 +1322,8 @@ class _SettingGroupDef {
 
 /// 双栏左栏导航条目（赞赏 / 订阅管理 / 字体与各分组同一套样式）：
 /// 选中主题色高亮（淡底 + 左指示条 + 主题色字），聚焦再加主题色框 +
-/// 微放大。分组聚焦 / 确认 / 点按都切换右栏预览；入口项聚焦不预览
-/// （订阅页会起服务 / 读剪贴板），确认后右栏内嵌对应页。
+/// 微放大。所有条目统一：聚焦即在右栏显示（预览），确认 / 点按 /
+/// 右移进内容区提交选中。
 class _SideNavItem extends StatelessWidget {
   final String title;
   final IconData icon;
@@ -1261,6 +1332,7 @@ class _SideNavItem extends StatelessWidget {
   final bool compact;
   final VoidCallback? onFocus;
   final VoidCallback onSelect;
+  final FocusNode? focusNode;
 
   const _SideNavItem({
     required this.title,
@@ -1270,6 +1342,7 @@ class _SideNavItem extends StatelessWidget {
     required this.compact,
     this.onFocus,
     required this.onSelect,
+    this.focusNode,
   });
 
   @override
@@ -1321,6 +1394,7 @@ class _SideNavItem extends StatelessWidget {
 
     return AppFocusable(
       focusRadius: 14,
+      focusNode: focusNode,
       autofocus: autofocus,
       // 右栏左移回左栏时落到当前选中导航，不按行位置乱对齐。
       entry: selected,
