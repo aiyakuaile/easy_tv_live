@@ -124,7 +124,7 @@ class PhoneAssistService {
 
   Future<void> _handle(HttpRequest request) async {
     if (request.method == 'GET' && (request.uri.path == '/logo.png' || request.uri.path == '/favicon.ico')) {
-      final data = await rootBundle.load('assets/images/app_logo.png');
+      final data = await rootBundle.load('assets/images/logo.png');
       request.response
         ..headers.contentType = ContentType('image', 'png')
         ..headers.set(HttpHeaders.cacheControlHeader, 'public, max-age=86400')

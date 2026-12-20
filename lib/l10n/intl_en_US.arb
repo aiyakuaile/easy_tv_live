@@ -36,7 +36,6 @@
   "fullScreen": "Fullscreen",
   "settings": "Settings",
   "homePage": "Homepage",
-  "releaseHistory": "Release History",
   "checkUpdate": "Check for Updates",
   "newVersion": "New Version v{version}",
   "@newVersion": {
@@ -59,17 +58,8 @@
   "delete": "Delete",
   "setDefault": "Set as Default",
   "inUse": "In Use",
-  "tvParseParma": "Invalid Parameters",
   "tvParseSuccess": "Pushed Successfully",
   "tvParsePushError": "Please push a valid subscription link",
-  "tvScanTip": "Scan to Add a Subscription",
-  "pushAddress": "Push URL: {address}",
-  "@pushAddress": {
-    "placeholders": {
-      "address": {}
-    }
-  },
-  "tvPushContent": "Note: Your phone and TV must be on the same Wi-Fi network.\n1. Scan with EasyTV on your phone to add data and sync both ways.\n2. Scan with another app, enter the subscription link on the result page, and tap Push to add it.",
   "pasterContent": "Copy a subscription link, then return here to add it automatically",
   "addDataSource": "Add Subscription",
   "addFiledHintText": "Enter or paste a subscription link",
@@ -78,19 +68,12 @@
   "netTimeOut": "Connection timed out",
   "netSendTimeout": "Request timed out",
   "netReceiveTimeout": "Response timed out",
-  "netBadResponse": "Server error ({code})",
-  "@netBadResponse": {
-    "placeholders": {
-      "code": {}
-    }
-  },
   "netCancel": "Request Canceled",
   "parseError": "Failed to parse the subscription",
   "defaultText": "Default",
   "getDefaultError": "Failed to load the default subscription",
   "okRefresh": "[OK] Refresh",
   "refresh": "Refresh",
-  "noEPG": "No Program Info",
   "noFile": "File Not Found",
   "editLinkBase": "Link Base",
   "edit": "Edit",
@@ -102,7 +85,6 @@
   "vodFavoriteRemoved": "Removed from Favorites",
   "vodNoPlayableEpisodes": "No playable episodes",
   "vodPlayNow": "Play Now",
-  "vodContinuePlaying": "Continue",
   "vodEpisodes": "Episodes",
   "vodSearch": "Search",
   "vodSpeed": "Speed",
@@ -147,12 +129,6 @@
       "time": {}
     }
   },
-  "vodPlayEpisode": "Play {name}",
-  "@vodPlayEpisode": {
-    "placeholders": {
-      "name": {}
-    }
-  },
   "vodSynopsis": "Synopsis",
   "vodCollapse": "Show Less",
   "vodExpandAll": "Show All",
@@ -179,7 +155,6 @@
   "vodOpenSettings": "Open Settings",
   "vodHome": "Home",
   "vodLive": "Live",
-  "vodMovies": "Movies",
   "vodNoBrowsableContent": "This source has no browsable content",
   "vodPlaybackFailedWithError": "Playback failed: {error}",
   "@vodPlaybackFailedWithError": {
@@ -230,12 +205,6 @@
       "total": {}
     }
   },
-  "vodSearchFailed": "Search failed: {error}",
-  "@vodSearchFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "vodSearchHint": "Search by title",
   "vodSearchKeySpace": "Space",
   "vodSearchPhoneInput": "Phone Input",
@@ -245,44 +214,10 @@
   "vodSourceDisconnected": "Source connection lost. Please try again.",
   "vodNetworkError": "Network error. Check your connection and try again.",
   "vodSourceTimeout": "The source timed out. Please try again later.",
-  "vodSourceUnsupported": "This source doesn't support this feature yet",
-  "vodSourceLoadFailedMaybeInvalid": "This source failed to load and may no longer be available",
   "vodLoadFailedRetry": "Failed to load. Please try again.",
   "vodLoadFailed": "Failed to load",
   "vodBackToTop": "Back to Top",
   "vodUnknownPlaybackError": "Unknown playback error",
-  "vodPlaybackFailedKernel": "Playback failed ({kernel} kernel): {error}\n{info}",
-  "@vodPlaybackFailedKernel": {
-    "placeholders": {
-      "kernel": {},
-      "error": {},
-      "info": {}
-    }
-  },
-  "vodNativeKernel": "native",
-  "vodUpstreamHttp": " · Upstream HTTP {status}",
-  "@vodUpstreamHttp": {
-    "placeholders": {
-      "status": {}
-    }
-  },
-  "vodOnDemand": "On Demand",
-  "vodStreamFormat": "Format {format} · {scene} · {host}{upstream}",
-  "@vodStreamFormat": {
-    "placeholders": {
-      "format": {},
-      "scene": {},
-      "host": {},
-      "upstream": {}
-    }
-  },
-  "vodUnknown": "Unknown",
-  "vodNoPlayableAddress": "No playable address (resolver returned {count} streams)",
-  "@vodNoPlayableAddress": {
-    "placeholders": {
-      "count": {}
-    }
-  },
   "vodEpisodeLocked": "This episode is locked",
   "vodBrightness": "Brightness {percent}%",
   "@vodBrightness": {
@@ -351,8 +286,6 @@
     }
   },
   "vodNoLineToSwitch": "No other lines available",
-  "vodLiveKeyHints": "Left/Right: switch line · Menu: choose line",
-  "vodVodKeyHints": "Left/Right: seek · Menu: episodes · Number keys: jump to episode",
   "vodNoChannelData": "No channel data",
   "vodGroupNoChannels": "No channels in this group",
   "vodProgramGuide": "Program Guide",
@@ -397,7 +330,6 @@
   "setAutoUpdateSubtitle": "Automatically download and install new versions when available",
   "setUpdateDoNotDisturb": "Quiet Update Notifications",
   "setUpdateDoNotDisturbSubtitle": "When on, update pop-ups on the playback page become simple message notifications",
-  "setAdultContent": "Adult Content",
   "setShowAdultSources": "Show Adult Content Sources",
   "setShowAdultSourcesSubtitle": "VOD sources marked as adult content are hidden by default",
   "setBack": "Back",
@@ -410,8 +342,6 @@
       "name": {}
     }
   },
-  "setGetLocalIpFailed": "Failed to get the local IP address",
-  "setRemoteConfigItem": "Remote Config Item",
   "setProcessingRemoteConfig": "Processing remote config",
   "setApplyConfigSuccess": "Configuration applied successfully",
   "setRemoteConfigActiveTip": "Remote config is active. Changes to it will override in-app settings.",
@@ -422,7 +352,6 @@
   "setDeleteRemoteConfig": "Delete Remote Config",
   "setRemoteConfigScanTip": "Scan the QR code below with your phone to push the remote config address",
   "setRemoteConfigDesc": "Import settings from a remote link. Applying it fetches the latest config and overrides in-app settings.",
-  "setRemoteConfigScanPush": "Push from Phone",
   "setDeviceConnected": "Device connected",
   "setConnectionFailed": "Connection failed",
   "setConnectionDisconnected": "Connection disconnected",
@@ -430,7 +359,6 @@
   "setAddOnline": "Add Online",
   "setDeviceConnectedSyncTip": "Device connected. You can sync now!",
   "setSyncNow": "Sync Now",
-  "setDeviceConnectedSyncListTip": "Device connected\nYou can sync the following data to your mobile device:",
   "setSyncAllSettings": "Sync All Settings",
   "setSyncSubscriptions": "Sync Subscription Sources",
   "setSyncFontSettings": "Sync Font Settings",
@@ -470,12 +398,6 @@
   "firstChannel": "This is the first channel",
   "lastChannel": "This is the last channel",
   "noProgramDataReselect": "No program data. Please select a channel again.",
-  "startPlayingChannel": "Now playing: {channel}",
-  "@startPlayingChannel": {
-    "placeholders": {
-      "channel": {}
-    }
-  },
   "playbackSurfaceSemantic": "Video playback. Confirm to open the channel list.",
   "wechatRewardTitle": "Scan with WeChat to tip me!",
   "rewardList": "Donors",
@@ -516,30 +438,12 @@
       "total": {}
     }
   },
-  "pluginLoadFailed": "Failed to load plugin: {error}",
-  "@pluginLoadFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "pluginMissingMeta": "Plugin is missing meta",
   "pluginMetaIncomplete": "Plugin meta is incomplete",
   "pluginProtocolTooNew": "Plugin protocol version is too new. Please update the app.",
-  "pluginInitFailed": "Failed to initialize plugin: {error}",
-  "@pluginInitFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "pluginUnloaded": "Plugin unloaded",
   "sourceFeatureUnsupported": "This source does not support this feature",
   "pluginResponseTimeout": "Plugin response timed out",
-  "pluginExecutionFailed": "Plugin execution failed: {error}",
-  "@pluginExecutionFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "pluginCallFailed": "Plugin call failed",
   "siteLineNotSet": "No site line configured",
   "hostMethodUnsupported": "Host does not support {method}",
@@ -552,28 +456,10 @@
   "onlyHttpRequestsAllowed": "Only http/https requests are allowed",
   "responseTooLarge": "Response body too large",
   "responseNotValidJson": "Response is not valid JSON",
-  "networkRequestFailed": "Network request failed: {error}",
-  "@networkRequestFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "unsupportedDigestAlgorithm": "Unsupported digest algorithm {algorithm}",
   "@unsupportedDigestAlgorithm": {
     "placeholders": {
       "algorithm": {}
-    }
-  },
-  "aesEncryptFailed": "AES encryption failed: {error}",
-  "@aesEncryptFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
-  "aesDecryptFailed": "AES decryption failed: {error}",
-  "@aesDecryptFailed": {
-    "placeholders": {
-      "error": {}
     }
   },
   "vodTypeMovie": "Movie",

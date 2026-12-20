@@ -36,7 +36,6 @@
   "fullScreen": "全屏",
   "settings": "设置",
   "homePage": "主页",
-  "releaseHistory": "发布历史",
   "checkUpdate": "检查更新",
   "newVersion": "新版本 v{version}",
   "@newVersion": {
@@ -59,17 +58,8 @@
   "delete": "删除",
   "setDefault": "设为默认",
   "inUse": "使用中",
-  "tvParseParma": "参数错误",
   "tvParseSuccess": "推送成功",
   "tvParsePushError": "请推送有效的订阅链接",
-  "tvScanTip": "扫码添加订阅",
-  "pushAddress": "推送地址：{address}",
-  "@pushAddress": {
-    "placeholders": {
-      "address": {}
-    }
-  },
-  "tvPushContent": "注意：手机与电视必须在同一 Wi-Fi 网络下\n1、使用极简TV手机版扫码，可快速添加并双向同步数据\n2、使用其他应用扫码，在结果页输入订阅链接，点击推送即可添加",
   "pasterContent": "复制订阅链接后回到此页，可自动添加",
   "addDataSource": "添加订阅",
   "addFiledHintText": "请输入或粘贴订阅链接",
@@ -78,19 +68,12 @@
   "netTimeOut": "连接超时",
   "netSendTimeout": "请求超时",
   "netReceiveTimeout": "响应超时",
-  "netBadResponse": "服务器响应异常（{code}）",
-  "@netBadResponse": {
-    "placeholders": {
-      "code": {}
-    }
-  },
   "netCancel": "请求已取消",
   "parseError": "订阅内容解析失败",
   "defaultText": "默认",
   "getDefaultError": "获取默认订阅失败",
   "okRefresh": "【OK键】刷新",
   "refresh": "刷新",
-  "noEPG": "暂无节目信息",
   "noFile": "文件不存在",
   "editLinkBase": "链接主体",
   "edit": "编辑",
@@ -102,7 +85,6 @@
   "vodFavoriteRemoved": "已取消收藏",
   "vodNoPlayableEpisodes": "暂无可播放的集数",
   "vodPlayNow": "立即播放",
-  "vodContinuePlaying": "继续播放",
   "vodEpisodes": "选集",
   "vodSearch": "搜索",
   "vodSpeed": "倍速",
@@ -147,12 +129,6 @@
       "time": {}
     }
   },
-  "vodPlayEpisode": "播放 {name}",
-  "@vodPlayEpisode": {
-    "placeholders": {
-      "name": {}
-    }
-  },
   "vodSynopsis": "简介",
   "vodCollapse": "收起",
   "vodExpandAll": "展开全部",
@@ -179,7 +155,6 @@
   "vodOpenSettings": "打开设置",
   "vodHome": "首页",
   "vodLive": "直播",
-  "vodMovies": "影视",
   "vodNoBrowsableContent": "该源没有可浏览的内容入口",
   "vodPlaybackFailedWithError": "播放失败：{error}",
   "@vodPlaybackFailedWithError": {
@@ -230,12 +205,6 @@
       "total": {}
     }
   },
-  "vodSearchFailed": "搜索失败：{error}",
-  "@vodSearchFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "vodSearchHint": "输入片名搜索",
   "vodSearchKeySpace": "空格",
   "vodSearchPhoneInput": "手机输入",
@@ -245,44 +214,10 @@
   "vodSourceDisconnected": "源连接已断开，请重试",
   "vodNetworkError": "网络异常，请检查网络后重试",
   "vodSourceTimeout": "源响应超时，请稍后重试",
-  "vodSourceUnsupported": "该源暂不支持此功能",
-  "vodSourceLoadFailedMaybeInvalid": "该源加载失败，可能已失效",
   "vodLoadFailedRetry": "加载失败，请重试",
   "vodLoadFailed": "加载失败",
   "vodBackToTop": "回到顶部",
   "vodUnknownPlaybackError": "未知播放错误",
-  "vodPlaybackFailedKernel": "播放失败（{kernel}内核）：{error}\n{info}",
-  "@vodPlaybackFailedKernel": {
-    "placeholders": {
-      "kernel": {},
-      "error": {},
-      "info": {}
-    }
-  },
-  "vodNativeKernel": "原生",
-  "vodUpstreamHttp": " · 上游HTTP {status}",
-  "@vodUpstreamHttp": {
-    "placeholders": {
-      "status": {}
-    }
-  },
-  "vodOnDemand": "点播",
-  "vodStreamFormat": "格式 {format} · {scene} · {host}{upstream}",
-  "@vodStreamFormat": {
-    "placeholders": {
-      "format": {},
-      "scene": {},
-      "host": {},
-      "upstream": {}
-    }
-  },
-  "vodUnknown": "未知",
-  "vodNoPlayableAddress": "没有可播放的地址（解析返回 {count} 条流）",
-  "@vodNoPlayableAddress": {
-    "placeholders": {
-      "count": {}
-    }
-  },
   "vodEpisodeLocked": "该集未解锁",
   "vodBrightness": "亮度 {percent}%",
   "@vodBrightness": {
@@ -351,8 +286,6 @@
     }
   },
   "vodNoLineToSwitch": "暂无可切换的线路",
-  "vodLiveKeyHints": "左右切换线路 · 菜单选线路",
-  "vodVodKeyHints": "左右快退快进 · 菜单选集 · 数字键选集",
   "vodNoChannelData": "无频道数据",
   "vodGroupNoChannels": "该分组无频道",
   "vodProgramGuide": "节目单",
@@ -397,7 +330,6 @@
   "setAutoUpdateSubtitle": "发现新版本将会自动下载并安装",
   "setUpdateDoNotDisturb": "更新提示免打扰",
   "setUpdateDoNotDisturbSubtitle": "开启后,播放页面的更新弹窗将会变成普通的消息提醒",
-  "setAdultContent": "成人内容",
   "setShowAdultSources": "显示成人内容源",
   "setShowAdultSourcesSubtitle": "默认隐藏标记为成人内容的影视源",
   "setBack": "返回",
@@ -410,8 +342,6 @@
       "name": {}
     }
   },
-  "setGetLocalIpFailed": "无法获取本机IP",
-  "setRemoteConfigItem": "远程配置项",
   "setProcessingRemoteConfig": "处理远程配置",
   "setApplyConfigSuccess": "应用配置成功",
   "setRemoteConfigActiveTip": "远程配置已生效，远程配置修改后将会覆盖应用内设置，请知悉",
@@ -422,7 +352,6 @@
   "setDeleteRemoteConfig": "删除远程配置",
   "setRemoteConfigScanTip": "手机扫描下方二维码进行推送远程配置地址",
   "setRemoteConfigDesc": "通过远程链接导入配置，应用后将自动获取最新配置并覆盖应用内设置。",
-  "setRemoteConfigScanPush": "手机扫码推送",
   "setDeviceConnected": "设备已连接",
   "setConnectionFailed": "连接失败",
   "setConnectionDisconnected": "连接已断开",
@@ -430,7 +359,6 @@
   "setAddOnline": "网络添加",
   "setDeviceConnectedSyncTip": "设备连接成功，可以同步啦！",
   "setSyncNow": "立即同步",
-  "setDeviceConnectedSyncListTip": "设备连接成功\n您可以同步下列数据到移动端：",
   "setSyncAllSettings": "同步所有设置",
   "setSyncSubscriptions": "同步订阅源",
   "setSyncFontSettings": "同步字体设置",
@@ -470,12 +398,6 @@
   "firstChannel": "已是第一个频道",
   "lastChannel": "已是最后一个频道",
   "noProgramDataReselect": "无节目数据，请重新选台",
-  "startPlayingChannel": "开始播放：{channel}",
-  "@startPlayingChannel": {
-    "placeholders": {
-      "channel": {}
-    }
-  },
   "playbackSurfaceSemantic": "播放画面，确认打开频道列表",
   "wechatRewardTitle": "使用微信扫一扫，为我打赏！",
   "rewardList": "赞赏名单",
@@ -516,30 +438,12 @@
       "total": {}
     }
   },
-  "pluginLoadFailed": "插件加载失败：{error}",
-  "@pluginLoadFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "pluginMissingMeta": "插件缺少 meta",
   "pluginMetaIncomplete": "插件 meta 不完整",
   "pluginProtocolTooNew": "插件协议版本过高，请更新应用",
-  "pluginInitFailed": "插件初始化失败：{error}",
-  "@pluginInitFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "pluginUnloaded": "插件已卸载",
   "sourceFeatureUnsupported": "该源不支持此功能",
   "pluginResponseTimeout": "插件响应超时",
-  "pluginExecutionFailed": "插件执行失败：{error}",
-  "@pluginExecutionFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "pluginCallFailed": "插件调用失败",
   "siteLineNotSet": "未设置站点线路",
   "hostMethodUnsupported": "宿主不支持 {method}",
@@ -552,28 +456,10 @@
   "onlyHttpRequestsAllowed": "只允许 http/https 请求",
   "responseTooLarge": "响应体过大",
   "responseNotValidJson": "响应不是合法 JSON",
-  "networkRequestFailed": "网络请求失败：{error}",
-  "@networkRequestFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
   "unsupportedDigestAlgorithm": "不支持的摘要算法 {algorithm}",
   "@unsupportedDigestAlgorithm": {
     "placeholders": {
       "algorithm": {}
-    }
-  },
-  "aesEncryptFailed": "AES 加密失败：{error}",
-  "@aesEncryptFailed": {
-    "placeholders": {
-      "error": {}
-    }
-  },
-  "aesDecryptFailed": "AES 解密失败：{error}",
-  "@aesDecryptFailed": {
-    "placeholders": {
-      "error": {}
     }
   },
   "vodTypeMovie": "电影",

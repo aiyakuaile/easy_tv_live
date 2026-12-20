@@ -21,25 +21,16 @@ class MessageLookup extends MessageLookupByLibrary {
   String get localeName => 'en_US';
 
   static String m0(source) => "Add ${source}";
-  static String m1(error) => "AES decryption failed: ${error}";
-  static String m2(error) => "AES encryption failed: ${error}";
   static String m3(received, total) => "Download interrupted ${received}/${total}";
   static String m4(method) => "Host does not support ${method}";
   static String m5(index) => "Line ${index}";
   static String m6(line, channel) => "Playing line ${line}: ${channel}";
-  static String m7(code) => "Server error (${code})";
-  static String m8(error) => "Network request failed: ${error}";
   static String m9(version) => "New Version v${version}";
   static String m10(channel) => "${channel} cannot be played. Try another channel.";
-  static String m11(error) => "Plugin execution failed: ${error}";
-  static String m12(error) => "Failed to initialize plugin: ${error}";
-  static String m13(error) => "Failed to load plugin: ${error}";
-  static String m14(address) => "Push URL: ${address}";
   static String m15(route) => "Route ${route} returned invalid content";
   static String m18(name) => "${name} · Source Settings";
   static String m19(enabled, total) => "${enabled}/${total} sources enabled";
   static String m20(name) => "Theme Color ${name}";
-  static String m21(channel) => "Now playing: ${channel}";
   static String m22(line) => "Switching to line ${line}…";
   static String m23(algorithm) => "Unsupported digest algorithm ${algorithm}";
   static String m24(percent) => "Brightness ${percent}%";
@@ -54,21 +45,15 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m33(count) => "Episodes · ${count} total";
   static String m34(speed) => "Fast-forwarding at ${speed}x";
   static String m35(seconds) => "Playing next episode in ${seconds} seconds";
-  static String m36(count) => "No playable address (resolver returned ${count} streams)";
-  static String m37(name) => "Play ${name}";
-  static String m38(kernel, error, info) => "Playback failed (${kernel} kernel): ${error}\n${info}";
   static String m39(error) => "Playback failed: ${error}";
   static String m40(score) => "${score}";
-  static String m41(error) => "Search failed: ${error}";
   static String m42(count, query) => "No results for “${query}” in ${count} sources";
   static String m43(query, done, total) => "Searching all sources for “${query}”… ${done}/${total} sources done";
   static String m44(season) => "Season ${season}";
   static String m45(sign, seconds, time) => "${sign}${seconds}s · ${time}";
   static String m46(error) => "Failed to load source: ${error}";
-  static String m47(format, scene, host, upstream) => "Format ${format} · ${scene} · ${host}${upstream}";
   static String m48(count) => "${count} episodes total";
   static String m49(count) => "Updated to episode ${count}";
-  static String m50(status) => " · Upstream HTTP ${status}";
   static String m51(percent) => "Volume ${percent}%";
   static String m52(time) => "Watched up to ${time}";
 
@@ -80,8 +65,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "addNoHttpLink": MessageLookupByLibrary.simpleMessage("Enter an http/https link"),
     "addRepeat": MessageLookupByLibrary.simpleMessage("This subscription has already been added"),
     "addSourceHeading": m0,
-    "aesDecryptFailed": m1,
-    "aesEncryptFailed": m2,
     "appName": MessageLookupByLibrary.simpleMessage("EasyTV"),
     "checkUpdate": MessageLookupByLibrary.simpleMessage("Check for Updates"),
     "createTime": MessageLookupByLibrary.simpleMessage("Created"),
@@ -119,18 +102,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "lineIndex": m5,
     "lineToast": m6,
     "loading": MessageLookupByLibrary.simpleMessage("Loading…"),
-    "netBadResponse": m7,
     "netCancel": MessageLookupByLibrary.simpleMessage("Request Canceled"),
     "netReceiveTimeout": MessageLookupByLibrary.simpleMessage("Response timed out"),
     "netSendTimeout": MessageLookupByLibrary.simpleMessage("Request timed out"),
     "netTimeOut": MessageLookupByLibrary.simpleMessage("Connection timed out"),
-    "networkRequestFailed": m8,
     "newVersion": m9,
     "newVersionDownloading": MessageLookupByLibrary.simpleMessage("New version is downloading and will be installed automatically shortly"),
     "newVersionUpdateHint": MessageLookupByLibrary.simpleMessage("A new version is available. Please update soon!"),
     "nextProgram": MessageLookupByLibrary.simpleMessage("Next Program"),
     "noAvailableSourceInSubscription": MessageLookupByLibrary.simpleMessage("No available sources in this subscription"),
-    "noEPG": MessageLookupByLibrary.simpleMessage("No Program Info"),
     "noFile": MessageLookupByLibrary.simpleMessage("File Not Found"),
     "noMoreLines": MessageLookupByLibrary.simpleMessage("🤣No more lines!"),
     "noProgramDataReselect": MessageLookupByLibrary.simpleMessage("No program data. Please select a channel again."),
@@ -145,9 +125,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "playbackSurfaceSemantic": MessageLookupByLibrary.simpleMessage("Video playback. Confirm to open the channel list."),
     "playlist": MessageLookupByLibrary.simpleMessage("Playlist"),
     "pluginCallFailed": MessageLookupByLibrary.simpleMessage("Plugin call failed"),
-    "pluginExecutionFailed": m11,
-    "pluginInitFailed": m12,
-    "pluginLoadFailed": m13,
     "pluginMetaIncomplete": MessageLookupByLibrary.simpleMessage("Plugin meta is incomplete"),
     "pluginMissingMeta": MessageLookupByLibrary.simpleMessage("Plugin is missing meta"),
     "pluginProtocolTooNew": MessageLookupByLibrary.simpleMessage("Plugin protocol version is too new. Please update the app."),
@@ -156,11 +133,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "portrait": MessageLookupByLibrary.simpleMessage("Portrait"),
     "previousProgram": MessageLookupByLibrary.simpleMessage("Previous Program"),
     "processing": MessageLookupByLibrary.simpleMessage("Processing…"),
-    "pushAddress": m14,
     "pushLinkHint": MessageLookupByLibrary.simpleMessage("Enter an accessible HTTP link"),
     "pushNow": MessageLookupByLibrary.simpleMessage("Push Now"),
     "refresh": MessageLookupByLibrary.simpleMessage("Refresh"),
-    "releaseHistory": MessageLookupByLibrary.simpleMessage("Release History"),
     "remoteConfigParseError": MessageLookupByLibrary.simpleMessage("Could not parse the remote config"),
     "responseNotValidJson": MessageLookupByLibrary.simpleMessage("Response is not valid JSON"),
     "responseTooLarge": MessageLookupByLibrary.simpleMessage("Response body too large"),
@@ -170,7 +145,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setAboutApp": MessageLookupByLibrary.simpleMessage("About"),
     "setAddLocal": MessageLookupByLibrary.simpleMessage("Add Local"),
     "setAddOnline": MessageLookupByLibrary.simpleMessage("Add Online"),
-    "setAdultContent": MessageLookupByLibrary.simpleMessage("Adult Content"),
     "setAdultHiddenTip": MessageLookupByLibrary.simpleMessage("Hidden while the adult content switch is off"),
     "setAppearance": MessageLookupByLibrary.simpleMessage("Appearance"),
     "setApplyConfigSuccess": MessageLookupByLibrary.simpleMessage("Configuration applied successfully"),
@@ -187,9 +161,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setDefault": MessageLookupByLibrary.simpleMessage("Set as Default"),
     "setDeleteRemoteConfig": MessageLookupByLibrary.simpleMessage("Delete Remote Config"),
     "setDeviceConnected": MessageLookupByLibrary.simpleMessage("Device connected"),
-    "setDeviceConnectedSyncListTip": MessageLookupByLibrary.simpleMessage(
-      "Device connected\nYou can sync the following data to your mobile device:",
-    ),
     "setDeviceConnectedSyncTip": MessageLookupByLibrary.simpleMessage("Device connected. You can sync now!"),
     "setDirect": MessageLookupByLibrary.simpleMessage("Off (Direct)"),
     "setDonateList": MessageLookupByLibrary.simpleMessage("Donors"),
@@ -201,7 +172,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "setFont": MessageLookupByLibrary.simpleMessage("Font"),
     "setFontSettings": MessageLookupByLibrary.simpleMessage("Font Settings"),
     "setFontSize": MessageLookupByLibrary.simpleMessage("Font Size"),
-    "setGetLocalIpFailed": MessageLookupByLibrary.simpleMessage("Failed to get the local IP address"),
     "setIdentifyingSubscription": MessageLookupByLibrary.simpleMessage("Identifying subscription"),
     "setManualSelectRoute": MessageLookupByLibrary.simpleMessage("Select a route manually"),
     "setPlaybackNetwork": MessageLookupByLibrary.simpleMessage("Playback & Network"),
@@ -223,14 +193,12 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "setRemoteConfigAddress": MessageLookupByLibrary.simpleMessage("Remote Config Address"),
     "setRemoteConfigAddressHint": MessageLookupByLibrary.simpleMessage("Enter the remote config address"),
-    "setRemoteConfigItem": MessageLookupByLibrary.simpleMessage("Remote Config Item"),
     "setRemoteConfigScanTip": MessageLookupByLibrary.simpleMessage(
       "Scan the QR code below with your phone to push the remote config address",
     ),
     "setRemoteConfigDesc": MessageLookupByLibrary.simpleMessage(
       "Import settings from a remote link. Applying it fetches the latest config and overrides in-app settings.",
     ),
-    "setRemoteConfigScanPush": MessageLookupByLibrary.simpleMessage("Push from Phone"),
     "setScan": MessageLookupByLibrary.simpleMessage("Scan"),
     "setFlashlight": MessageLookupByLibrary.simpleMessage("Flashlight"),
     "setScanHint": MessageLookupByLibrary.simpleMessage("Place the QR code inside the frame to scan"),
@@ -267,7 +235,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "settings": MessageLookupByLibrary.simpleMessage("Settings"),
     "siteLineNotSet": MessageLookupByLibrary.simpleMessage("No site line configured"),
     "sourceFeatureUnsupported": MessageLookupByLibrary.simpleMessage("This source does not support this feature"),
-    "startPlayingChannel": m21,
     "subscribe": MessageLookupByLibrary.simpleMessage("Subscriptions"),
     "subscriptionAlreadyAdded": MessageLookupByLibrary.simpleMessage("This subscription has already been added"),
     "subscriptionSource": MessageLookupByLibrary.simpleMessage("Subscription Source"),
@@ -284,13 +251,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "selectLine": MessageLookupByLibrary.simpleMessage("Select Line"),
     "nowPlaying": MessageLookupByLibrary.simpleMessage("Now Playing"),
     "tipChannelList": MessageLookupByLibrary.simpleMessage("Channels"),
-    "tvParseParma": MessageLookupByLibrary.simpleMessage("Invalid Parameters"),
     "tvParsePushError": MessageLookupByLibrary.simpleMessage("Please push a valid subscription link"),
     "tvParseSuccess": MessageLookupByLibrary.simpleMessage("Pushed Successfully"),
-    "tvPushContent": MessageLookupByLibrary.simpleMessage(
-      "Note: Your phone and TV must be on the same Wi-Fi network.\n1. Scan with EasyTV on your phone to add data and sync both ways.\n2. Scan with another app, enter the subscription link on the result page, and tap Push to add it.",
-    ),
-    "tvScanTip": MessageLookupByLibrary.simpleMessage("Scan to Add a Subscription"),
     "unavailable": MessageLookupByLibrary.simpleMessage("Unavailable"),
     "unsupportedDigestAlgorithm": m23,
     "update": MessageLookupByLibrary.simpleMessage("Update Now"),
@@ -355,16 +317,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodHotSearches": MessageLookupByLibrary.simpleMessage("Trending Searches"),
     "vodLine": MessageLookupByLibrary.simpleMessage("Line"),
     "vodLive": MessageLookupByLibrary.simpleMessage("Live"),
-    "vodLiveKeyHints": MessageLookupByLibrary.simpleMessage("Left/Right: switch line · Menu: choose line"),
     "vodLiveNow": MessageLookupByLibrary.simpleMessage("Live"),
     "vodLoadFailed": MessageLookupByLibrary.simpleMessage("Failed to load"),
     "vodLoadFailedRetry": MessageLookupByLibrary.simpleMessage("Failed to load. Please try again."),
     "vodLoadMoreFailed": MessageLookupByLibrary.simpleMessage("Failed to load more"),
     "vodLoadingDetails": MessageLookupByLibrary.simpleMessage("Loading details"),
     "vodLocateCurrentEpisode": MessageLookupByLibrary.simpleMessage("Go to Current Episode"),
-    "vodMovies": MessageLookupByLibrary.simpleMessage("Movies"),
     "vodMyFavorites": MessageLookupByLibrary.simpleMessage("My Favorites"),
-    "vodNativeKernel": MessageLookupByLibrary.simpleMessage("native"),
     "vodNetworkError": MessageLookupByLibrary.simpleMessage("Network error. Check your connection and try again."),
     "vodNextEpisode": MessageLookupByLibrary.simpleMessage("Next Episode"),
     "vodNextEpisodeIn": m35,
@@ -380,19 +339,14 @@ class MessageLookup extends MessageLookupByLibrary {
       "No favorites or watch history yet\nLong-press a poster on the Home page to favorite it. Titles you play will appear here.",
     ),
     "vodNoLineToSwitch": MessageLookupByLibrary.simpleMessage("No other lines available"),
-    "vodNoPlayableAddress": m36,
     "vodNoPlayableEpisodes": MessageLookupByLibrary.simpleMessage("No playable episodes"),
-    "vodOnDemand": MessageLookupByLibrary.simpleMessage("On Demand"),
     "vodOngoing": MessageLookupByLibrary.simpleMessage("Ongoing"),
     "vodOpenSettings": MessageLookupByLibrary.simpleMessage("Open Settings"),
     "vodPause": MessageLookupByLibrary.simpleMessage("Pause"),
     "vodPlay": MessageLookupByLibrary.simpleMessage("Play"),
-    "vodPlayEpisode": m37,
     "vodPlayNextEpisode": MessageLookupByLibrary.simpleMessage("Play Next Episode"),
     "vodPlayNow": MessageLookupByLibrary.simpleMessage("Play Now"),
-    "vodContinuePlaying": MessageLookupByLibrary.simpleMessage("Continue"),
     "vodPlaybackFailed": MessageLookupByLibrary.simpleMessage("Playback Failed"),
-    "vodPlaybackFailedKernel": m38,
     "vodPlaybackFailedWithError": m39,
     "vodPlaybackLine": MessageLookupByLibrary.simpleMessage("Playback Line"),
     "vodProgramGuide": MessageLookupByLibrary.simpleMessage("Program Guide"),
@@ -403,7 +357,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodRetry": MessageLookupByLibrary.simpleMessage("Retry"),
     "vodScore": m40,
     "vodSearch": MessageLookupByLibrary.simpleMessage("Search"),
-    "vodSearchFailed": m41,
     "vodSearchHint": MessageLookupByLibrary.simpleMessage("Search by title"),
     "vodSearchKeySpace": MessageLookupByLibrary.simpleMessage("Space"),
     "vodSearchPhoneInput": MessageLookupByLibrary.simpleMessage("Phone Input"),
@@ -420,14 +373,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodSourceDisabled": MessageLookupByLibrary.simpleMessage("This source is disabled. Enable it in the subscription settings first."),
     "vodSourceDisconnected": MessageLookupByLibrary.simpleMessage("Source connection lost. Please try again."),
     "vodSourceLoadFailed": MessageLookupByLibrary.simpleMessage("Failed to load source"),
-    "vodSourceLoadFailedMaybeInvalid": MessageLookupByLibrary.simpleMessage("This source failed to load and may no longer be available"),
     "vodSourceLoadFailedWithError": m46,
     "vodSourceNotVisible": MessageLookupByLibrary.simpleMessage("This source is currently hidden. Check the adult content switch."),
     "vodSourceTimeout": MessageLookupByLibrary.simpleMessage("The source timed out. Please try again later."),
-    "vodSourceUnsupported": MessageLookupByLibrary.simpleMessage("This source doesn't support this feature yet"),
     "vodSpecials": MessageLookupByLibrary.simpleMessage("Specials"),
     "vodSpeed": MessageLookupByLibrary.simpleMessage("Speed"),
-    "vodStreamFormat": m47,
     "vodSubscription": MessageLookupByLibrary.simpleMessage("VOD Subscription"),
     "vodSwitchSource": MessageLookupByLibrary.simpleMessage("Switch Source"),
     "vodSynopsis": MessageLookupByLibrary.simpleMessage("Synopsis"),
@@ -440,13 +390,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodTypeShort": MessageLookupByLibrary.simpleMessage("Short Drama"),
     "vodTypeVariety": MessageLookupByLibrary.simpleMessage("Variety Show"),
     "vodUnfavorite": MessageLookupByLibrary.simpleMessage("Remove from Favorites"),
-    "vodUnknown": MessageLookupByLibrary.simpleMessage("Unknown"),
     "vodUnknownPlaybackError": MessageLookupByLibrary.simpleMessage("Unknown playback error"),
     "vodUpcoming": MessageLookupByLibrary.simpleMessage("Coming Soon"),
     "vodUpdatedToEpisode": m49,
-    "vodUpstreamHttp": m50,
     "vodViewDetails": MessageLookupByLibrary.simpleMessage("View Details"),
-    "vodVodKeyHints": MessageLookupByLibrary.simpleMessage("Left/Right: seek · Menu: episodes · Number keys: jump to episode"),
     "vodVolume": m51,
     "vodWatchHistory": MessageLookupByLibrary.simpleMessage("Watch History"),
     "vodWatchHistoryCleared": MessageLookupByLibrary.simpleMessage("Watch history cleared"),

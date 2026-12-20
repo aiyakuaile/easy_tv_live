@@ -127,11 +127,6 @@ class S {
     return Intl.message('主页', name: 'homePage', desc: '', args: []);
   }
 
-  /// `发布历史`
-  String get releaseHistory {
-    return Intl.message('发布历史', name: 'releaseHistory', desc: '', args: []);
-  }
-
   /// `检查更新`
   String get checkUpdate {
     return Intl.message('检查更新', name: 'checkUpdate', desc: '', args: []);
@@ -217,11 +212,6 @@ class S {
     return Intl.message('使用中', name: 'inUse', desc: '', args: []);
   }
 
-  /// `参数错误`
-  String get tvParseParma {
-    return Intl.message('参数错误', name: 'tvParseParma', desc: '', args: []);
-  }
-
   /// `推送成功`
   String get tvParseSuccess {
     return Intl.message('推送成功', name: 'tvParseSuccess', desc: '', args: []);
@@ -230,26 +220,6 @@ class S {
   /// `请推送有效的订阅链接`
   String get tvParsePushError {
     return Intl.message('请推送有效的订阅链接', name: 'tvParsePushError', desc: '', args: []);
-  }
-
-  /// `扫码添加订阅`
-  String get tvScanTip {
-    return Intl.message('扫码添加订阅', name: 'tvScanTip', desc: '', args: []);
-  }
-
-  /// `推送地址：{address}`
-  String pushAddress(Object address) {
-    return Intl.message('推送地址：${address}', name: 'pushAddress', desc: '', args: [address]);
-  }
-
-  /// `注意：手机与电视必须在同一 Wi-Fi 网络下 1、使用极简TV手机版扫码，可快速添加并双向同步数据 2、使用其他应用扫码，在结果页输入订阅链接，点击推送即可添加`
-  String get tvPushContent {
-    return Intl.message(
-      '注意：手机与电视必须在同一 Wi-Fi 网络下\n1、使用极简TV手机版扫码，可快速添加并双向同步数据\n2、使用其他应用扫码，在结果页输入订阅链接，点击推送即可添加',
-      name: 'tvPushContent',
-      desc: '',
-      args: [],
-    );
   }
 
   /// `复制订阅链接后回到此页，可自动添加`
@@ -292,11 +262,6 @@ class S {
     return Intl.message('响应超时', name: 'netReceiveTimeout', desc: '', args: []);
   }
 
-  /// `服务器响应异常（{code}）`
-  String netBadResponse(Object code) {
-    return Intl.message('服务器响应异常（${code}）', name: 'netBadResponse', desc: '', args: [code]);
-  }
-
   /// `请求已取消`
   String get netCancel {
     return Intl.message('请求已取消', name: 'netCancel', desc: '', args: []);
@@ -325,11 +290,6 @@ class S {
   /// `刷新`
   String get refresh {
     return Intl.message('刷新', name: 'refresh', desc: '', args: []);
-  }
-
-  /// `暂无节目信息`
-  String get noEPG {
-    return Intl.message('暂无节目信息', name: 'noEPG', desc: '', args: []);
   }
 
   /// `文件不存在`
@@ -385,11 +345,6 @@ class S {
   /// `立即播放`
   String get vodPlayNow {
     return Intl.message('立即播放', name: 'vodPlayNow', desc: '', args: []);
-  }
-
-  /// `继续播放`
-  String get vodContinuePlaying {
-    return Intl.message('继续播放', name: 'vodContinuePlaying', desc: '', args: []);
   }
 
   /// `选集`
@@ -482,11 +437,6 @@ class S {
     return Intl.message('继续播放 ${name} · ${time}', name: 'vodContinuePlayingEpisodeAt', desc: '', args: [name, time]);
   }
 
-  /// `播放 {name}`
-  String vodPlayEpisode(Object name) {
-    return Intl.message('播放 ${name}', name: 'vodPlayEpisode', desc: '', args: [name]);
-  }
-
   /// `简介`
   String get vodSynopsis {
     return Intl.message('简介', name: 'vodSynopsis', desc: '', args: []);
@@ -565,11 +515,6 @@ class S {
   /// `直播`
   String get vodLive {
     return Intl.message('直播', name: 'vodLive', desc: '', args: []);
-  }
-
-  /// `影视`
-  String get vodMovies {
-    return Intl.message('影视', name: 'vodMovies', desc: '', args: []);
   }
 
   /// `该源没有可浏览的内容入口`
@@ -707,11 +652,6 @@ class S {
     return Intl.message('正在各源搜索「${query}」… 已完成 ${done}/${total} 个源', name: 'vodSearchingSources', desc: '', args: [query, done, total]);
   }
 
-  /// `搜索失败：{error}`
-  String vodSearchFailed(Object error) {
-    return Intl.message('搜索失败：${error}', name: 'vodSearchFailed', desc: '', args: [error]);
-  }
-
   /// `输入片名搜索`
   String get vodSearchHint {
     return Intl.message('输入片名搜索', name: 'vodSearchHint', desc: '', args: []);
@@ -755,16 +695,6 @@ class S {
   /// `源响应超时，请稍后重试`
   String get vodSourceTimeout {
     return Intl.message('源响应超时，请稍后重试', name: 'vodSourceTimeout', desc: '', args: []);
-  }
-
-  /// `该源暂不支持此功能`
-  String get vodSourceUnsupported {
-    return Intl.message('该源暂不支持此功能', name: 'vodSourceUnsupported', desc: '', args: []);
-  }
-
-  /// `该源加载失败，可能已失效`
-  String get vodSourceLoadFailedMaybeInvalid {
-    return Intl.message('该源加载失败，可能已失效', name: 'vodSourceLoadFailedMaybeInvalid', desc: '', args: []);
   }
 
   /// `加载失败，请重试`
@@ -838,46 +768,6 @@ class S {
   /// `未知播放错误`
   String get vodUnknownPlaybackError {
     return Intl.message('未知播放错误', name: 'vodUnknownPlaybackError', desc: '', args: []);
-  }
-
-  /// `播放失败（{kernel}内核）：{error} {info}`
-  String vodPlaybackFailedKernel(Object kernel, Object error, Object info) {
-    return Intl.message('播放失败（${kernel}内核）：${error}\n${info}', name: 'vodPlaybackFailedKernel', desc: '', args: [kernel, error, info]);
-  }
-
-  /// `原生`
-  String get vodNativeKernel {
-    return Intl.message('原生', name: 'vodNativeKernel', desc: '', args: []);
-  }
-
-  /// ` · 上游HTTP {status}`
-  String vodUpstreamHttp(Object status) {
-    return Intl.message(' · 上游HTTP ${status}', name: 'vodUpstreamHttp', desc: '', args: [status]);
-  }
-
-  /// `点播`
-  String get vodOnDemand {
-    return Intl.message('点播', name: 'vodOnDemand', desc: '', args: []);
-  }
-
-  /// `格式 {format} · {scene} · {host}{upstream}`
-  String vodStreamFormat(Object format, Object scene, Object host, Object upstream) {
-    return Intl.message(
-      '格式 ${format} · ${scene} · ${host}${upstream}',
-      name: 'vodStreamFormat',
-      desc: '',
-      args: [format, scene, host, upstream],
-    );
-  }
-
-  /// `未知`
-  String get vodUnknown {
-    return Intl.message('未知', name: 'vodUnknown', desc: '', args: []);
-  }
-
-  /// `没有可播放的地址（解析返回 {count} 条流）`
-  String vodNoPlayableAddress(Object count) {
-    return Intl.message('没有可播放的地址（解析返回 ${count} 条流）', name: 'vodNoPlayableAddress', desc: '', args: [count]);
   }
 
   /// `该集未解锁`
@@ -983,16 +873,6 @@ class S {
   /// `暂无可切换的线路`
   String get vodNoLineToSwitch {
     return Intl.message('暂无可切换的线路', name: 'vodNoLineToSwitch', desc: '', args: []);
-  }
-
-  /// `左右切换线路 · 菜单选线路`
-  String get vodLiveKeyHints {
-    return Intl.message('左右切换线路 · 菜单选线路', name: 'vodLiveKeyHints', desc: '', args: []);
-  }
-
-  /// `左右快退快进 · 菜单选集 · 数字键选集`
-  String get vodVodKeyHints {
-    return Intl.message('左右快退快进 · 菜单选集 · 数字键选集', name: 'vodVodKeyHints', desc: '', args: []);
   }
 
   /// `无频道数据`
@@ -1195,11 +1075,6 @@ class S {
     return Intl.message('开启后,播放页面的更新弹窗将会变成普通的消息提醒', name: 'setUpdateDoNotDisturbSubtitle', desc: '', args: []);
   }
 
-  /// `成人内容`
-  String get setAdultContent {
-    return Intl.message('成人内容', name: 'setAdultContent', desc: '', args: []);
-  }
-
   /// `显示成人内容源`
   String get setShowAdultSources {
     return Intl.message('显示成人内容源', name: 'setShowAdultSources', desc: '', args: []);
@@ -1233,16 +1108,6 @@ class S {
   /// `主题色 {name}`
   String setThemeColorName(Object name) {
     return Intl.message('主题色 ${name}', name: 'setThemeColorName', desc: '', args: [name]);
-  }
-
-  /// `无法获取本机IP`
-  String get setGetLocalIpFailed {
-    return Intl.message('无法获取本机IP', name: 'setGetLocalIpFailed', desc: '', args: []);
-  }
-
-  /// `远程配置项`
-  String get setRemoteConfigItem {
-    return Intl.message('远程配置项', name: 'setRemoteConfigItem', desc: '', args: []);
   }
 
   /// `处理远程配置`
@@ -1294,10 +1159,6 @@ class S {
     return Intl.message('通过远程链接导入配置，应用后将自动获取最新配置并覆盖应用内设置。', name: 'setRemoteConfigDesc', desc: '', args: []);
   }
 
-  String get setRemoteConfigScanPush {
-    return Intl.message('手机扫码推送', name: 'setRemoteConfigScanPush', desc: '', args: []);
-  }
-
   /// `设备已连接`
   String get setDeviceConnected {
     return Intl.message('设备已连接', name: 'setDeviceConnected', desc: '', args: []);
@@ -1331,11 +1192,6 @@ class S {
   /// `立即同步`
   String get setSyncNow {
     return Intl.message('立即同步', name: 'setSyncNow', desc: '', args: []);
-  }
-
-  /// `设备连接成功 您可以同步下列数据到移动端：`
-  String get setDeviceConnectedSyncListTip {
-    return Intl.message('设备连接成功\n您可以同步下列数据到移动端：', name: 'setDeviceConnectedSyncListTip', desc: '', args: []);
   }
 
   /// `同步所有设置`
@@ -1478,11 +1334,6 @@ class S {
     return Intl.message('无节目数据，请重新选台', name: 'noProgramDataReselect', desc: '', args: []);
   }
 
-  /// `开始播放：{channel}`
-  String startPlayingChannel(Object channel) {
-    return Intl.message('开始播放：${channel}', name: 'startPlayingChannel', desc: '', args: [channel]);
-  }
-
   /// `播放画面，确认打开频道列表`
   String get playbackSurfaceSemantic {
     return Intl.message('播放画面，确认打开频道列表', name: 'playbackSurfaceSemantic', desc: '', args: []);
@@ -1603,11 +1454,6 @@ class S {
     return Intl.message('下载中断 ${received}/${total}', name: 'downloadInterrupted', desc: '', args: [received, total]);
   }
 
-  /// `插件加载失败：{error}`
-  String pluginLoadFailed(Object error) {
-    return Intl.message('插件加载失败：${error}', name: 'pluginLoadFailed', desc: '', args: [error]);
-  }
-
   /// `插件缺少 meta`
   String get pluginMissingMeta {
     return Intl.message('插件缺少 meta', name: 'pluginMissingMeta', desc: '', args: []);
@@ -1623,11 +1469,6 @@ class S {
     return Intl.message('插件协议版本过高，请更新应用', name: 'pluginProtocolTooNew', desc: '', args: []);
   }
 
-  /// `插件初始化失败：{error}`
-  String pluginInitFailed(Object error) {
-    return Intl.message('插件初始化失败：${error}', name: 'pluginInitFailed', desc: '', args: [error]);
-  }
-
   /// `插件已卸载`
   String get pluginUnloaded {
     return Intl.message('插件已卸载', name: 'pluginUnloaded', desc: '', args: []);
@@ -1641,11 +1482,6 @@ class S {
   /// `插件响应超时`
   String get pluginResponseTimeout {
     return Intl.message('插件响应超时', name: 'pluginResponseTimeout', desc: '', args: []);
-  }
-
-  /// `插件执行失败：{error}`
-  String pluginExecutionFailed(Object error) {
-    return Intl.message('插件执行失败：${error}', name: 'pluginExecutionFailed', desc: '', args: [error]);
   }
 
   /// `插件调用失败`
@@ -1683,24 +1519,9 @@ class S {
     return Intl.message('响应不是合法 JSON', name: 'responseNotValidJson', desc: '', args: []);
   }
 
-  /// `网络请求失败：{error}`
-  String networkRequestFailed(Object error) {
-    return Intl.message('网络请求失败：${error}', name: 'networkRequestFailed', desc: '', args: [error]);
-  }
-
   /// `不支持的摘要算法 {algorithm}`
   String unsupportedDigestAlgorithm(Object algorithm) {
     return Intl.message('不支持的摘要算法 ${algorithm}', name: 'unsupportedDigestAlgorithm', desc: '', args: [algorithm]);
-  }
-
-  /// `AES 加密失败：{error}`
-  String aesEncryptFailed(Object error) {
-    return Intl.message('AES 加密失败：${error}', name: 'aesEncryptFailed', desc: '', args: [error]);
-  }
-
-  /// `AES 解密失败：{error}`
-  String aesDecryptFailed(Object error) {
-    return Intl.message('AES 解密失败：${error}', name: 'aesDecryptFailed', desc: '', args: [error]);
   }
 
   /// `电影`
