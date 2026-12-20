@@ -34,7 +34,7 @@ import 'vod_player_page.dart';
 abstract final class _PortraitColors {
   static const background = Color(0xFF121212);
 
-  /// 主色跟随主题色实心档（Tab 下划线/选中态，白字可读）。
+  /// 主色跟随主题色实心档（Tab 胶囊/选中态，白字可读）。
   static Color get accent => VodColors.brandRedBright;
   static const divider = Color(0xFF262626);
   static const textSecondary = Color(0xFFACACAC);
@@ -531,7 +531,7 @@ class _VodHomePageState extends State<VodHomePage> {
         children: [
           _PortraitTopBar(
             titles: [_favoritesTabTitle, for (final source in _sources) source.name],
-            // 无源且没停收藏页时不选中任何 Tab（下标越界即无下划线）。
+            // 无源且没停收藏页时不选中任何 Tab（下标越界即无胶囊）。
             selectedIndex: _showFavorites ? 0 : _sourceIndex + 1,
             onSelectTab: (index) {
               if (index == 0) {
@@ -884,7 +884,7 @@ class _TopBarAction extends StatelessWidget {
 }
 
 /// 竖屏顶部 Tab 行：源名称纯文字横排可横滑，选中白色大号加粗 +
-/// 下方短红色下划线，未选中灰色小一号；右侧固定搜索/设置图标，
+/// 选中主题色胶囊，未选中灰色；右侧固定搜索/设置图标，
 /// 不随 Tab 横滑。源有直播能力时，搜索左侧多一个直播图标入口，
 /// 不占用设计稿的 Tab 区，也不会把直播功能藏没。
 class _PortraitTopBar extends StatefulWidget {
@@ -910,7 +910,7 @@ class _PortraitTopBar extends StatefulWidget {
   /// 首页纵向滚动偏移：Tab 栏据此渐变背景/分隔线，滚动时有层次感。
   final ValueNotifier<double>? scrollOffset;
 
-  /// 内容区左右滑切源的分页进度（可为小数）：下划线与文字按进度插值。
+  /// 内容区左右滑切源的分页进度（可为小数）：胶囊与文字按进度插值。
   final ValueNotifier<double>? tabProgress;
   const _PortraitTopBar({
     required this.titles,
@@ -981,7 +981,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
       index: index,
       viewportWidth: _viewportWidth,
       leadingPadding: 12,
-      spacing: 22,
+      spacing: 10,
       maxScrollExtent: _scroll.position.maxScrollExtent,
     );
     final target = centeredFor(lower) * (1 - fraction) + centeredFor(upper) * fraction;
@@ -996,14 +996,15 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
     super.dispose();
   }
 
-  /// 按选中态字号量每个 Tab 的文字宽度（居中滚动与下划线定位共用）。
+  /// 按选中态字号量每个 Tab 的文字宽度（居中滚动与胶囊定位共用）。
   List<double> _tabWidths(int selectedIndex) => [
     for (var i = 0; i < widget.titles.length; i++)
       _measureTextWidth(
-        context,
-        widget.titles[i],
-        TextStyle(fontSize: i == selectedIndex ? 20 : 16, height: 1.1, fontWeight: i == selectedIndex ? FontWeight.w700 : FontWeight.w400),
-      ),
+            context,
+            widget.titles[i],
+            TextStyle(fontSize: 15, height: 1.1, fontWeight: i == selectedIndex ? FontWeight.w700 : FontWeight.w400),
+          ) +
+          28,
   ];
 
   void _center(int index, {required bool animate}) {
@@ -1016,7 +1017,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
       index: index,
       viewportWidth: _viewportWidth,
       leadingPadding: 12,
-      spacing: 22,
+      spacing: 10,
       maxScrollExtent: _scroll.position.maxScrollExtent,
     );
     if (!target.isFinite) return;
@@ -1037,50 +1038,12 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
   Widget build(BuildContext context) {
     final titles = widget.titles;
     // 每个 Tab 未选中/选中两种字号下的文字宽度，滑切源时按权重插值，
-    // 下划线位置/宽度与文字大小同步连续变化（头条式联动）。
-    final smallWidths = [
-      for (final title in titles)
-        _measureTextWidth(context, title, const TextStyle(fontSize: 16, height: 1.1, fontWeight: FontWeight.w400)),
-    ];
-    final largeWidths = [
-      for (final title in titles)
-        _measureTextWidth(context, title, const TextStyle(fontSize: 20, height: 1.1, fontWeight: FontWeight.w700)),
-    ];
+    // 胶囊位置/宽度与文字大小同步连续变化（头条式联动）。
     double weightFor(int index, double? progress) {
       if (progress == null || !progress.isFinite) return index == widget.selectedIndex ? 1 : 0;
       return (1 - (progress - index).abs()).clamp(0.0, 1.0);
     }
 
-    ({double left, double width}) underlineFor(double? progress) {
-      var left = 12.0;
-      for (var i = 0; i < titles.length; i++) {
-        final w = weightFor(i, progress);
-        final tabWidth = smallWidths[i] + (largeWidths[i] - smallWidths[i]) * w;
-        if (w > 0) {
-          // 下划线在相邻 Tab 之间按权重混合位置与宽度。
-          final underlineWidth = tabWidth * 0.5;
-          final underlineLeft = left + tabWidth * 0.25;
-          if (progress == null || w == 1) return (left: underlineLeft, width: underlineWidth);
-          // 混合当前与下一个有重量的 Tab
-          var nextLeft = left + tabWidth + 22;
-          for (var j = i + 1; j < titles.length; j++) {
-            final wj = weightFor(j, progress);
-            final tabWidthJ = smallWidths[j] + (largeWidths[j] - smallWidths[j]) * wj;
-            if (wj > 0) {
-              final fraction = wj;
-              return (
-                left: underlineLeft * (1 - fraction) + (nextLeft + tabWidthJ * 0.25) * fraction,
-                width: underlineWidth * (1 - fraction) + tabWidthJ * 0.5 * fraction,
-              );
-            }
-            nextLeft += tabWidthJ + 22;
-          }
-          return (left: underlineLeft, width: underlineWidth);
-        }
-        left += tabWidth + 22;
-      }
-      return (left: 12, width: 0);
-    }
 
     Widget bar(double scrollOffset) {
       // 首页往下滚时 Tab 栏背景渐变为实底 + 分隔线渐显，顶部时融于背景。
@@ -1161,65 +1124,27 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
                               if (constraints.maxWidth.isFinite) _viewportWidth = constraints.maxWidth;
                               Widget strip(double? rawProgress) {
                                 final progress = rawProgress != null && rawProgress.isFinite ? rawProgress : null;
-                                final rawUnderline = underlineFor(progress);
-                                final underline = (
-                                  left: _finiteOr(rawUnderline.left, 12),
-                                  width: _finiteOr(rawUnderline.width).clamp(0.0, double.infinity),
-                                );
                                 return SingleChildScrollView(
                                   controller: _scroll,
                                   scrollDirection: Axis.horizontal,
                                   physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                                   child: SizedBox(
                                     height: 44,
-                                    child: Stack(
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.only(left: 12, right: 12, top: 0),
-                                          child: Row(
-                                            children: [
-                                              for (var index = 0; index < titles.length; index++) ...[
-                                                if (index > 0) const SizedBox(width: 22),
-                                                _PortraitSourceTab(
-                                                  title: titles[index],
-                                                  selected: index == widget.selectedIndex,
-                                                  selectionWeight: progress == null ? null : weightFor(index, progress),
-                                                  onTap: () => _tapTab(index),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
-                                        ),
-                                        // 红色下划线：点选时动画滑动，滑切源时按进度连续跟随。
-                                        if (progress == null)
-                                          AnimatedPositioned(
-                                            duration: VodMotion.duration(context, const Duration(milliseconds: 300)),
-                                            curve: VodMotion.curve,
-                                            left: underline.left,
-                                            bottom: 4,
-                                            width: underline.width,
-                                            height: 3,
-                                            child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                color: _PortraitColors.accent,
-                                                borderRadius: BorderRadius.circular(999),
-                                              ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(left: 12, right: 12),
+                                      child: Row(
+                                        children: [
+                                          for (var index = 0; index < titles.length; index++) ...[
+                                            if (index > 0) const SizedBox(width: 10),
+                                            _PortraitSourceTab(
+                                              title: titles[index],
+                                              selected: index == widget.selectedIndex,
+                                              selectionWeight: progress == null ? null : weightFor(index, progress),
+                                              onTap: () => _tapTab(index),
                                             ),
-                                          )
-                                        else
-                                          Positioned(
-                                            left: underline.left,
-                                            bottom: 4,
-                                            width: underline.width,
-                                            height: 3,
-                                            child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                color: _PortraitColors.accent,
-                                                borderRadius: BorderRadius.circular(999),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+                                          ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 );
@@ -1294,62 +1219,45 @@ class _PortraitSourceTab extends StatelessWidget {
   final String title;
   final bool selected;
   final VoidCallback? onTap;
-
-  /// 滑切源时的选中权重 0~1：字号/字重/颜色按权重连续插值。
-  /// 为空时按 selected 的 0/1 用动画过渡。
   final double? selectionWeight;
   const _PortraitSourceTab({required this.title, required this.selected, this.onTap, this.selectionWeight});
 
   @override
   Widget build(BuildContext context) {
+    final rawWeight = selectionWeight;
+    final weight = rawWeight != null && rawWeight.isFinite ? rawWeight.clamp(0.0, 1.0) : (selected ? 1.0 : 0.0);
+    final capsule = Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Color.lerp(Colors.white.withValues(alpha: 0.08), _PortraitColors.accent, weight),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10 * (1 - weight))),
+      ),
+      child: Text(
+        title,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 15,
+          height: 1.1,
+          fontWeight: FontWeight.lerp(FontWeight.w400, FontWeight.w700, weight),
+          color: Color.lerp(_PortraitColors.textSecondary, Colors.white, weight),
+        ),
+      ),
+    );
     return VodPressable(
       pressedScale: 0.94,
       child: InkWell(
         onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.end,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: 30,
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                // 字号/字重/颜色渐变过渡；滑切源时按进度连续插值。
-                child: Builder(
-                  builder: (context) {
-                    final rawWeight = selectionWeight;
-                    final weight = rawWeight != null && rawWeight.isFinite ? rawWeight.clamp(0.0, 1.0) : null;
-                    if (weight != null) {
-                      return Text(
-                        title,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 16 + 4 * weight,
-                          height: 1.1,
-                          fontWeight: FontWeight.lerp(FontWeight.w400, FontWeight.w700, weight),
-                          color: Color.lerp(_PortraitColors.textSecondary, Colors.white, weight),
-                        ),
-                      );
-                    }
-                    return AnimatedDefaultTextStyle(
-                      duration: VodMotion.duration(context, const Duration(milliseconds: 260)),
-                      curve: VodMotion.curve,
-                      style: TextStyle(
-                        fontSize: selected ? 20 : 16,
-                        height: 1.1,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                        color: selected ? Colors.white : _PortraitColors.textSecondary,
-                      ),
-                      child: Text(title, maxLines: 1),
-                    );
-                  },
-                ),
+        borderRadius: BorderRadius.circular(999),
+        child: selectionWeight != null
+            ? capsule
+            : AnimatedContainer(
+                duration: VodMotion.duration(context, const Duration(milliseconds: 260)),
+                curve: VodMotion.curve,
+                child: capsule,
               ),
-            ),
-            // 下划线由 Tab 行统一滑动绘制，这里只占位对齐基线。
-            const SizedBox(height: 10),
-          ],
-        ),
       ),
     );
   }
@@ -1369,7 +1277,7 @@ class _PortraitPagerScope extends InheritedWidget {
 }
 
 /// 竖屏内容区左右滑切页（头条式 ViewPager 联动）：
-/// 第 0 页固定「我的收藏」，其后每页一个源；Tab 下划线/文字按
+/// 第 0 页固定「我的收藏」，其后每页一个源；Tab 胶囊/文字按
 /// 滑动进度插值，Tab 栏同步滚动；源会话缓存住，滑回去不重拉，
 /// 相邻页预加载避免滑过去才转圈。默认停在初始源页，不停收藏页。
 class _PortraitPager extends StatefulWidget {
@@ -1433,7 +1341,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
       if (!_pageController.hasClients) return;
       final page = _pageController.page;
       // 未布局时 page 可能是 NaN（0/0），绝不能写进进度通知，
-      // 否则 Tab 下划线插值 floor() 红屏。只接受有限值并钳制范围。
+      // 否则 Tab 胶囊插值 floor() 红屏。只接受有限值并钳制范围。
       if (page == null || !page.isFinite || widget.sources.isEmpty) return;
       // 页数 = 源数 + 1（收藏页），进度上限即源数。
       _progress.value = page.clamp(0.0, widget.sources.length.toDouble());

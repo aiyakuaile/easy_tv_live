@@ -315,7 +315,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          draft: true
+          draft: false
           body_path: release_notes.md
           generate_release_notes: true
           files: release/easyTV-${{ github.ref_name }}*
