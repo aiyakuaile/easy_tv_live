@@ -617,38 +617,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
                         VodInlineError(error: _loadError!, onRetry: () => setState(_loadDetail)),
                       ],
                       const SizedBox(height: 20),
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // 固定宽度与竖屏一致：竖屏播放钮宽 =
-                            // 屏宽 - 左右边距 32 - 间距 12 - 收藏圆 54，
-                            // 360~393 宽手机约 262~295，取 280 固定值，
-                            // 不随横屏右栏拉长；收藏圆同高贴其右。
-                            SizedBox(
-                              width: 280,
-                              child: VodChip(
-                                title: _playButtonLabel(detail),
-                                icon: Icons.play_arrow,
-                                // 形状/高度与竖屏一致：圆角 12、图标 24、
-                                // 字号 17、纵向内边距 15，高 54；收藏圆同高 54。
-                                vPadding: 15,
-                                fontSize: 17,
-                                iconSize: 24,
-                                borderRadius: 12,
-                                centerContent: true,
-                                // 非 TV（竖屏/横屏/桌面）播放钮主题色高亮；
-                                // TV 保持深色，纯主题色只给选中态。
-                                selected: !EnvUtil.isTV(),
-                                autofocus: true,
-                                onTap: () => _play(detail, _currentEpisodeIndex),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            _favoriteCircleButton(detail, iconSize: 24),
-                          ],
-                        ),
-                      ),
+                      _largePlayRow(detail, form),
                       ..._detailSections(detail, form),
                     ],
                   ),
@@ -658,6 +627,67 @@ class _VodDetailPageState extends State<VodDetailPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 大屏（横屏/桌面/TV）播放钮行：宽度随文案自适应，
+  /// 最小 280 与竖屏一致，最大 420 且不超过右栏可用宽
+  /// （扣间距 12 + 收藏圆 54）；文案再长省略号截断不溢出。
+  /// 收藏圆贴播放钮右侧跟随其实际宽度。竖屏不走这里。
+  Widget _largePlayRow(VodDetail detail, VodForm form) {
+    final label = _playButtonLabel(detail);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = (constraints.maxWidth - 12 - 54).clamp(0.0, double.infinity);
+        final maxWidth = available < 420 ? available : 420.0;
+        final minWidth = available < 280 ? available : 280.0;
+        // 按实际渲染参数量文案固有宽：字号 17、非 TV 选中态 w600 /
+        // TV 深色 normal、图标 24 + 间距 6、横向内边距 TV 22 / 非 TV 16。
+        final painter = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: TextStyle(fontSize: 17, fontWeight: EnvUtil.isTV() ? FontWeight.normal : FontWeight.w600),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        // +32 余量：量字与实际渲染字体回退有差，不加余量长文案
+        // 算出来刚过 280、视觉上还是最小宽，撑宽不明显。
+        final intrinsic = painter.width + 24 + 6 + (form.isTv ? 44 : 32) + 32;
+        painter.dispose();
+        final width = intrinsic.clamp(minWidth, maxWidth);
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: width,
+                child: VodChip(
+                  title: label,
+                  icon: Icons.play_arrow,
+                  // 形状/高度与竖屏一致：圆角 12、图标 24、
+                  // 字号 17、纵向内边距 15，高 54；收藏圆同高 54。
+                  vPadding: 15,
+                  fontSize: 17,
+                  iconSize: 24,
+                  borderRadius: 12,
+                  centerContent: true,
+                  flexibleLabel: true,
+                  // 非 TV（横屏/桌面）播放钮主题色高亮；
+                  // TV 保持深色，纯主题色只给选中态。
+                  // 焦点框由 AppFocusable 按实际宽度贴合（圆角 12）。
+                  selected: !EnvUtil.isTV(),
+                  autofocus: true,
+                  onTap: () => _play(detail, _currentEpisodeIndex),
+                ),
+              ),
+              const SizedBox(width: 12),
+              _favoriteCircleButton(detail, iconSize: 24),
+            ],
+          ),
+        );
+      },
     );
   }
 

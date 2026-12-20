@@ -17,6 +17,10 @@ class IconLabel extends StatelessWidget {
   final int maxLines;
   final TextOverflow? overflow;
 
+  /// 文字可收缩省略（外层有最大宽度约束的长按钮用）；默认不收缩，
+  /// 按文字固有宽度排版，其他调用处行为不变。
+  final bool flexible;
+
   const IconLabel({
     super.key,
     this.icon,
@@ -27,6 +31,7 @@ class IconLabel extends StatelessWidget {
     this.gap = 6,
     this.maxLines = 1,
     this.overflow,
+    this.flexible = false,
   });
 
   /// 给任意文字样式补上统一行高（Material 按钮 label 等无法用
@@ -36,11 +41,19 @@ class IconLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      mainAxisSize: MainAxisSize.min,
+      // flexible 时必须占满外层宽度，Flexible 才能拿到有限约束收缩省略；
+      // min 尺寸下 Row 按固有宽排，长文案直接溢出。
+      mainAxisSize: flexible ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisAlignment: flexible ? MainAxisAlignment.center : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         if (icon != null) ...[Icon(icon, size: iconSize, color: iconColor ?? style.color), SizedBox(width: gap)],
-        Text(label, maxLines: maxLines, overflow: overflow, style: textStyle(style)),
+        if (flexible)
+          Flexible(
+            child: Text(label, maxLines: maxLines, overflow: overflow, style: textStyle(style)),
+          )
+        else
+          Text(label, maxLines: maxLines, overflow: overflow, style: textStyle(style)),
       ],
     );
   }

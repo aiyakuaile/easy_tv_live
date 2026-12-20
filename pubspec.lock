@@ -906,14 +906,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.14"
-  tv_textfield:
-    dependency: "direct main"
-    description:
-      name: tv_textfield
-      sha256: "820ad500740717b1961f2a2e10e31aa8337fdc415dc0028f8ec35d8df01434f0"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.5"
   typed_data:
     dependency: transitive
     description:

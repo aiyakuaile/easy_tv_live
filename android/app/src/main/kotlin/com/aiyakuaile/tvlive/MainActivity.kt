@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -16,12 +18,25 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // TV 焦点音效：SoundPool 低延迟、可快速连发。同类音效单声道：
+    // 播新声前停掉同类旧声，连按时多流叠加相位干涉/削波会滋啦响。
+    private var focusSoundPool: SoundPool? = null
+    private var focusTickId = 0
+    private var focusEdgeId = 0
+    private var focusTickStream = 0
+    private var focusEdgeStream = 0
+    private val focusSoundsReady = mutableSetOf<Int>()
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "easy_tv_live/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isTelevision" -> result.success(isTelevision())
+                    "playFocusSound" -> {
+                        playFocusSound(call.argument<String>("kind"), call.argument<Double>("volume") ?: 1.0)
+                        result.success(true)
+                    }
                     "deviceInfo" -> result.success(deviceInfo())
                     "installApk" -> {
                         val path = call.argument<String>("path")
@@ -39,6 +54,68 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * 焦点音效播放：首次调用时懒加载 Flutter assets 里的 wav，
+     * 未加载完的那几声直接丢弃（不排队补响）。音量走媒体音量，
+     * 再按设置档位 [volume]（0~1）缩放 tick/edge。
+     */
+    private fun playFocusSound(kind: String?, volume: Double) {
+        try {
+            if (focusSoundPool == null) {
+                val pool = SoundPool.Builder()
+                    .setMaxStreams(2)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .build()
+                pool.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0) focusSoundsReady.add(sampleId)
+                }
+                // 先解到 cache 再按路径加载：wav 可能被 aapt 压缩，
+                // openFd 对压缩资产会抛异常。
+                focusTickId = pool.load(extractAsset("focus_tick.wav"), 1)
+                focusEdgeId = pool.load(extractAsset("focus_edge.wav"), 1)
+                focusSoundPool = pool
+            }
+            val isEdge = kind == "edge"
+            val id = if (isEdge) focusEdgeId else focusTickId
+            if (id != 0 && focusSoundsReady.contains(id)) {
+                val v = volume.toFloat().coerceIn(0f, 1f)
+                if (v > 0f) {
+                    val pool = focusSoundPool
+                    // 停同类旧声再播新声：旧声此时已衰减到尾部（节流
+                    // 保证间隔），截断幅度小，不产生新的点击声。
+                    val oldStream = if (isEdge) focusEdgeStream else focusTickStream
+                    if (oldStream != 0) pool?.stop(oldStream)
+                    val stream = pool?.play(id, v, v, 1, 0, 1f) ?: 0
+                    if (isEdge) focusEdgeStream = stream else focusTickStream = stream
+                }
+            }
+        } catch (_: Exception) {
+            // 音效失败静默，绝不影响遥控导航。
+        }
+    }
+
+    private fun extractAsset(name: String): String {
+        val file = File(cacheDir, "v3_$name")
+        // 每次覆盖：只判存在会一直用旧版缓存音效，换文件不生效。
+        run {
+            assets.open("flutter_assets/assets/audio/$name").use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        return file.absolutePath
+    }
+
+    override fun onDestroy() {
+        focusSoundPool?.release()
+        focusSoundPool = null
+        super.onDestroy()
     }
 
     /**

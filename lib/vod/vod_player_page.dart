@@ -128,6 +128,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   /// 打开面板时显式聚焦当前集/当前倍速，不靠 autofocus 猜时机。
   final Map<String, FocusNode> _panelNodes = {};
 
+  /// 选集面板条目定位键：非 TV 不建焦点节点，靠 GlobalKey 滚动定位当前集。
+  final Map<String, GlobalKey> _panelKeys = {};
+
+  /// 选集展示排序（正序/倒序），只影响面板展示顺序，不影响播放顺序。
+  bool _episodeDescending = false;
+
   /// TV 报错层按钮焦点节点（重试/返回）：报错出现即显式聚焦重试，
   /// 不靠 autofocus——视频面已持有焦点时 autofocus 不会抢焦，
   /// 遥控方向键会被视频面吞掉，按钮永远聚焦不到。
@@ -965,8 +971,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   void _setSpeed(double speed) {
     setState(() => _speed = speed);
     _controller?.setPlaybackSpeed(speed);
-    // TV 倍速毛玻璃弹窗选完即关，焦点回倍速钮；手机/桌面面板保持原行为。
-    if (EnvUtil.isTV() && _panelKind == _PanelKind.speed) {
+    // 大屏毛玻璃倍速弹窗选完即关（TV 焦点回倍速钮）；竖屏抽屉保持原行为。
+    if (_panelKind == _PanelKind.speed &&
+        !(EnvUtil.isMobile && !EnvUtil.isTV() && MediaQuery.orientationOf(context) == Orientation.portrait)) {
       _closePanel();
     } else {
       _pokeControls();
@@ -1030,7 +1037,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (snap) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _clearSnapHighlight());
     }
-    if (!EnvUtil.isTV()) return;
+    if (!EnvUtil.isTV()) {
+      // 非 TV 大屏选集打开即滚动定位到正在播放集（竖屏抽屉保持原样）。
+      if (kind == _PanelKind.episodes && !(EnvUtil.isMobile && MediaQuery.orientationOf(context) == Orientation.portrait)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _locateCurrentEpisodeInPanel());
+      }
+      return;
+    }
     // 打开即显式聚焦当前集/当前倍速/当前线路：面板是内嵌浮层，
     // autofocus 时机不可靠（焦点还在视频面/控制钮上），必须手动落焦。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1051,6 +1064,23 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         Scrollable.ensureVisible(ctx, alignment: 0.5, duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
       }
     });
+  }
+
+  /// 选集面板展示顺序：倒序只反转展示，集索引本身不变。
+  List<int> get _episodeDisplayOrder {
+    final order = List.generate(widget.episodes.length, (i) => i);
+    return _episodeDescending ? order.reversed.toList() : order;
+  }
+
+  /// 定位当前集：把正在播放集滚进面板可视区；TV 同时落焦到当前集。
+  void _locateCurrentEpisodeInPanel() {
+    if (!mounted || _panelKind != _PanelKind.episodes) return;
+    final id = 'ep-$_index';
+    if (EnvUtil.isTV()) _panelNodes[id]?.requestFocus();
+    final ctx = _panelKeys[id]?.currentContext ?? _panelNodes[id]?.context;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx, alignment: 0.5, duration: const Duration(milliseconds: 240), curve: Curves.easeOutCubic);
+    }
   }
 
   void _closePanel({bool refocus = true}) {
@@ -2045,7 +2075,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     Widget visual(bool focused, bool pressed) {
       // 主播放键：非 TV（手机竖/横屏、桌面）主题色实心高亮；
       // 真 TV 深色半透。用 EnvUtil.isTV() 判，桌面 form 归 tv 形态不误判。
-      final bg = primary && !EnvUtil.isTV() ? VodColors.brandRedBright : Colors.white.withValues(alpha: primary ? 0.18 : 0.12);
+      final hovered = focused && !EnvUtil.isTV();
+      final bg = primary && !EnvUtil.isTV()
+          ? VodColors.brandRedBright
+          : Colors.white.withValues(alpha: hovered ? (primary ? 0.28 : 0.22) : (primary ? 0.18 : 0.12));
       return AnimatedScale(
         scale: pressed ? 0.94 : (focused && !form.usesRemoteFocus ? 1.08 : 1.0),
         duration: VodMotion.duration(context, const Duration(milliseconds: 160)),
@@ -2059,7 +2092,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
           decoration: BoxDecoration(
             color: enabled ? bg : bg.withValues(alpha: 0.30),
             borderRadius: BorderRadius.circular(999),
-            boxShadow: focused ? [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.35), blurRadius: 10)] : null,
+            // 辉光只给 TV 聚焦；键鼠悬停靠微放大 + 淡填充，不带辉光。
+            boxShadow: focused && EnvUtil.isTV() ? [BoxShadow(color: AppTheme.accent.withValues(alpha: 0.35), blurRadius: 10)] : null,
           ),
           child: label == null
               ? Icon(icon, size: iconSize, color: fg)
@@ -2094,6 +2128,21 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       child: AppFocusable(
         focusNode: node,
         focusRadius: 999,
+        // 控制按钮自带显式高亮（与选集面板条目同款）：只靠舞台局部
+        // DpadHighlightTheme 解析时 TV 焦点框不显示，显式给出胶囊框
+        // （spotlight + 2px 环、外扩 1 骑按钮边缘）保证微光+放大+框齐全。
+        // snap 那一帧 duration 为零，呼出 UI 时框直接落在按钮上不飞缩；
+        // 非 TV 分支不使用 highlight，悬停呈现不变。
+        highlight: DpadHighlight(
+          duration: _snapHighlight ? Duration.zero : const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.all(1),
+          nudgeOffset: 8,
+          effects: [
+            DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16, borderRadius: 999),
+            DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98, borderRadius: 999),
+          ],
+        ),
         enabled: enabled,
         tapToSelect: false,
         semanticLabel: semanticLabel.isEmpty ? null : semanticLabel,
@@ -2545,7 +2594,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     );
   }
 
-  /// TV 毛玻璃面板条目：与直播线路弹窗同款——选中主题色淡填充 +
+  /// 大屏毛玻璃面板条目：与直播线路弹窗同款——选中主题色淡填充 +
   /// 白字加粗 + 圆形对勾，聚焦白淡填充，飞移高亮贴合 14 圆角。
   /// 选集传 [solidSelected]：选中主题色不透明填充、白字，不加对勾。
   Widget _glassPanelItem({
@@ -2562,76 +2611,88 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   }) {
     final node = _panelNode(id);
     return SizedBox(
+      key: _panelKeys.putIfAbsent(id, () => GlobalKey()),
       width: width,
       child: AppFocusable(
         focusNode: node,
         focusRadius: radius,
-        // 聚焦放大 1.06 后卡片四边各外扩约 3%，全局高亮外扩 1
-        // 会切进卡内（左/上露边、圆角不一致）；按放大后尺寸给
-        // 外扩量与同心圆角，焦点框均匀包住条目/胶囊按钮。
+        // dpad 高亮按放大（1.06）后矩形绘制，只外扩 1 让 2px 环骑在
+        // 按钮边缘、同心圆角贴合形状；再按宽度百分比外扩会与放大叠加，
+        // 焦点框比按钮大一圈不贴合（选集按钮尤其明显）。
         highlight: DpadHighlight(
           duration: const Duration(milliseconds: 240),
           curve: Curves.easeOutCubic,
-          padding: EdgeInsets.symmetric(horizontal: (width ?? 380) * 0.03 + 1, vertical: height * 0.03 + 1),
+          padding: const EdgeInsets.all(1),
           nudgeOffset: 8,
           effects: [
-            DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16, borderRadius: radius * 1.06 + 2),
-            DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98, borderRadius: radius * 1.06 + 2),
+            DpadHighlightSpotlightEffect(color: AppTheme.accent, opacity: 0.16, borderRadius: radius * 1.06 + 1),
+            DpadHighlightRingEffect(color: AppTheme.accent, width: 2, pressedScale: 0.98, borderRadius: radius * 1.06 + 1),
           ],
         ),
         enabled: enabled,
         tapToSelect: false,
         semanticLabel: label,
         onSelect: enabled ? onTap : null,
-        builder: (context, state, child) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? onTap : null,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            height: height,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: selected
-                  ? (solidSelected ? AppTheme.accent : AppTheme.accent.withValues(alpha: 0.16))
-                  : Colors.white.withValues(alpha: state.focused ? 0.10 : 0.05),
-              borderRadius: BorderRadius.circular(radius),
-            ),
-            child: Row(
-              mainAxisAlignment: width == null ? MainAxisAlignment.start : MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: !enabled
-                          ? Colors.white38
-                          : selected || state.focused
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.78),
-                      fontSize: 17,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
+        builder: (context, state, child) {
+          // 非 TV 的 state.focused 是鼠标悬停：微放大 + 淡填充
+          // 加深作高亮（无白框无辉光）；TV 聚焦放大/微光由
+          // dpad 效果承担，这里不自放大，避免长出焦点框。
+          final hovered = !EnvUtil.isTV() && state.focused;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: enabled ? onTap : null,
+            child: AnimatedScale(
+              scale: state.pressed ? 0.97 : (hovered ? 1.04 : 1.0),
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                height: height,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? (solidSelected ? AppTheme.accent : AppTheme.accent.withValues(alpha: hovered ? 0.26 : 0.16))
+                      : Colors.white.withValues(alpha: hovered ? 0.16 : (state.focused ? 0.10 : 0.05)),
+                  borderRadius: BorderRadius.circular(radius),
                 ),
-                if (trailingIcon != null) ...[
-                  const SizedBox(width: 8),
-                  Icon(trailingIcon, size: 18, color: Colors.white38),
-                ] else if (selected && !solidSelected) ...[
-                  const SizedBox(width: 10),
-                  Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
-                    child: const Icon(Icons.check, color: Colors.white, size: 15),
-                  ),
-                ],
-              ],
+                child: Row(
+                  mainAxisAlignment: width == null ? MainAxisAlignment.start : MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: !enabled
+                              ? Colors.white38
+                              : selected || state.focused
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.78),
+                          fontSize: 17,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (trailingIcon != null) ...[
+                      const SizedBox(width: 8),
+                      Icon(trailingIcon, size: 18, color: Colors.white38),
+                    ] else if (selected && !solidSelected) ...[
+                      const SizedBox(width: 10),
+                      Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
+                        child: const Icon(Icons.check, color: Colors.white, size: 15),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+        },
         child: const SizedBox.shrink(),
       ),
     );
@@ -2650,17 +2711,28 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     return (painter.width + 56).clamp(96.0, 300.0);
   }
 
-  /// TV 选集/倍速/线路毛玻璃弹窗：锚定右下、控制条上方，
+  /// 大屏选集/倍速/线路毛玻璃弹窗：锚定右下、控制条上方，
   /// 与直播线路弹窗同一套 LiveGlassPanel + LiveGlassTitle 样式；
-  /// DpadRegion 圈定焦点，打开时已显式聚焦当前项（见 _openPanel）。
+  /// TV DpadRegion 圈定焦点、打开显式聚焦当前项（见 _openPanel），
+  /// 手机横屏/桌面同款 UI 触摸/鼠标点按，带关闭按钮、点外部关闭。
   Widget _buildTvGlassPanel(VodForm form) {
+    final isTv = EnvUtil.isTV();
     final size = MediaQuery.sizeOf(context);
     final title = switch (_panelKind) {
       _PanelKind.speed => S.current.vodSpeed,
       _PanelKind.server => S.current.vodPlaybackLine,
       _ => S.current.vodEpisodesCount(widget.episodes.length),
     };
-    final width = _panelKind == _PanelKind.episodes ? 680.0 : 420.0;
+    final width = (_panelKind == _PanelKind.episodes ? 680.0 : 420.0).clamp(0.0, size.width - (isTv ? 96 : 48));
+    // 选集面板尽量高：底边只留 12 与进度条顶边隔开（TV/桌面大屏
+    // 进度条顶边距底 150，手机横屏 124），顶边留小边距，中间
+    // 全给选集列表；小高度屏由 maxHeight 钳制、列表内部滚动。
+    // 倍速/线路面板保持原位置与高度。
+    final isEpisodes = _panelKind == _PanelKind.episodes;
+    final panelBottom = isEpisodes ? (form.isTv ? 162.0 : 136.0) : (isTv ? 216.0 : 108.0);
+    final contentMaxHeight = isEpisodes
+        ? (size.height - panelBottom - (form.isTv ? 16.0 : 8.0) - 90).clamp(72.0, double.infinity)
+        : (size.height - (isTv ? 380 : 240)).clamp(140.0, double.infinity);
     return Stack(
       children: [
         Positioned.fill(
@@ -2673,7 +2745,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         Align(
           alignment: Alignment.bottomRight,
           child: Padding(
-            padding: const EdgeInsets.only(right: 48, bottom: 216),
+            padding: EdgeInsets.only(right: isTv ? 48 : 24, bottom: panelBottom),
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0, end: 1),
               duration: const Duration(milliseconds: 240),
@@ -2689,84 +2761,136 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
                   child: Material(
                     color: Colors.transparent,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        LiveGlassTitle(title, fontSize: 19),
-                        const SizedBox(height: 14),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxHeight: (size.height - 380).clamp(160.0, double.infinity)),
-                          child: DpadRegion(
-                            debugLabel: 'vod-panel',
-                            verticalEdge: DpadEdgeBehavior.stop,
-                            horizontalEdge: DpadEdgeBehavior.stop,
-                            child: SingleChildScrollView(
-                              controller: _panelScrollController,
-                              child: switch (_panelKind) {
-                                // 倍速只是三选一，做胶囊按钮横排，不用列表样式。
-                                _PanelKind.speed => Row(
-                                  children: [
-                                    for (var i = 0; i < _speedOptions.length; i++) ...[
-                                      if (i > 0) const SizedBox(width: 12),
-                                      Expanded(
-                                        child: _glassPanelItem(
-                                          id: 'speed-${_speedOptions[i]}',
-                                          label: '${_speedOptions[i].toStringAsFixed(1)}x',
-                                          selected: _speed == _speedOptions[i],
-                                          width: 112,
-                                          height: 52,
-                                          radius: 999,
-                                          solidSelected: true,
-                                          onTap: () => _setSpeed(_speedOptions[i]),
+                    // 区域圈住整个面板（含标题行定位/排序按钮）：
+                    // 只圈内容区时区域边缘 stop，遥控上移进不了
+                    // 标题行按钮，等于没给焦点。
+                    child: DpadRegion(
+                      debugLabel: 'vod-panel',
+                      verticalEdge: DpadEdgeBehavior.stop,
+                      horizontalEdge: DpadEdgeBehavior.stop,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: LiveGlassTitle(title, fontSize: 19)),
+                              if (_panelKind == _PanelKind.episodes && widget.episodes.length > 1) ...[
+                                _glassPanelItem(
+                                  id: 'ep-locate',
+                                  label: S.current.vodLocateCurrentEpisode,
+                                  selected: false,
+                                  width: 128,
+                                  height: 40,
+                                  radius: 999,
+                                  onTap: _locateCurrentEpisodeInPanel,
+                                ),
+                                const SizedBox(width: 8),
+                                _glassPanelItem(
+                                  id: 'ep-sort',
+                                  label: _episodeDescending ? S.current.vodDescending : S.current.vodAscending,
+                                  selected: _episodeDescending,
+                                  solidSelected: true,
+                                  width: 84,
+                                  height: 40,
+                                  radius: 999,
+                                  onTap: () {
+                                    setState(() => _episodeDescending = !_episodeDescending);
+                                    WidgetsBinding.instance.addPostFrameCallback((_) => _locateCurrentEpisodeInPanel());
+                                  },
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              if (!isTv)
+                                IconButton(
+                                  onPressed: _closePanel,
+                                  icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                                  visualDensity: VisualDensity.compact,
+                                  // 键鼠悬停高亮：淡填充底，无边框无辉光。
+                                  style: IconButton.styleFrom(hoverColor: Colors.white.withValues(alpha: 0.14)),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: contentMaxHeight),
+                            // TV 聚焦放大 1.06 后左列按钮左缘越过滚动区
+                            // 左边界，默认 hardEdge 裁剪把放大左半边切平，
+                            // 焦点环（根 Overlay 不裁剪）悬在可见填充左侧
+                            // 不贴合。TV 放开滚动区裁剪、改由外层 ClipRect
+                            // 只横向放宽 12（够最大按钮宽 300×3%+环），
+                            // 纵向仍按视口裁剪，滚动不盖标题行。
+                            // 非 TV expand=0，裁剪与原来一致。
+                            child: ClipRect(
+                              clipper: _PanelHorizontalClipper(isTv ? 12 : 0),
+                              child: SingleChildScrollView(
+                                clipBehavior: isTv ? Clip.none : Clip.hardEdge,
+                                controller: _panelScrollController,
+                                child: switch (_panelKind) {
+                                  // 倍速只是三选一，做胶囊按钮横排，不用列表样式。
+                                  _PanelKind.speed => Row(
+                                    children: [
+                                      for (var i = 0; i < _speedOptions.length; i++) ...[
+                                        if (i > 0) const SizedBox(width: 12),
+                                        Expanded(
+                                          child: _glassPanelItem(
+                                            id: 'speed-${_speedOptions[i]}',
+                                            label: '${_speedOptions[i].toStringAsFixed(1)}x',
+                                            selected: _speed == _speedOptions[i],
+                                            width: 112,
+                                            height: 52,
+                                            radius: 999,
+                                            solidSelected: true,
+                                            onTap: () => _setSpeed(_speedOptions[i]),
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
-                                  ],
-                                ),
-                                _PanelKind.server =>
-                                  _servers.length > 1
-                                      ? Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            for (var i = 0; i < _servers.length; i++)
-                                              Padding(
-                                                padding: const EdgeInsets.only(bottom: 8),
-                                                child: _glassPanelItem(
-                                                  id: 'server-${_servers[i].id}',
-                                                  label: _servers[i].label.isEmpty ? S.current.lineIndex(i + 1) : _servers[i].label,
-                                                  selected: _serverId == null ? i == 0 : _servers[i].id == _serverId,
-                                                  onTap: () => _switchServerTo(_servers[i].id),
+                                  ),
+                                  _PanelKind.server =>
+                                    _servers.length > 1
+                                        ? Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              for (var i = 0; i < _servers.length; i++)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(bottom: 8),
+                                                  child: _glassPanelItem(
+                                                    id: 'server-${_servers[i].id}',
+                                                    label: _servers[i].label.isEmpty ? S.current.lineIndex(i + 1) : _servers[i].label,
+                                                    selected: _serverId == null ? i == 0 : _servers[i].id == _serverId,
+                                                    onTap: () => _switchServerTo(_servers[i].id),
+                                                  ),
                                                 ),
-                                              ),
-                                          ],
-                                        )
-                                      : Padding(
-                                          padding: const EdgeInsets.only(bottom: 8),
-                                          child: Text(S.current.vodNoLineToSwitch, style: const TextStyle(color: Colors.white54)),
+                                            ],
+                                          )
+                                        : Padding(
+                                            padding: const EdgeInsets.only(bottom: 8),
+                                            child: Text(S.current.vodNoLineToSwitch, style: const TextStyle(color: Colors.white54)),
+                                          ),
+                                  _ => Wrap(
+                                    spacing: 10,
+                                    runSpacing: 10,
+                                    children: [
+                                      for (final i in _episodeDisplayOrder)
+                                        _glassPanelItem(
+                                          id: 'ep-$i',
+                                          label: _episodeDisplayLabel(i),
+                                          selected: i == _index,
+                                          enabled: !widget.episodes[i].locked,
+                                          trailingIcon: widget.episodes[i].locked ? Icons.lock_outline : null,
+                                          width: _episodeItemWidth(_episodeDisplayLabel(i)),
+                                          solidSelected: true,
+                                          onTap: i == _index ? _closePanel : () => _goToEpisode(i),
                                         ),
-                                _ => Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    for (var i = 0; i < widget.episodes.length; i++)
-                                      _glassPanelItem(
-                                        id: 'ep-$i',
-                                        label: _episodeDisplayLabel(i),
-                                        selected: i == _index,
-                                        enabled: !widget.episodes[i].locked,
-                                        trailingIcon: widget.episodes[i].locked ? Icons.lock_outline : null,
-                                        width: _episodeItemWidth(_episodeDisplayLabel(i)),
-                                        solidSelected: true,
-                                        onTap: i == _index ? _closePanel : () => _goToEpisode(i),
-                                      ),
-                                  ],
-                                ),
-                              },
+                                    ],
+                                  ),
+                                },
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2781,8 +2905,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   /// 独立面板：选集/倍速/线路各开各的，只显示对应内容。
   /// 竖屏底部抽屉，横屏/TV 右侧栏；播放不中断，返回键先关面板。
   Widget _buildPanel(VodForm form) {
-    // TV 走直播同款毛玻璃弹窗；手机/桌面保持原面板不变。
-    if (EnvUtil.isTV()) return _buildTvGlassPanel(form);
+    // TV 与手机横屏/桌面选集/倍速走同款毛玻璃弹窗；竖屏抽屉、
+    // 非 TV 线路面板保持原样，不影响竖屏端。
+    if (EnvUtil.isTV() || (!form.isPortrait && _panelKind != _PanelKind.server)) return _buildTvGlassPanel(form);
     final content = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
@@ -3098,6 +3223,21 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       ],
     );
   }
+}
+
+/// 面板内容区裁剪：只横向放宽，纵向保持视口边界。
+/// TV 聚焦放大后左/右列按钮越过滚动区左右边界，放宽后放大
+/// 填充完整可见、焦点环贴合按钮边缘；纵向不放宽，滚动内容
+/// 不盖住标题行。expand=0 时与默认裁剪一致（非 TV）。
+class _PanelHorizontalClipper extends CustomClipper<Rect> {
+  final double expand;
+  const _PanelHorizontalClipper(this.expand);
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(-expand, 0, size.width + expand, size.height);
+
+  @override
+  bool shouldReclip(_PanelHorizontalClipper oldClipper) => oldClipper.expand != expand;
 }
 
 /// 进度条圆点：TV 聚焦/拖动时圆点放大并带一圈微光，

@@ -19,7 +19,11 @@ class SettingFontPage extends StatefulWidget {
 
   /// 内嵌在横屏设置右栏时为 true：不显示返回键，标题栏作内容区头。
   final bool embedded;
-  const SettingFontPage({super.key, this.isTV = false, this.embedded = false});
+
+  /// 合并进设置「外观」组时为 true：只出内容列、不自带滚动，
+  /// 随外观页一起滚动（字号/字体两组功能不变）。
+  final bool inline;
+  const SettingFontPage({super.key, this.isTV = false, this.embedded = false, this.inline = false});
 
   @override
   State<SettingFontPage> createState() => _SettingFontPageState();
@@ -125,6 +129,9 @@ class _SettingFontPageState extends State<SettingFontPage> {
   Widget build(BuildContext context) {
     // 内嵌右栏：不用竖屏标题栏，两组各带分组页同款小标题头，
     // 边距由设置页右栏统一给。独立打开保持原标题栏。
+    if (widget.inline) {
+      return _buildBody(embedded: true, inline: true);
+    }
     if (widget.embedded) {
       return _buildBody(embedded: true);
     }
@@ -139,58 +146,62 @@ class _SettingFontPageState extends State<SettingFontPage> {
     );
   }
 
-  Widget _buildBody({required bool embedded}) {
+  Widget _buildBody({required bool embedded, bool inline = false}) {
     return Consumer<ThemeProvider>(
       builder: (BuildContext context, ThemeProvider themeProvider, Widget? child) {
         // 整页一个上下滚动列表：字体大小一组、字体一组，
         // 不再字号区固定 + 字体列表单独滚动。竖横屏同一排布。
+        final children = <Widget>[
+          // 第一组：字体大小。选项一行横向可左右滑动（不换行），
+          // 选中进入页面自动可见，遥控聚焦跟随滚动。
+          SettingPaneHeader(title: S.current.setFontSize),
+          SingleChildScrollView(
+            key: _sizeViewportKey,
+            controller: _sizeScrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            // 硬裁切在组内滚动，回弹时选项不画到组外。
+            clipBehavior: Clip.hardEdge,
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+            child: Row(
+              children: [
+                for (var index = 0; index < _fontScales.length; index++) ...[
+                  if (index > 0) const SizedBox(width: 10),
+                  FocusButton(
+                    key: _scaleKeys[index],
+                    onTap: () {
+                      themeProvider.setTextScale(_fontScales[index]);
+                      // 字号变大后按钮变宽，选中项可能被挤出可见区，带回来。
+                      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
+                    },
+                    onFocusChange: (bool isFocus) {
+                      if (isFocus) WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
+                    },
+                    fontSize: 15,
+                    title: '${_fontScales[index]}',
+                    selected: themeProvider.textScaleFactor == _fontScales[index],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+          // 第二组：字体修改。条目与设置行同款平铺：图标徽标 +
+          // 16 号标题，使用/下载按钮在行尾，不再是灰色大卡片。
+          SettingPaneHeader(title: S.current.setFont),
+          for (var index = 0; index < _fontList.length; index++) ...[
+            if (index > 0) const SettingPaneDivider(),
+            _buildFontRow(_fontList[index], themeProvider),
+          ],
+        ];
+        if (inline) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+        }
         return ListView(
           primary: false,
           physics: const BouncingScrollPhysics(),
           padding: EdgeInsets.fromLTRB(embedded ? 0 : 15, embedded ? 0 : 15, embedded ? 0 : 15, embedded ? 0 : 24),
-          children: [
-            // 第一组：字体大小。选项一行横向可左右滑动（不换行），
-            // 选中进入页面自动可见，遥控聚焦跟随滚动。
-            SettingPaneHeader(title: S.current.setFontSize),
-            SingleChildScrollView(
-              key: _sizeViewportKey,
-              controller: _sizeScrollController,
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              // 硬裁切在组内滚动，回弹时选项不画到组外。
-              clipBehavior: Clip.hardEdge,
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-              child: Row(
-                children: [
-                  for (var index = 0; index < _fontScales.length; index++) ...[
-                    if (index > 0) const SizedBox(width: 10),
-                    FocusButton(
-                      key: _scaleKeys[index],
-                      onTap: () {
-                        themeProvider.setTextScale(_fontScales[index]);
-                        // 字号变大后按钮变宽，选中项可能被挤出可见区，带回来。
-                        WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
-                      },
-                      onFocusChange: (bool isFocus) {
-                        if (isFocus) WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
-                      },
-                      fontSize: 15,
-                      title: '${_fontScales[index]}',
-                      selected: themeProvider.textScaleFactor == _fontScales[index],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-            // 第二组：字体修改。条目与设置行同款平铺：图标徽标 +
-            // 16 号标题，使用/下载按钮在行尾，不再是灰色大卡片。
-            SettingPaneHeader(title: S.current.setFont),
-            for (var index = 0; index < _fontList.length; index++) ...[
-              if (index > 0) const SettingPaneDivider(),
-              _buildFontRow(_fontList[index], themeProvider),
-            ],
-          ],
+          children: children,
         );
       },
     );

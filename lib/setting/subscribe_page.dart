@@ -18,8 +18,6 @@ import 'package:easy_tv_live/widget/focus_card.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/material.dart' as fm;
-import 'package:tv_textfield/tv_textfield.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -793,7 +791,8 @@ class _SubScribePageState extends State<SubScribePage> {
                       height: 56,
                       child: DpadHighlightTheme(
                         data: DpadHighlight.none,
-                        child: TvTextField(
+                        child: TextField(
+                          cursorColor: AppTheme.accent,
                           controller: textController,
                           focusNode: focusNode,
                           keyboardType: TextInputType.url,
@@ -801,23 +800,23 @@ class _SubScribePageState extends State<SubScribePage> {
                           textInputAction: TextInputAction.none,
                           onSubmitted: (_) {},
                           style: const TextStyle(color: Colors.white),
-                          decoration: fm.InputDecoration(
+                          decoration: InputDecoration(
                             hintText: S.current.addFiledHintText,
                             hintStyle: const TextStyle(color: Colors.white38),
                             filled: true,
                             fillColor: Colors.white.withValues(alpha: 0.06),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
                             constraints: const BoxConstraints(minHeight: 56),
-                            border: fm.OutlineInputBorder(borderSide: BorderSide.none, borderRadius: BorderRadius.circular(13)),
-                            enabledBorder: fm.OutlineInputBorder(
+                            border: OutlineInputBorder(borderSide: BorderSide.none, borderRadius: BorderRadius.circular(13)),
+                            enabledBorder: OutlineInputBorder(
                               borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
                               borderRadius: BorderRadius.circular(13),
                             ),
-                            focusedBorder: fm.OutlineInputBorder(
+                            focusedBorder: OutlineInputBorder(
                               borderSide: BorderSide(color: AppTheme.accent, width: 2),
                               borderRadius: BorderRadius.circular(13),
                             ),
-                            disabledBorder: fm.OutlineInputBorder(borderSide: BorderSide.none, borderRadius: BorderRadius.circular(13)),
+                            disabledBorder: OutlineInputBorder(borderSide: BorderSide.none, borderRadius: BorderRadius.circular(13)),
                           ),
                         ),
                       ),

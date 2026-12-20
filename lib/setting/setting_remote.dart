@@ -2,8 +2,6 @@ import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
 import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/material.dart' as fm;
-import 'package:tv_textfield/tv_textfield.dart';
 import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
@@ -219,29 +217,30 @@ class _SettingRemoteState extends State<SettingRemote> {
     }
     final input = DpadHighlightTheme(
       data: DpadHighlight.none,
-      child: TvTextField(
+      child: TextField(
+        cursorColor: AppTheme.accent,
         controller: _controller,
         maxLines: 1,
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.none,
         onSubmitted: (_) {},
         style: const TextStyle(fontSize: 15, color: Colors.white),
-        decoration: fm.InputDecoration(
+        decoration: InputDecoration(
           hintText: S.current.setRemoteConfigAddressHint,
           hintStyle: const TextStyle(color: Colors.white38, fontSize: 15),
           prefixIcon: Icon(Icons.link, size: 20, color: AppTheme.accent),
           filled: true,
           fillColor: Colors.white.withValues(alpha: 0.04),
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-          border: fm.OutlineInputBorder(
+          border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(13),
             borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
           ),
-          enabledBorder: fm.OutlineInputBorder(
+          enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(13),
             borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
           ),
-          focusedBorder: fm.OutlineInputBorder(
+          focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(13),
             borderSide: BorderSide(color: AppTheme.accent, width: 1.6),
           ),

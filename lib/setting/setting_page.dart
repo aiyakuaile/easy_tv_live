@@ -14,6 +14,7 @@ import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/env_util.dart';
+import 'package:easy_tv_live/util/focus_sound_util.dart';
 import 'package:easy_tv_live/util/github_proxy.dart';
 import 'package:easy_tv_live/tv/tv_appreciate_page.dart';
 import 'package:easy_tv_live/util/check_version_util.dart';
@@ -31,7 +32,7 @@ import '../provider/theme_provider.dart';
 ///   单列，纯触摸；主页入口在头部右上角 GitHub 图标，赞赏与订阅管理
 ///   在首组「关于应用」；
 /// - 横屏（不论宽度）/ 安卓 TV / 桌面宽窗口：始终双栏，左栏返回栏固定
-///   （右侧扫一扫 / GitHub 主页图标），无 logo 头部；赞赏/订阅管理/字体/
+///   （右侧扫一扫 / GitHub 主页图标），无 logo 头部；赞赏/订阅管理/
 ///   远程配置与分组导航同在一个滚动列表、同一套条目样式；右栏显示选中组，
 ///   桌面端默认选中左栏第一项「赞赏榜」，选中上述入口时右栏内嵌对应页
 ///   （不 push 新页，返回或再选分组切回），导航聚焦即预览切换；TV 遥控左右在
@@ -62,7 +63,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 双栏形态当前选中的分组下标。
   int _selectedGroupIndex = 0;
 
-  /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/字体/远程配置）；
+  /// 双栏右栏当前内嵌的左栏入口页（赞赏/订阅管理/远程配置）；
   /// null 表示右栏显示选中分组。选中入口不 push 新页，右栏直接切换，
   /// 返回或再选分组切回分组内容。
   /// 各端双栏（横屏 / TV / 桌面 / 平板宽窗口）统一默认选中左栏
@@ -89,7 +90,7 @@ class _SettingPageState extends State<SettingPage> {
   int? _previewGroupIndex;
 
   /// 左栏入口页聚焦预览的页面（null 表示无预览）。与分组预览同一
-  /// 规则：赞赏/订阅管理/手机协助/字体/远程配置聚焦即在右栏显示，
+  /// 规则：赞赏/订阅管理/手机协助/远程配置聚焦即在右栏显示，
   /// 不再要按确认才切；预览不改 [_sidePage]，确认键选中、或右移
   /// 进入内容区，才提交为选中。两者至多一个非空。
   _SidePage? _previewSidePage;
@@ -97,7 +98,7 @@ class _SettingPageState extends State<SettingPage> {
   /// 右栏已访问过的页面 key（分组 / 入口页）：懒保活——首次显示才
   /// 构建，之后切走只 Offstage 隐藏、不销毁 State。旧写法右栏靠
   /// AnimatedSwitcher 切页，左栏聚焦分组预览、切其它入口页都会把
-  /// 当前页销毁，焦点回来重建、initState 重跑，字体/赞赏/订阅等
+  /// 当前页销毁，焦点回来重建、initState 重跑，赞赏/订阅等
   /// 所有右栏页都会重新发请求。保活后切页不重建、不重请求，
   /// 滚动位置也保留；未访问的页不构建，进设置不会预发全部请求。
   final Set<String> _visitedRightPanes = {};
@@ -233,7 +234,7 @@ class _SettingPageState extends State<SettingPage> {
     // 焦点语言只给 TV（dpad 遥控）：不设 autofocus、不做聚焦预览；
     // 桌面靠鼠标悬停 + 点击，手机/平板纯触摸点选。
     final focusable = EnvUtil.isTV();
-    // 双栏时赞赏/订阅管理/字体/远程配置在左栏滚动列表、主页抽到返回栏右侧 GitHub
+    // 双栏时赞赏/订阅管理/远程配置在左栏滚动列表、主页抽到返回栏右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
     final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
 
@@ -361,11 +362,6 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 字体入口（单列 push）。双栏左栏选中时右栏内嵌，不走这里。
-  void _openFont(BuildContext context) {
-    Navigator.pushNamed(context, RouterKeys.settingFont);
-  }
-
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
   /// 行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
@@ -393,14 +389,31 @@ class _SettingPageState extends State<SettingPage> {
       _SettingGroupDef(
         title: S.current.setAppearance,
         icon: Icons.palette_outlined,
-        footer: _ThemeColorPicker(
-          remoteFocus: remoteFocus,
-          selectedId: theme.themeColorId,
-          onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
+        // 外观与字体合成一页：主题色之后直接接字号/字体两组，
+        // 左栏不再单设字体项，单列也不再 push 字体页。
+        footer: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _ThemeColorPicker(
+              remoteFocus: remoteFocus,
+              selectedId: theme.themeColorId,
+              onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
+            ),
+            const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0xFF232830)),
+            const SizedBox(height: 16),
+            const SettingFontPage(inline: true),
+          ],
         ),
         rows: [
-          // 双栏时字体在左栏滚动列表，外观组不再重复；单列保留此行。
-          if (!twoPane) _SettingRow(icon: Icons.font_download_outlined, title: S.current.setFont, onTap: () => _openFont(context)),
+          // 焦点音效只在 TV 有（遥控焦点 tick/撞边音），非 TV 不出现此行。
+          if (EnvUtil.isTV())
+            _SettingRow(
+              icon: Icons.volume_up_outlined,
+              title: S.current.setFocusSound,
+              subtitle: S.current.setFocusSoundSubtitle,
+              trailing: _ValueTrailing(label: _focusSoundLevelLabel(FocusSoundUtil.level)),
+              onTap: () => _showFocusSoundDialog(context),
+            ),
         ],
       ),
       // 播放（超时切线）并入网络组，一组看完播放与网络相关项。
@@ -693,7 +706,6 @@ class _SettingPageState extends State<SettingPage> {
     return switch (page) {
       _SidePage.donate => EnvUtil.isTV() ? const TvAppreciatePage(embedded: true) : const RewardPage(embedded: true),
       _SidePage.subscription => SubScribePage(isTV: EnvUtil.isTV(), embedded: true),
-      _SidePage.font => const SettingFontPage(embedded: true),
       _SidePage.remote => const SettingRemote(embedded: true),
       _SidePage.phoneAssist => const PhoneAssistPage(embedded: true),
     };
@@ -755,7 +767,7 @@ class _SettingPageState extends State<SettingPage> {
               ],
             ),
           ),
-          // 滚动区：赞赏/订阅管理/字体/远程配置与分组导航同在一个列表一起滚动，
+          // 滚动区：赞赏/订阅管理/远程配置与分组导航同在一个列表一起滚动，
           // 条目同一样式；只有返回栏固定。所有条目统一聚焦即在右栏显示
           // （预览），确认或右移进内容区才提交选中，不 push 新页。
           Expanded(
@@ -798,16 +810,6 @@ class _SettingPageState extends State<SettingPage> {
                     onSelect: () => _selectSidePage(_SidePage.phoneAssist),
                   ),
                 ],
-                const SizedBox(height: 6),
-                _SideNavItem(
-                  icon: Icons.font_download_outlined,
-                  title: S.current.setFont,
-                  compact: compact,
-                  selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.font,
-                  onFocus: focusable ? () => _previewSide(_SidePage.font) : null,
-                  focusNode: _navFocusNode('side-font'),
-                  onSelect: () => _selectSidePage(_SidePage.font),
-                ),
                 const SizedBox(height: 6),
                 _SideNavItem(
                   icon: Icons.settings_remote_outlined,
@@ -1292,10 +1294,61 @@ class _SettingPageState extends State<SettingPage> {
       },
     );
   }
+
+  String _focusSoundLevelLabel(FocusSoundLevel level) => switch (level) {
+    FocusSoundLevel.off => S.current.setFocusSoundOff,
+    FocusSoundLevel.low => S.current.setFocusSoundLow,
+    FocusSoundLevel.medium => S.current.setFocusSoundMedium,
+    FocusSoundLevel.high => S.current.setFocusSoundHigh,
+  };
+
+  /// 焦点音效档位弹窗（仅 TV）：关 / 小 / 中 / 大，选中即持久化并
+  /// 试听一声，弹窗不关闭，可连续换档对比，返回键关闭。
+  /// 行样式与焦点框复用单选弹窗的 _OptionRow（贴合行形状）。
+  Future<void> _showFocusSoundDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1F242D),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: Text(S.current.setFocusSound, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              content: SizedBox(
+                width: 320,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final level in FocusSoundLevel.values)
+                        _OptionRow(
+                          label: _focusSoundLevelLabel(level),
+                          selected: level == FocusSoundUtil.level,
+                          remoteFocus: true,
+                          onTap: () {
+                            FocusSoundUtil.setLevel(level);
+                            FocusSoundUtil.preview();
+                            setDialogState(() {});
+                            // 行尾当前档位同步刷新（关弹窗后即是新值）。
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 /// 双栏右栏可内嵌的左栏入口页。
-enum _SidePage { donate, subscription, font, remote, phoneAssist }
+enum _SidePage { donate, subscription, remote, phoneAssist }
 
 /// 一个分组的定义（纯数据）：竖屏渲染成卡片，双栏左栏导航 + 右栏内容共用。
 class _SettingGroupDef {
@@ -1311,7 +1364,7 @@ class _SettingGroupDef {
   const _SettingGroupDef({required this.title, required this.icon, required this.rows, this.footer});
 }
 
-/// 双栏左栏导航条目（赞赏 / 订阅管理 / 字体与各分组同一套样式）：
+/// 双栏左栏导航条目（赞赏 / 订阅管理与各分组同一套样式）：
 /// 选中主题色高亮（淡底 + 左指示条 + 主题色字），聚焦再加主题色框 +
 /// 微放大。所有条目统一：聚焦即在右栏显示（预览），确认 / 点按 /
 /// 右移进内容区提交选中。

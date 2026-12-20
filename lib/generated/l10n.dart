@@ -996,6 +996,36 @@ class S {
     return Intl.message('字体', name: 'setFont', desc: '', args: []);
   }
 
+  /// `焦点音效`
+  String get setFocusSound {
+    return Intl.message('焦点音效', name: 'setFocusSound', desc: '', args: []);
+  }
+
+  /// `遥控移动焦点时的提示音音量`
+  String get setFocusSoundSubtitle {
+    return Intl.message('遥控移动焦点时的提示音音量', name: 'setFocusSoundSubtitle', desc: '', args: []);
+  }
+
+  /// `关`
+  String get setFocusSoundOff {
+    return Intl.message('关', name: 'setFocusSoundOff', desc: '', args: []);
+  }
+
+  /// `小`
+  String get setFocusSoundLow {
+    return Intl.message('小', name: 'setFocusSoundLow', desc: '', args: []);
+  }
+
+  /// `中`
+  String get setFocusSoundMedium {
+    return Intl.message('中', name: 'setFocusSoundMedium', desc: '', args: []);
+  }
+
+  /// `大`
+  String get setFocusSoundHigh {
+    return Intl.message('大', name: 'setFocusSoundHigh', desc: '', args: []);
+  }
+
   /// `播放与网络`
   String get setPlaybackNetwork {
     return Intl.message('播放与网络', name: 'setPlaybackNetwork', desc: '', args: []);

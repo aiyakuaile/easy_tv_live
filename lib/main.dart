@@ -13,6 +13,8 @@ import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/util/env_util.dart';
+import 'package:easy_tv_live/util/focus_scroll_util.dart';
+import 'package:easy_tv_live/util/focus_sound_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -22,7 +24,6 @@ import 'package:easy_tv_live/util/system_ui_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:sp_util/sp_util.dart';
-import 'package:tv_textfield/tv_textfield.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -36,7 +37,6 @@ import 'setting/setting_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initializeTvTextField();
   LogUtil.init(isDebug: kDebugMode, tag: 'EasyTV');
   await SpUtil.getInstance();
   // 单包手机+电视：启动时识别设备类型（或读用户手动设置的显示模式）
@@ -183,7 +183,7 @@ class MyApp extends StatelessWidget {
             );
             final content = MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(data.textScaleFactor)),
-              child: TvTextFieldScope(child: child ?? const SizedBox.shrink()),
+              child: child ?? const SizedBox.shrink(),
             );
             return DefaultTextStyle(
               style: const TextStyle(decoration: TextDecoration.none),
@@ -206,6 +206,14 @@ class MyApp extends StatelessWidget {
                           ],
                         ),
                         debugOverlay: false,
+                        // 焦点音效只接根这一层：移动 tick、撞边低音，
+                        // 不接 DpadRegion.onEdge，避免双响。撞边同时
+                        // 把滚动区滚到真正顶/底（长表单长按跟随）。
+                        onFocusChange: FocusSoundUtil.onFocusChange,
+                        onBlockedMove: (direction) {
+                          FocusSoundUtil.onBlockedMove();
+                          FocusScrollUtil.onBlockedMove(direction);
+                        },
                         child: PhoneAssistOverlay(child: content),
                       )
                     : DpadTheme(data: dpadTheme, child: content),

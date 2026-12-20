@@ -869,6 +869,10 @@ class VodChip extends StatelessWidget {
   /// 长按钮（外层给固定宽度）时内容居中；默认内容贴左
   /// 按文字宽度收缩。只在有确定宽度约束时传 true。
   final bool centerContent;
+
+  /// 文字超宽省略（详情大屏播放钮 min/max 自适应宽度时传 true）；
+  /// 默认 false，其他 Chip 行为不变。
+  final bool flexibleLabel;
   const VodChip({
     super.key,
     required this.title,
@@ -887,6 +891,7 @@ class VodChip extends StatelessWidget {
     this.iconSize,
     this.borderRadius,
     this.centerContent = false,
+    this.flexibleLabel = false,
   });
 
   @override
@@ -928,6 +933,7 @@ class VodChip extends StatelessWidget {
             icon: icon,
             iconSize: iconSize ?? 16,
             label: title,
+            flexible: flexibleLabel,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,

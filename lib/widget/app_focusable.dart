@@ -95,6 +95,57 @@ class _AppFocusableState extends State<AppFocusable> {
   bool _hovered = false;
   bool _pressed = false;
 
+  /// 上次 TV 焦点落点时刻（全仓共享）：长按方向键连发时焦点
+  /// 移动间隔远小于滚动动画时长（300ms），动画不断重启、
+  /// 焦点跑在滚动前面。间隔 <250ms 视为快速连发，滚动直接
+  /// 跳跟随；慢速单按保留平滑滚动。
+  static DateTime? _lastFocusGainAt;
+
+  /// 焦点落到本组件时把自己滚进可视区（替代 dpad 内置
+  /// autoScroll，见 build 里 autoScroll: false）：参数仍走
+  /// dpad 官方的 scrollPadding/Duration/Curve/Alignment 与
+  /// [DpadScroll.ensureVisible]，只是时长按连发节奏决定
+  /// 跳还是滑。
+  void _revealOnFocus() {
+    final now = DateTime.now();
+    final last = _lastFocusGainAt;
+    _lastFocusGainAt = now;
+    if (!widget.autoScroll) return;
+    final rapid = last != null && now.difference(last) < const Duration(milliseconds: 250);
+    final theme = DpadTheme.of(context);
+    final padding = widget.scrollPadding ?? theme.scrollPadding;
+    final duration = rapid ? Duration.zero : (widget.scrollDuration ?? theme.scrollDuration);
+    final curve = widget.scrollCurve ?? theme.scrollCurve;
+    final alignment = widget.scrollAlignment ?? theme.scrollAlignment;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final node = FocusManager.instance.primaryFocus;
+      final nodeContext = node?.context;
+      if (node == null || nodeContext == null || !nodeContext.mounted) return;
+      // 焦点已快速移走时本帧的落点作废，新落点自己会滚；
+      // 只滚属于本组件的节点（外部传入的 focusNode 直接比对，
+      // 内部节点看祖先链是否经过本组件）。
+      if (widget.focusNode != null) {
+        if (!identical(node, widget.focusNode)) return;
+      } else {
+        var mine = false;
+        nodeContext.visitAncestorElements((element) {
+          if (identical(element, context)) mine = true;
+          return !mine;
+        });
+        if (!mine) return;
+      }
+      final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      DpadScroll.ensureVisible(
+        node,
+        padding: padding,
+        duration: reduceMotion ? Duration.zero : duration,
+        curve: curve,
+        alignment: alignment,
+      );
+    });
+  }
+
   /// TV builder 的聚焦态：由 onFocusChange 跟踪后喂回 builder，
   /// builder 本身不交给 dpad（见类注释）。
   bool _tvFocused = false;
@@ -144,6 +195,7 @@ class _AppFocusableState extends State<AppFocusable> {
           if (useBuilder && _tvFocused != focused && mounted) {
             setState(() => _tvFocused = focused);
           }
+          if (focused) _revealOnFocus();
           widget.onFocusChange?.call(focused);
         },
         onDirection: widget.onDirection,
@@ -154,11 +206,9 @@ class _AppFocusableState extends State<AppFocusable> {
         focusNode: widget.focusNode,
         debugLabel: widget.debugLabel,
         semanticLabel: widget.semanticLabel,
-        autoScroll: widget.autoScroll,
-        scrollPadding: widget.scrollPadding,
-        scrollDuration: widget.scrollDuration,
-        scrollCurve: widget.scrollCurve,
-        scrollAlignment: widget.scrollAlignment,
+        // 内置 autoScroll 关掉，改由 _revealOnFocus 用同样的
+        // 官方参数滚动，时长才能按连发节奏跳/滑切换。
+        autoScroll: false,
         excludeChildFocus: widget.excludeChildFocus,
         tapToSelect: widget.tapToSelect,
         child: useBuilder ? widget.builder!(context, DpadFocusState(focused: _tvFocused, pressed: false), widget.child) : widget.child,
