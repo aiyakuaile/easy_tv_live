@@ -79,6 +79,18 @@ class _TvPageState extends State<TvPage> {
     TvBackLayers.register(_closeDrawerLayer);
   }
 
+  @override
+  void didUpdateWidget(TvPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 失败页刷新/改源成功、按钮随 EmptyPage 卸载后，焦点回视频面，
+    // 不留在已消失的按钮上。
+    if (oldWidget.toastString == 'UNKNOWN' && widget.toastString != 'UNKNOWN') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_drawerIsOpen) _videoNode.requestFocus();
+      });
+    }
+  }
+
   DateTime _lastChannelSwitch = DateTime.fromMillisecondsSinceEpoch(0);
   bool _busy = false;
   Timer? _digitTimer;
@@ -125,12 +137,12 @@ class _TvPageState extends State<TvPage> {
     }
   }
 
-  Future<void> _openSetting(BuildContext context) async {
+  Future<void> _openSetting(BuildContext context, {bool openSubscriptionManagement = false}) async {
     if (_busy) return;
     _busy = true;
     try {
       widget.controller?.setVolume(0);
-      await M3uUtil.openAddSource(context);
+      await M3uUtil.openAddSource(context, openSubscriptionManagement: openSubscriptionManagement);
       // 只有订阅链接真变了才重新拉数据，进出设置本身不触发。
       if (await M3uUtil.isChangeChannelLink()) {
         widget.onChangeSubSource?.call();
@@ -139,7 +151,11 @@ class _TvPageState extends State<TvPage> {
       }
     } finally {
       _busy = false;
-      if (mounted) _videoNode.requestFocus();
+      // 从失败页「订阅管理」按钮进入且仍失败：焦点由按钮自己
+      // 收回（见 EmptyPage），不抢回视频面，否则两按钮够不到。
+      if (mounted && !(openSubscriptionManagement && widget.toastString == 'UNKNOWN')) {
+        _videoNode.requestFocus();
+      }
     }
   }
 
@@ -200,6 +216,8 @@ class _TvPageState extends State<TvPage> {
   /// 其余按键放行给 dpad（方向、确认、返回）。
   KeyEventResult _onKeyEvent(BuildContext context, FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // 失败页按键归按钮（方向/确认走 dpad），数字选台/菜单不开抽屉抢焦点。
+    if (widget.toastString == 'UNKNOWN') return KeyEventResult.ignored;
     final label = event.logicalKey.keyLabel;
     if (label.length == 1 && '0123456789'.contains(label)) {
       _handleDigitInput(label);
@@ -276,7 +294,7 @@ class _TvPageState extends State<TvPage> {
         if (!isOpen) {
           // 抽屉不是路由、没有自动焦点恢复，关闭后显式把焦点还给视频面
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _videoNode.requestFocus();
+            if (mounted && widget.toastString != 'UNKNOWN') _videoNode.requestFocus();
           });
         }
       },
@@ -286,24 +304,32 @@ class _TvPageState extends State<TvPage> {
             canRequestFocus: false,
             skipTraversal: true,
             onKeyEvent: (node, event) => _onKeyEvent(context, node, event),
-            // 触摸兜底：手机误切到电视模式时没有遥控可用，
-            // 点按开频道列表、长按进设置（可切回手机模式）
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Scaffold.of(context).openDrawer(),
-              onLongPress: () => _openSetting(context),
-              child: AppFocusable(
-                focusNode: _videoNode,
-                autofocus: true,
-                effects: const [],
-                highlight: DpadHighlight.none,
-                tapToSelect: false,
-                semanticLabel: S.current.playbackSurfaceSemantic,
-                onDirection: (direction) => _onDirection(context, direction),
-                onSelect: () => _onSelect(context),
-                child: widget.toastString == 'UNKNOWN'
-                    ? EmptyPage(onRefresh: () => widget.onChangeSubSource?.call())
-                    : Container(
+            // 失败页必须在视频面之外：视频面 AppFocusable 默认
+            // excludeChildFocus，按钮嵌在里面永远拿不到焦点，
+            // 方向键全被视频面 onDirection（换台/设置/线路）吃掉。
+            // 失败时视频面不挂载，单一按键所有者是失败页按钮；
+            // 失败消失视频面重挂 autofocus，焦点回视频面。
+            child: widget.toastString == 'UNKNOWN'
+                ? EmptyPage(
+                    onRefresh: () => widget.onChangeSubSource?.call(),
+                    onOpenSubscriptionManagement: () => _openSetting(context, openSubscriptionManagement: true),
+                  )
+                // 触摸兜底：手机误切到电视模式时没有遥控可用，
+                // 点按开频道列表、长按进设置（可切回手机模式）
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Scaffold.of(context).openDrawer(),
+                    onLongPress: () => _openSetting(context),
+                    child: AppFocusable(
+                      focusNode: _videoNode,
+                      autofocus: true,
+                      effects: const [],
+                      highlight: DpadHighlight.none,
+                      tapToSelect: false,
+                      semanticLabel: S.current.playbackSurfaceSemantic,
+                      onDirection: (direction) => _onDirection(context, direction),
+                      onSelect: () => _onSelect(context),
+                      child: Container(
                         alignment: Alignment.center,
                         color: Colors.black,
                         child: Stack(
@@ -402,8 +428,8 @@ class _TvPageState extends State<TvPage> {
                           ],
                         ),
                       ),
-              ),
-            ),
+                    ),
+                  ),
           );
         },
       ),

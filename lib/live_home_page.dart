@@ -463,9 +463,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
                               // },
                               child: EmptyPage(
                                 onRefresh: _parseData,
-                                onEnterSetting: () async {
-                                  await M3uUtil.openAddSource(context);
-                                  _parseData();
+                                onOpenSubscriptionManagement: () async {
+                                  await M3uUtil.openAddSource(context, openSubscriptionManagement: true);
+                                  await _parseData();
                                 },
                               ),
                             )
@@ -620,69 +620,108 @@ class _LiveHomePageState extends State<LiveHomePage> {
                           debugLabel: 'line-glass',
                           verticalEdge: DpadEdgeBehavior.stop,
                           horizontalEdge: DpadEdgeBehavior.stop,
-                          child: ListView.builder(
-                            shrinkWrap: true,
-                            itemCount: sources.length,
-                            itemBuilder: (context, index) {
-                              final selected = _sourceIndex == index;
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: AppFocusable(
-                                  autofocus: tv && selected,
-                                  // 线路条目圆角 14，焦点框同圆角。
-                                  focusRadius: 14,
-                                  onSelect: selected ? null : () => Navigator.pop(context, index),
-                                  builder: (context, state, child) {
-                                    return AnimatedContainer(
-                                      duration: const Duration(milliseconds: 180),
-                                      curve: Curves.easeOutCubic,
-                                      height: tv ? 64 : 54,
-                                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? AppTheme.accent.withValues(alpha: 0.16)
-                                            : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          FutureBuilder<Color>(
-                                            future: LatencyCheckerUtil.checkLatencies(sources[index], userAgent: _channelListModel?.uaHint),
-                                            initialData: Colors.transparent,
-                                            builder: (context, snapshot) {
-                                              return Container(
-                                                width: 8,
-                                                height: 8,
-                                                decoration: BoxDecoration(color: snapshot.data, shape: BoxShape.circle),
-                                              );
-                                            },
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: Text(
-                                              S.current.lineIndex(index + 1),
-                                              style: TextStyle(
-                                                color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
-                                                fontSize: tv ? 17 : 15,
-                                                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          // TV 聚焦放大 1.06 后整宽条目左右缘越过列表
+                          // 视口，默认 hardEdge 把放大填充切平，焦点环
+                          // （根 Overlay 不裁剪）悬在可见填充外不贴合。
+                          // 与影视选集面板同款：放开列表裁剪、外层
+                          // ClipRect 只横向放宽 16（够条目宽 380×3%+环，
+                          // 落在面板 20 内边距内），纵向仍按视口裁剪。
+                          child: ClipRect(
+                            clipper: _LinePanelHorizontalClipper(tv ? 16 : 0),
+                            child: ListView.builder(
+                              clipBehavior: tv ? Clip.none : Clip.hardEdge,
+                              shrinkWrap: true,
+                              itemCount: sources.length,
+                              itemBuilder: (context, index) {
+                                final selected = _sourceIndex == index;
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: AppFocusable(
+                                    autofocus: tv && selected,
+                                    // 线路条目圆角 14，焦点框同圆角。
+                                    focusRadius: 14,
+                                    // 与影视选集条目同款显式高亮：按放大
+                                    // 1.06 后矩形绘制，只外扩 1 让 2px 环
+                                    // 骑按钮边缘、同心圆角 14×1.06+1 贴合；
+                                    // 走全局高亮时圆角靠形状探测，与放大后
+                                    // 按钮不一致，框比按钮大一圈。
+                                    highlight: tv
+                                        ? DpadHighlight(
+                                            duration: const Duration(milliseconds: 240),
+                                            curve: Curves.easeOutCubic,
+                                            padding: const EdgeInsets.all(1),
+                                            nudgeOffset: 8,
+                                            effects: [
+                                              DpadHighlightSpotlightEffect(
+                                                color: AppTheme.accent,
+                                                opacity: 0.16,
+                                                borderRadius: 14 * 1.06 + 1,
+                                              ),
+                                              DpadHighlightRingEffect(
+                                                color: AppTheme.accent,
+                                                width: 2,
+                                                pressedScale: 0.98,
+                                                borderRadius: 14 * 1.06 + 1,
+                                              ),
+                                            ],
+                                          )
+                                        : null,
+                                    onSelect: selected ? null : () => Navigator.pop(context, index),
+                                    builder: (context, state, child) {
+                                      return AnimatedContainer(
+                                        duration: const Duration(milliseconds: 180),
+                                        curve: Curves.easeOutCubic,
+                                        height: tv ? 64 : 54,
+                                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? AppTheme.accent.withValues(alpha: 0.16)
+                                              : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
+                                          borderRadius: BorderRadius.circular(14),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            FutureBuilder<Color>(
+                                              future: LatencyCheckerUtil.checkLatencies(
+                                                sources[index],
+                                                userAgent: _channelListModel?.uaHint,
+                                              ),
+                                              initialData: Colors.transparent,
+                                              builder: (context, snapshot) {
+                                                return Container(
+                                                  width: 8,
+                                                  height: 8,
+                                                  decoration: BoxDecoration(color: snapshot.data, shape: BoxShape.circle),
+                                                );
+                                              },
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Text(
+                                                S.current.lineIndex(index + 1),
+                                                style: TextStyle(
+                                                  color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
+                                                  fontSize: tv ? 17 : 15,
+                                                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          if (selected)
-                                            Container(
-                                              width: 22,
-                                              height: 22,
-                                              decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
-                                              child: const Icon(Icons.check, color: Colors.white, size: 15),
-                                            ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                  child: const SizedBox.shrink(),
-                                ),
-                              );
-                            },
+                                            if (selected)
+                                              Container(
+                                                width: 22,
+                                                height: 22,
+                                                decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
+                                                child: const Icon(Icons.check, color: Colors.white, size: 15),
+                                              ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                    child: const SizedBox.shrink(),
+                                  ),
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -749,4 +788,18 @@ class _LiveHomePageState extends State<LiveHomePage> {
     LogUtil.v('节目菜单：：：：');
     Scaffold.of(context).openDrawer();
   }
+}
+
+/// 线路面板横向裁剪放宽：TV 聚焦放大后整宽条目左右溢出列表
+/// 视口，只横向放宽 [expand] 让放大填充完整可见、焦点环骑边缘，
+/// 纵向不放宽，滚动内容不盖标题行。
+class _LinePanelHorizontalClipper extends CustomClipper<Rect> {
+  final double expand;
+  const _LinePanelHorizontalClipper(this.expand);
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(-expand, 0, size.width + expand, size.height);
+
+  @override
+  bool shouldReclip(_LinePanelHorizontalClipper oldClipper) => oldClipper.expand != expand;
 }

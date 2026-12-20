@@ -23,7 +23,7 @@ class ThemeProvider extends ChangeNotifier {
   bool get useAutoUpdate => _useAutoUpdate;
   bool get useLightVersionCheck => _useLightVersionCheck;
 
-  /// 数据代理模式（关闭直连/手动选线），旧设置已在 GithubProxy 内迁移。
+  /// 数据代理模式（关闭直连/手动选线）。
   DataProxyMode get dataProxyMode => GithubProxy.mode;
   ProxyRoute get dataProxyManualRoute => GithubProxy.manualRoute;
   String get fontFamily => _fontFamily;
@@ -39,8 +39,6 @@ class ThemeProvider extends ChangeNotifier {
   ThemeProvider() {
     _useAutoUpdate = SpUtil.getBool('autoUpdate', defValue: false)!;
     _useLightVersionCheck = SpUtil.getBool('lightVersionCheck', defValue: true)!;
-    // 触发数据代理旧设置迁移（旧自动 → 关闭，手动保留所选）。
-    GithubProxy.mode;
     _fontFamily = SpUtil.getString('appFontFamily', defValue: 'system')!;
     _fontUrl = SpUtil.getString('appFontUrl', defValue: '')!;
     _textScaleFactor = SpUtil.getDouble('fontScale', defValue: 1.0)!;
@@ -128,10 +126,6 @@ class ThemeProvider extends ChangeNotifier {
   Future<void> setRemoteData(RemoteModel model) async {
     SpUtil.putInt('remoteDtaId', model.dtaId!);
     await M3uUtil.saveLocalData(model.channels ?? []);
-    // 远程配置下发的仍是旧整数值，按迁移规则转成新模式。
-    final migrated = GithubProxy.migrateLegacy(model.dataValueProxy ?? 0);
-    GithubProxy.setMode(migrated.mode);
-    if (migrated.manualRouteId != null) GithubProxy.setManualRoute(migrated.manualRouteId!);
     SpUtil.putInt('timeoutSwitchLine', model.timeoutSwitchLine!);
     _timeoutSwitchLine = model.timeoutSwitchLine!;
     SpUtil.putBool('leftRightSelect', model.leftRightSelect!);

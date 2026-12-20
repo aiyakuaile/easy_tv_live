@@ -835,6 +835,9 @@ class VodChip extends StatelessWidget {
   final bool selected;
   final bool autofocus;
 
+  /// 出现即抢焦，透传 AppFocusable.grabFocus。
+  final bool grabFocus;
+
   /// 区域入口项：从区域外进入时显式落焦到它（如内容区走到顶
   /// 上移落回选中的源 Tab，而不是上方就近的 Tab）。
   final bool entry;
@@ -878,6 +881,7 @@ class VodChip extends StatelessWidget {
     required this.title,
     this.selected = false,
     this.autofocus = false,
+    this.grabFocus = false,
     this.entry = false,
     this.focusNode,
     this.enabled = true,
@@ -956,6 +960,7 @@ class VodChip extends StatelessWidget {
       // 焦点框/微光与本体同圆角（默认胶囊 999，播放钮 12），高亮贴边。
       focusRadius: borderRadius ?? 999,
       autofocus: autofocus,
+      grabFocus: grabFocus,
       entry: entry,
       focusNode: focusNode,
       tapToSelect: false,
@@ -1377,7 +1382,7 @@ class VodEmptyState extends StatelessWidget {
             ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 20),
-              VodChip(title: actionLabel!, autofocus: true, onTap: onAction),
+              VodChip(title: actionLabel!, autofocus: true, grabFocus: true, onTap: onAction),
             ],
           ],
         ),
@@ -1741,7 +1746,7 @@ class VodErrorState extends StatelessWidget {
                           ],
                           if (onRetry != null) ...[
                             const SizedBox(height: 16),
-                            VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, onTap: onRetry),
+                            VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, grabFocus: true, onTap: onRetry),
                           ],
                         ],
                       ),
@@ -1775,7 +1780,7 @@ class VodErrorState extends StatelessWidget {
                 ],
                 if (onRetry != null) ...[
                   const SizedBox(height: 22),
-                  VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, onTap: onRetry),
+                  VodChip(title: S.current.vodRetry, icon: Icons.refresh, autofocus: true, grabFocus: true, onTap: onRetry),
                 ],
               ],
             ),

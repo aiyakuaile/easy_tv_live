@@ -224,10 +224,10 @@ jobs:
           cp deb-package/usr/share/applications/easytv-live.desktop AppDir/
           
           # 复制图标文件
-          if [ -f "assets/images/app_logo.png" ]; then
-            cp assets/images/app_logo.png AppDir/easytv-live.png
+          if [ -f "assets/images/logo.png" ]; then
+            cp assets/images/logo.png AppDir/easytv-live.png
           else
-            echo "Warning: app_logo.png not found in assets/images/"
+            echo "Warning: logo.png not found in assets/images/"
           fi
           
           # 创建AppRun脚本
@@ -313,13 +313,4 @@ jobs:
           draft: true
           prerelease: false
           files: |
-            ./release/easyTV-${{ github.ref_name }}.apk
-            ./release/ios/iphoneos/easyTV-${{ github.ref_name }}.ipa
-            ./release/easyTV-${{ github.ref_name }}-arm32.apk
-            ./release/easyTV-${{ github.ref_name }}-x86_64.apk
-            ./release/easyTV-${{ github.ref_name }}-linux-x64.tar.gz
-            ./release/easyTV-${{ github.ref_name }}-linux-amd64.deb
-            ./release/easyTV-${{ github.ref_name }}-linux-x86_64.rpm
-            ./release/easyTV-${{ github.ref_name }}-linux-x86_64.AppImage
-            ./release/easyTV-${{ github.ref_name }}-windows.zip
-            ./release/macos/Build/Products/Release/easyTV-${{ github.ref_name }}-macos.zip
+            ./release/**/easyTV-${{ github.ref_name }}*

@@ -5,8 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'dart:io';
 
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
-import 'package:easy_tv_live/util/date_util.dart';
-import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sp_util/sp_util.dart';
@@ -47,10 +45,7 @@ class M3uUtil {
           return null;
         }
       } else {
-        final newRes = await HttpUtil().getRequest(
-          defaultModel.link == 'default' ? EnvUtil.videoDefaultChannelHost() : defaultModel.link!,
-          isShowLoading: false,
-        );
+        final newRes = await HttpUtil().getRequest(defaultModel.link!, isShowLoading: false);
         if (newRes != null) {
           LogUtil.v('已获取新数据::::::');
           m3uData = newRes;
@@ -67,14 +62,9 @@ class M3uUtil {
         return null;
       }
     } else {
-      m3uData = await _fetchData();
-      final defaultModel = SubScribeModel(
-        time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
-        link: 'default',
-        selected: true,
-      );
-      await saveLocalData([defaultModel]);
-      currentPlayChannelLink = defaultModel.link;
+      // 无内置默认订阅源：无订阅时返回空，首页走空状态引导添加。
+      currentPlayChannelLink = '';
+      return null;
     }
     String ua = '';
     if (currentPlayChannelLink!.startsWith('http')) {
@@ -111,26 +101,26 @@ class M3uUtil {
     return currentPlayChannelLink != defaultModel.link;
   }
 
+  /// 同步读直播订阅（首页判断无订阅空状态用，不等异步）；
+  /// 旧版本注入的系统默认源不算用户订阅。
+  static List<SubScribeModel> liveSubscriptionsSync() {
+    final list = SpUtil.getObjList('local_m3u', (v) => SubScribeModel.fromJson(v), defValue: <SubScribeModel>[])!;
+    return list.where((e) => e.link != 'default').toList();
+  }
+
   // 获取本地m3u数据
   static Future<List<SubScribeModel>> getLocalData() async {
-    return SpUtil.getObjList('local_m3u', (v) => SubScribeModel.fromJson(v), defValue: <SubScribeModel>[])!;
+    final list = SpUtil.getObjList('local_m3u', (v) => SubScribeModel.fromJson(v), defValue: <SubScribeModel>[])!;
+    // 清理旧版本注入的系统默认源，用户自加订阅不动。
+    final cleaned = list.where((e) => e.link != 'default').toList();
+    if (cleaned.length != list.length) await saveLocalData(cleaned);
+    return cleaned;
   }
 
   // 保存本地m3u数据
   static Future<bool> saveLocalData(List<SubScribeModel> models) async {
     final res = await SpUtil.putObjectList('local_m3u', models.map((e) => e.toJson()).toList());
     return res ?? false;
-  }
-
-  static Future<String> _fetchData() async {
-    final defaultM3u = EnvUtil.videoDefaultChannelHost();
-    final res = await HttpUtil().getRequest(defaultM3u, isShowLoading: false);
-    if (res == null) {
-      AppToast.show(S.current.getDefaultError);
-      return '';
-    } else {
-      return res;
-    }
   }
 
   static bool isLiveLink(String link) {
@@ -268,14 +258,15 @@ class M3uUtil {
     return playListModel;
   }
 
-  /// 打开通用设置页（TV/桌面/平板直播入口与移动端、影视端同一页）。
-  static Future<bool?> openAddSource(BuildContext context) async {
+  /// 打开通用设置页（TV/桌面/平板直播入口与移动端、影视端同一页）；
+  /// [openSubscriptionManagement] 时打开即定位订阅管理项。
+  static Future<bool?> openAddSource(BuildContext context, {bool openSubscriptionManagement = false}) async {
     return Navigator.push<bool>(
       context,
       PageRouteBuilder(
         settings: const RouteSettings(name: RouterKeys.setting),
         pageBuilder: (context, animation, secondaryAnimation) {
-          return const SettingPage();
+          return SettingPage(openSubscriptionManagement: openSubscriptionManagement);
         },
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           var begin = const Offset(0.0, -1.0);

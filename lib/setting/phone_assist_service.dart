@@ -23,7 +23,7 @@ import '../widget/app_toast.dart';
 /// TV 应用启动即常驻开启，应用退出随进程关闭；页面只展示二维码/状态。
 ///
 /// 接口：
-/// - GET / 统一网页：Tabs 推送/订阅管理/远程配置/搜索，
+/// - GET / 统一网页：Tabs 推送订阅/订阅管理/远程配置/搜索输入，
 ///   二维码带 ?tab=push|subs|remote|search 自动定位到扫码所在页对应的 Tab；
 ///   带 &fill=1 时推送/远程按钮改为回填等待中的 TV 输入框（弹窗自动关闭）
 /// - POST /push-subscription {url} 推订阅
@@ -137,8 +137,8 @@ class PhoneAssistService {
       final list = await M3uUtil.getLocalData();
       _respondJson(request, HttpStatus.ok, {
         'subscriptions': [
-          // 除系统默认源外全部返回：直播在前、影视在后，与 TV 订阅页一致。
-          for (final model in list.where((e) => e.link != 'default'))
+          // 直播在前、影视在后，与 TV 订阅页一致。
+          for (final model in list)
             {
               'type': 'live',
               'name': SubscriptionAddUtil.displayName(model),
@@ -146,9 +146,9 @@ class PhoneAssistService {
               'time': model.time ?? '',
               'active': PluginStore.activeState.isLiveActive(selected: model.selected == true),
               'local': model.local == true,
-              // 本地文件路径不可编辑；使用中直播源与 TV 卡片一致不可删，先切换再删。
+              // 本地文件路径不可编辑；所有订阅都可删（含使用中/本地）。
               'editable': model.local != true,
-              'deletable': !PluginStore.activeState.isLiveActive(selected: model.selected == true),
+              'deletable': true,
             },
           for (final sub in PluginStore.loadSubscriptions())
             {
@@ -158,8 +158,8 @@ class PhoneAssistService {
               'time': '',
               'active': PluginStore.activeState.isVodActive(sub.url),
               'local': false,
-              // 影视仅支持修改 tl（订阅名称）；删除与 TV 卡片一致，
-              // 删使用中影视订阅自动切回直播。
+              // 影视仅支持修改 tl（订阅名称）；所有订阅都可删，
+              // 删使用中后自动回落到其他订阅或空状态。
               'editable': true,
               'deletable': true,
             },
@@ -264,6 +264,7 @@ class PhoneAssistService {
         error = S.current.tvParsePushError;
       } else {
         await PluginStore.removeSubscription(link);
+        await SubscriptionAddUtil.reconcileActiveAfterDelete();
       }
     } else {
       error = await SubscriptionAddUtil.deleteSubscriptionLink(link);
@@ -407,13 +408,63 @@ class PhoneAssistService {
   .modal-btns { display:flex; gap:9px; margin-top:4px; }
   .modal-btns button { flex:1; }
   .modal-btns button.ghost { margin-top:13px; }
+  .lang-btn { width:auto; margin:0 0 0 8px; padding:7px 12px; border-radius:999px; font-size:12.5px; letter-spacing:.5px;
+              background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.14); color:rgba(255,255,255,.75); box-shadow:none; }
   .foot { text-align:center; color:rgba(255,255,255,.3); font-size:12px; letter-spacing:1.5px; margin-top:26px; }
 ''';
 
   static const String _script = r'''
+
+const I18N = {
+  zh: { title:'手机协助', subtitle:'极简电视 · 手机协助', connected:'已连接', tip:'手机与电视在同一 Wi-Fi 下，推送后电视端会立即处理。',
+    tabPush:'推送订阅', tabSubs:'订阅管理', tabRemote:'远程配置', tabSearch:'搜索输入',
+    pushTitle:'推送订阅链接', pushDesc:'直播或影视订阅地址，电视会自动识别并添加。', pushPh:'请输入订阅链接', pushBtn:'推送订阅',
+    subsTitle:'订阅管理', subsDesc:'电视上的全部订阅，点编辑在弹窗中逐项修改。', loading:'加载中…',
+    remoteTitle:'推送远程配置链接', remoteDesc:'远程配置地址，推送后电视会自动获取并应用配置。', remotePh:'请输入远程配置链接', remoteBtn:'推送远程配置',
+    searchTitle:'推送搜索词', searchDesc:'在电视搜索页扫码时发送，电视会立即按此词搜索；中文输入更便捷。', searchPh:'请输入搜索词', searchBtn:'发送并搜索',
+    disconnect:'断开连接', foot:'EASYTV · 手机协助', disconnected:'已断开连接', disconnectedDesc:'可关闭此页面，重新扫码再次连接。',
+    enterContent:'请输入内容', enterHttp:'请输入可访问的 http 链接', sending:'推送中…', sendOk:'推送成功', sendFail:'推送失败，请重试',
+    sendFailWifi:'推送失败，请确认与电视在同一 Wi-Fi 后重试', emptySubs:'暂无订阅，推送一条链接即可添加。', loadFail:'订阅列表加载失败，请刷新页面重试。',
+    sub:'订阅', vod:'影视', live:'直播', active:'使用中', local:'本地', edit:'编辑', del:'删除', cancel:'取消', save:'保存修改',
+    editTitle:'编辑订阅', editVod:'影视源仅可修改 tl，其余参数只读展示。', editLive:'主体与 tl/ua 可修改，其余参数只读展示。',
+    baseRo:'链接主体（只读）', base:'链接主体', tlLabel:'tl（订阅名称）', uaRo:'ua（User-Agent，只读）', uaLabel:'ua（User-Agent）',
+    roSuffix:'（只读）', fragRo:'#fragment（只读）', saving:'保存中…', saveFail:'保存失败，请重试', saveFailWifi:'保存失败，请确认与电视在同一 Wi-Fi 后重试',
+    delTitle:'删除订阅', delConfirm:'确定删除「{name}」？删除后不可恢复。', deleting:'删除中…', delFail:'删除失败，请重试',
+    delFailWifi:'删除失败，请确认与电视在同一 Wi-Fi 后重试', langBtn:'EN' },
+  en: { title:'Phone Assist', subtitle:'EasyTV · Phone Assist', connected:'Connected', tip:'Phone and TV on the same Wi-Fi. The TV handles it right away.',
+    tabPush:'Push Sub', tabSubs:'Subs', tabRemote:'Remote', tabSearch:'Search',
+    pushTitle:'Push subscription', pushDesc:'Live or video subscription link. The TV detects and adds it.', pushPh:'Subscription link', pushBtn:'Push',
+    subsTitle:'Subscriptions', subsDesc:'All subscriptions on the TV. Tap Edit to change fields.', loading:'Loading…',
+    remoteTitle:'Push remote config', remoteDesc:'Remote config link. The TV fetches and applies it.', remotePh:'Remote config link', remoteBtn:'Push config',
+    searchTitle:'Push search text', searchDesc:'Sent from the TV search page; the TV searches right away.', searchPh:'Search text', searchBtn:'Send & search',
+    disconnect:'Disconnect', foot:'EASYTV · PHONE ASSIST', disconnected:'Disconnected', disconnectedDesc:'Close this page and scan again to reconnect.',
+    enterContent:'Enter something first', enterHttp:'Enter a reachable http link', sending:'Sending…', sendOk:'Sent', sendFail:'Failed. Try again',
+    sendFailWifi:'Failed. Check same Wi-Fi and retry', emptySubs:'No subscriptions yet. Push a link to add one.', loadFail:'Failed to load. Refresh and retry.',
+    sub:'Subscription', vod:'Video', live:'Live', active:'Active', local:'Local', edit:'Edit', del:'Delete', cancel:'Cancel', save:'Save',
+    editTitle:'Edit subscription', editVod:'Video source: only tl is editable; other params are read-only.', editLive:'Base, tl and ua are editable; other params are read-only.',
+    baseRo:'Link base (read-only)', base:'Link base', tlLabel:'tl (name)', uaRo:'ua (User-Agent, read-only)', uaLabel:'ua (User-Agent)',
+    roSuffix:' (read-only)', fragRo:'#fragment (read-only)', saving:'Saving…', saveFail:'Save failed. Try again', saveFailWifi:'Save failed. Check same Wi-Fi and retry',
+    delTitle:'Delete subscription', delConfirm:'Delete "{name}"? This cannot be undone.', deleting:'Deleting…', delFail:'Delete failed. Try again',
+    delFailWifi:'Delete failed. Check same Wi-Fi and retry', langBtn:'中文' }
+};
+let LANG = localStorage.getItem('easytv-lang') || ((navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+function t(k) { return (I18N[LANG] && I18N[LANG][k]) || I18N.zh[k] || k; }
+function applyLang() {
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+  document.title = t('title');
+  document.querySelectorAll('[data-i18n]').forEach(function (el) { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(function (el) { el.placeholder = t(el.dataset.i18nPh); });
+  const lb = document.getElementById('langBtn'); if (lb) lb.textContent = t('langBtn');
+}
+function toggleLang() {
+  LANG = LANG === 'zh' ? 'en' : 'zh';
+  localStorage.setItem('easytv-lang', LANG);
+  applyLang();
+  if (document.getElementById('subList')) loadSubscriptions();
+}
 async function disconnect() {
   try { await fetch('/exit', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch (e) {}
-  document.body.innerHTML = '<div class="wrap"><div class="brand"><div class="logo"><img src="/logo.png" alt="EasyTV" style="width:56px;height:56px;border-radius:16px;object-fit:cover"></div><div><div class="wordmark">Easy<span>TV</span></div><div class="subtitle">极简电视 · 手机协助</div></div></div><div class="card"><h2>已断开连接</h2><p>可关闭此页面，重新扫码再次连接。</p></div></div>';
+  document.body.innerHTML = '<div class="wrap"><div class="brand"><div class="logo"><img src="/logo.png" alt="EasyTV" style="width:56px;height:56px;border-radius:16px;object-fit:cover"></div><div><div class="wordmark">Easy<span>TV</span></div><div class="subtitle">' + t('subtitle') + '</div></div></div><div class="card"><h2>' + t('disconnected') + '</h2><p>' + t('disconnectedDesc') + '</p></div></div>';
 }
 async function push(path, inputId, msgId, btnId, key) {
   const input = document.getElementById(inputId);
@@ -421,23 +472,23 @@ async function push(path, inputId, msgId, btnId, key) {
   const btn = document.getElementById(btnId);
   const value = input.value.trim();
   msg.className = 'msg';
-  if (!value) { msg.textContent = '请输入内容'; msg.classList.add('err'); return; }
-  if (key === 'url' && !value.startsWith('http')) { msg.textContent = '请输入可访问的 http 链接'; msg.classList.add('err'); return; }
+  if (!value) { msg.textContent = t('enterContent'); msg.classList.add('err'); return; }
+  if (key === 'url' && !value.startsWith('http')) { msg.textContent = t('enterHttp'); msg.classList.add('err'); return; }
   // 带 fill=1 扫码（TV 弹窗等待回填）：推送/远程按钮改走 /fill 回填弹窗，不直接执行，避免重复添加/应用。
   if (new URLSearchParams(location.search).get('fill') === '1' && (path === '/push-subscription' || path === '/push-remote')) {
     path = '/fill'; key = 'text';
   }
-  btn.disabled = true; msg.textContent = '推送中…';
+  btn.disabled = true; msg.textContent = t('sending');
   try {
     const body = {}; body[key] = value;
     const res = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     const data = await res.json().catch(() => ({}));
     const ok = data.ok === true;
-    msg.textContent = data.message || (ok ? '推送成功' : '推送失败，请重试');
+    msg.textContent = (LANG === 'zh' && data.message) ? data.message : (ok ? t('sendOk') : t('sendFail'));
     msg.classList.add(ok ? 'ok' : 'err');
     if (ok) { input.value = ''; if (path === '/push-subscription' && typeof loadSubscriptions === 'function') loadSubscriptions(); }
   } catch (e) {
-    msg.textContent = '推送失败，请确认与电视在同一 Wi-Fi 后重试';
+    msg.textContent = t('sendFailWifi');
     msg.classList.add('err');
   } finally { btn.disabled = false; }
 }
@@ -544,30 +595,30 @@ async function loadSubscriptions() {
     const data = await res.json();
     box.textContent = '';
     const list = data.subscriptions || [];
-    if (!list.length) { box.innerHTML = '<div class="sub-empty">暂无订阅，推送一条链接即可添加。</div>'; return; }
+    if (!list.length) { box.innerHTML = '<div class="sub-empty">' + t('emptySubs') + '</div>'; return; }
     list.forEach(function (sub) {
       const item = document.createElement('div'); item.className = 'sub-item';
       const row = document.createElement('div'); row.className = 'sub-row';
       const main = document.createElement('div'); main.className = 'sub-main';
       const head = document.createElement('div'); head.className = 'sub-head';
-      const name = document.createElement('span'); name.className = 'sub-name'; name.textContent = sub.name || '订阅';
+      const name = document.createElement('span'); name.className = 'sub-name'; name.textContent = sub.name || t('sub');
       head.appendChild(name);
       const typeBadge = document.createElement('span'); typeBadge.className = 'badge dim';
-      typeBadge.textContent = sub.type === 'vod' ? '影视' : '直播'; head.appendChild(typeBadge);
-      if (sub.active) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = '使用中'; head.appendChild(b); }
-      if (sub.local) { const b = document.createElement('span'); b.className = 'badge dim'; b.textContent = '本地'; head.appendChild(b); }
+      typeBadge.textContent = sub.type === 'vod' ? t('vod') : t('live'); head.appendChild(typeBadge);
+      if (sub.active) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = t('active'); head.appendChild(b); }
+      if (sub.local) { const b = document.createElement('span'); b.className = 'badge dim'; b.textContent = t('local'); head.appendChild(b); }
       main.appendChild(head);
       const subEl = document.createElement('div'); subEl.className = 'sub-sub';
       subEl.textContent = sub.link || ''; main.appendChild(subEl);
       row.appendChild(main);
       const actions = document.createElement('div'); actions.className = 'sub-actions';
       if (sub.editable) {
-        const editBtn = document.createElement('button'); editBtn.className = 'ghost'; editBtn.textContent = '编辑';
+        const editBtn = document.createElement('button'); editBtn.className = 'ghost'; editBtn.textContent = t('edit');
         editBtn.onclick = function () { openEditModal(sub); };
         actions.appendChild(editBtn);
       }
       if (sub.deletable) {
-        const delBtn = document.createElement('button'); delBtn.className = 'ghost'; delBtn.textContent = '删除';
+        const delBtn = document.createElement('button'); delBtn.className = 'ghost'; delBtn.textContent = t('del');
         delBtn.onclick = function () { openDeleteModal(sub); };
         actions.appendChild(delBtn);
       }
@@ -576,12 +627,12 @@ async function loadSubscriptions() {
       box.appendChild(item);
     });
   } catch (e) {
-    box.innerHTML = '<div class="sub-empty">订阅列表加载失败，请刷新页面重试。</div>';
+    box.innerHTML = '<div class="sub-empty">' + t('loadFail') + '</div>';
   }
 }
 function openEditModal(sub) {
   const isVod = sub.type === 'vod';
-  const body = openModal('编辑订阅', isVod ? '影视源仅可修改 tl，其余参数只读展示。' : '主体与 tl/ua 可修改，其余参数只读展示。');
+  const body = openModal(t('editTitle'), isVod ? t('editVod') : t('editLive'));
   const parts = splitLink(sub.link);
   function addField(label, value, readOnly) {
     const wrap = document.createElement('div'); wrap.className = 'field';
@@ -594,27 +645,27 @@ function openEditModal(sub) {
   const tlParam = parts.rawParams.find(function (p) { return p.key === 'tl'; });
   let baseInput = null, tlInput, uaInput = null;
   if (isVod) {
-    addField('链接主体（只读）', parts.base, true);
-    tlInput = addField('tl（订阅名称）', tlParam ? tlParam.value : '');
+    addField(t('baseRo'), parts.base, true);
+    tlInput = addField(t('tlLabel'), tlParam ? tlParam.value : '');
     parts.rawParams.forEach(function (p) {
       if (p.key === 'tl') return;
-      addField((p.key === 'ua' ? 'ua（User-Agent，只读）' : p.key + '（只读）'), p.value, true);
+      addField((p.key === 'ua' ? t('uaRo') : p.key + t('roSuffix')), p.value, true);
     });
   } else {
-    baseInput = addField('链接主体', parts.base);
+    baseInput = addField(t('base'), parts.base);
     const uaParam = parts.rawParams.find(function (p) { return p.key === 'ua'; });
-    tlInput = addField('tl（订阅名称）', tlParam ? tlParam.value : '');
-    uaInput = addField('ua（User-Agent）', uaParam ? uaParam.value : '');
+    tlInput = addField(t('tlLabel'), tlParam ? tlParam.value : '');
+    uaInput = addField(t('uaLabel'), uaParam ? uaParam.value : '');
     parts.rawParams.forEach(function (p) {
       if (p.key === 'tl' || p.key === 'ua') return;
-      addField(p.key + '（只读）', p.value, true);
+      addField(p.key + t('roSuffix'), p.value, true);
     });
   }
-  if (parts.fragment) addField('#fragment（只读）', parts.fragment, true);
+  if (parts.fragment) addField(t('fragRo'), parts.fragment, true);
   const btns = document.createElement('div'); btns.className = 'modal-btns';
-  const cancelBtn = document.createElement('button'); cancelBtn.className = 'ghost'; cancelBtn.textContent = '取消';
+  const cancelBtn = document.createElement('button'); cancelBtn.className = 'ghost'; cancelBtn.textContent = t('cancel');
   cancelBtn.onclick = closeModal;
-  const saveBtn = document.createElement('button'); saveBtn.textContent = '保存修改';
+  const saveBtn = document.createElement('button'); saveBtn.textContent = t('save');
   saveBtn.onclick = async function () {
     let value;
     if (isVod) {
@@ -636,43 +687,44 @@ function openEditModal(sub) {
         value = joinLink(baseParts.base, baseParts.rawParams, baseParts.fragment);
       }
     }
-    if (!value.startsWith('http')) { modalMsg('请输入可访问的 http 链接', false); return; }
-    saveBtn.disabled = true; modalMsg('保存中…', true);
+    if (!value.startsWith('http')) { modalMsg(t('enterHttp'), false); return; }
+    saveBtn.disabled = true; modalMsg(t('saving'), true);
     try {
       const r = await fetch('/edit-subscription', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({oldLink: sub.link, newLink: value, type: sub.type})});
       const d = await r.json().catch(() => ({}));
       if (d.ok) { closeModal(); loadSubscriptions(); }
-      else modalMsg(d.message || '保存失败，请重试', false);
+      else modalMsg((LANG === 'zh' && d.message) ? d.message : t('saveFail'), false);
     } catch (e) {
-      modalMsg('保存失败，请确认与电视在同一 Wi-Fi 后重试', false);
+      modalMsg(t('saveFailWifi'), false);
     } finally { saveBtn.disabled = false; }
   };
   btns.appendChild(cancelBtn); btns.appendChild(saveBtn);
   body.appendChild(btns);
 }
 function openDeleteModal(sub) {
-  const body = openModal('删除订阅', '确定删除「' + (sub.name || '') + '」？删除后不可恢复。');
+  const body = openModal(t('delTitle'), t('delConfirm').replace('{name}', sub.name || ''));
   const btns = document.createElement('div'); btns.className = 'modal-btns';
-  const cancelBtn = document.createElement('button'); cancelBtn.className = 'ghost'; cancelBtn.textContent = '取消';
+  const cancelBtn = document.createElement('button'); cancelBtn.className = 'ghost'; cancelBtn.textContent = t('cancel');
   cancelBtn.onclick = closeModal;
-  const delBtn = document.createElement('button'); delBtn.textContent = '删除';
+  const delBtn = document.createElement('button'); delBtn.textContent = t('del');
   delBtn.onclick = async function () {
-    delBtn.disabled = true; modalMsg('删除中…', true);
+    delBtn.disabled = true; modalMsg(t('deleting'), true);
     try {
       const r = await fetch('/delete-subscription', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({link: sub.link, type: sub.type})});
       const d = await r.json().catch(() => ({}));
       if (d.ok) { closeModal(); loadSubscriptions(); }
-      else modalMsg(d.message || '删除失败，请重试', false);
+      else modalMsg((LANG === 'zh' && d.message) ? d.message : t('delFail'), false);
     } catch (e) {
-      modalMsg('删除失败，请确认与电视在同一 Wi-Fi 后重试', false);
+      modalMsg(t('delFailWifi'), false);
     } finally { delBtn.disabled = false; }
   };
   btns.appendChild(cancelBtn); btns.appendChild(delBtn);
   body.appendChild(btns);
 }
 (function initTab() {
+  applyLang();
   const params = new URLSearchParams(location.search);
   let tab = params.get('tab');
   // 旧二维码 ?fill=1 无 tab：通用输入已并入搜索 Tab。
@@ -695,50 +747,50 @@ function openDeleteModal(sub) {
 </head>
 <body>
 <div class="wrap">
-  <div class="brand"><div class="logo"><img src="/logo.png" alt="EasyTV" style="width:56px;height:56px;border-radius:16px;object-fit:cover"></div><div><div class="wordmark">Easy<span>TV</span></div><div class="subtitle">极简电视 · 手机协助</div></div><div class="status"><i></i>已连接</div></div>
-  <div class="tip">手机与电视在同一 Wi-Fi 下，推送后电视端会立即处理。</div>
+  <div class="brand"><div class="logo"><img src="/logo.png" alt="EasyTV" style="width:56px;height:56px;border-radius:16px;object-fit:cover"></div><div><div class="wordmark">Easy<span>TV</span></div><div class="subtitle" data-i18n="subtitle">极简电视 · 手机协助</div></div><div class="status"><i></i><span data-i18n="connected">已连接</span></div><button class="lang-btn" id="langBtn" onclick="toggleLang()">EN</button></div>
+  <div class="tip" data-i18n="tip">手机与电视在同一 Wi-Fi 下，推送后电视端会立即处理。</div>
   <div class="tabs">
-    <button data-tab="push" class="on" onclick="switchTab('push')">推送</button>
-    <button data-tab="subs" onclick="switchTab('subs')">订阅管理</button>
-    <button data-tab="remote" onclick="switchTab('remote')">远程配置</button>
-    <button data-tab="search" onclick="switchTab('search')">搜索</button>
+    <button data-tab="push" class="on" onclick="switchTab('push')"><span data-i18n="tabPush">推送订阅</span></button>
+    <button data-tab="subs" onclick="switchTab('subs')"><span data-i18n="tabSubs">订阅管理</span></button>
+    <button data-tab="remote" onclick="switchTab('remote')"><span data-i18n="tabRemote">远程配置</span></button>
+    <button data-tab="search" onclick="switchTab('search')"><span data-i18n="tabSearch">搜索输入</span></button>
   </div>
   <div class="pane on" id="pane-push">
     <div class="card">
-      <h2>推送订阅链接</h2>
-      <p>直播或影视订阅地址，电视会自动识别并添加。</p>
-      <input id="subUrl" type="url" placeholder="请输入订阅链接">
-      <button id="subBtn" onclick="push('/push-subscription','subUrl','subMsg','subBtn','url')">推送订阅</button>
+      <h2 data-i18n="pushTitle">推送订阅链接</h2>
+      <p data-i18n="pushDesc">直播或影视订阅地址，电视会自动识别并添加。</p>
+      <input id="subUrl" type="url" data-i18n-ph="pushPh" placeholder="请输入订阅链接">
+      <button id="subBtn" onclick="push('/push-subscription','subUrl','subMsg','subBtn','url')"><span data-i18n="pushBtn">推送订阅</span></button>
       <div class="msg" id="subMsg"></div>
     </div>
   </div>
   <div class="pane" id="pane-subs">
     <div class="card">
-      <h2>订阅管理</h2>
-      <p>电视上的全部订阅（默认源除外），点编辑在弹窗中逐项修改。</p>
-      <div id="subList"><div class="sub-empty">加载中…</div></div>
+      <h2 data-i18n="subsTitle">订阅管理</h2>
+      <p data-i18n="subsDesc">电视上的全部订阅，点编辑在弹窗中逐项修改。</p>
+      <div id="subList"><div class="sub-empty" data-i18n="loading">加载中…</div></div>
     </div>
   </div>
   <div class="pane" id="pane-remote">
     <div class="card">
-      <h2>推送远程配置链接</h2>
-      <p>远程配置地址，推送后电视会自动获取并应用配置。</p>
-      <input id="remoteUrl" type="url" placeholder="请输入远程配置链接">
-      <button id="remoteBtn" onclick="push('/push-remote','remoteUrl','remoteMsg','remoteBtn','url')">推送远程配置</button>
+      <h2 data-i18n="remoteTitle">推送远程配置链接</h2>
+      <p data-i18n="remoteDesc">远程配置地址，推送后电视会自动获取并应用配置。</p>
+      <input id="remoteUrl" type="url" data-i18n-ph="remotePh" placeholder="请输入远程配置链接">
+      <button id="remoteBtn" onclick="push('/push-remote','remoteUrl','remoteMsg','remoteBtn','url')"><span data-i18n="remoteBtn">推送远程配置</span></button>
       <div class="msg" id="remoteMsg"></div>
     </div>
   </div>
   <div class="pane" id="pane-search">
     <div class="card">
-      <h2>推送搜索词</h2>
-      <p>在电视搜索页扫码时发送，电视会立即按此词搜索；中文输入更便捷。</p>
-      <input id="fillText" type="search" placeholder="请输入搜索词">
-      <button id="fillBtn" onclick="push('/fill','fillText','fillMsg','fillBtn','text')">发送并搜索</button>
+      <h2 data-i18n="searchTitle">推送搜索词</h2>
+      <p data-i18n="searchDesc">在电视搜索页扫码时发送，电视会立即按此词搜索；中文输入更便捷。</p>
+      <input id="fillText" type="search" data-i18n-ph="searchPh" placeholder="请输入搜索词">
+      <button id="fillBtn" onclick="push('/fill','fillText','fillMsg','fillBtn','text')"><span data-i18n="searchBtn">发送并搜索</span></button>
       <div class="msg" id="fillMsg"></div>
     </div>
   </div>
-  <button class="ghost" style="margin-top:2px" onclick="disconnect()">断开连接</button>
-  <div class="foot">EASYTV · 手机协助</div>
+  <button class="ghost" style="margin-top:2px" onclick="disconnect()"><span data-i18n="disconnect">断开连接</span></button>
+  <div class="foot" data-i18n="foot">EASYTV · 手机协助</div>
 </div>
 <div class="modal-mask" id="modalMask" onclick="if(event.target===this)closeModal()">
   <div class="modal">

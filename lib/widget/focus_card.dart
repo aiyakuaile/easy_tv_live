@@ -116,7 +116,7 @@ class _FocusCardState extends State<FocusCard> {
             children: [
               const Spacer(),
               // 编辑挪到手机协助网页端，TV 卡片不再显示编辑按钮；非 TV 保留。
-              if (!EnvUtil.isTV() && widget.model.link != 'default' && widget.model.local != true)
+              if (!EnvUtil.isTV() && widget.model.local != true)
                 TextButton(
                   style: _buttonStyle(),
                   onPressed: () async {
@@ -130,11 +130,55 @@ class _FocusCardState extends State<FocusCard> {
                   },
                   child: Text(S.current.edit),
                 ),
-              if (!widget.active && widget.model.link != 'default')
-                TvFocusEffect(
-                  focusRadius: 13,
+              // 所有订阅都可删（含使用中/本地），不加删除限制。
+              TvFocusEffect(
+                focusRadius: 13,
+                onFocusChange: _onFocusChange,
+                onSelect: () async {
+                  final isDelete = await showDialog(
+                    context: context,
+                    builder: (context) {
+                      return AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        backgroundColor: const Color(0xFF1F242D),
+                        content: Text(S.current.dialogDeleteContent, style: const TextStyle(color: Colors.white, fontSize: 20)),
+                        actions: [
+                          TvFocusEffect(
+                            focusRadius: 13,
+                            autofocus: EnvUtil.isTV(),
+                            onSelect: () => Navigator.pop(context, false),
+                            child: TextButton(
+                              style: _buttonStyle(),
+                              autofocus: EnvUtil.isTV(),
+                              onPressed: () {
+                                Navigator.pop(context, false);
+                              },
+                              child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 17)),
+                            ),
+                          ),
+                          TvFocusEffect(
+                            focusRadius: 13,
+                            onSelect: () => Navigator.pop(context, true),
+                            child: TextButton(
+                              style: _buttonStyle(),
+                              onPressed: () {
+                                Navigator.pop(context, true);
+                              },
+                              child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 17)),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                  if (isDelete == true) {
+                    widget.onDelete?.call();
+                  }
+                },
+                child: TextButton(
+                  style: _buttonStyle(),
                   onFocusChange: _onFocusChange,
-                  onSelect: () async {
+                  onPressed: () async {
                     final isDelete = await showDialog(
                       context: context,
                       builder: (context) {
@@ -175,53 +219,9 @@ class _FocusCardState extends State<FocusCard> {
                       widget.onDelete?.call();
                     }
                   },
-                  child: TextButton(
-                    style: _buttonStyle(),
-                    onFocusChange: _onFocusChange,
-                    onPressed: () async {
-                      final isDelete = await showDialog(
-                        context: context,
-                        builder: (context) {
-                          return AlertDialog(
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            backgroundColor: const Color(0xFF1F242D),
-                            content: Text(S.current.dialogDeleteContent, style: const TextStyle(color: Colors.white, fontSize: 20)),
-                            actions: [
-                              TvFocusEffect(
-                                focusRadius: 13,
-                                autofocus: EnvUtil.isTV(),
-                                onSelect: () => Navigator.pop(context, false),
-                                child: TextButton(
-                                  style: _buttonStyle(),
-                                  autofocus: EnvUtil.isTV(),
-                                  onPressed: () {
-                                    Navigator.pop(context, false);
-                                  },
-                                  child: Text(S.current.dialogCancel, style: const TextStyle(fontSize: 17)),
-                                ),
-                              ),
-                              TvFocusEffect(
-                                focusRadius: 13,
-                                onSelect: () => Navigator.pop(context, true),
-                                child: TextButton(
-                                  style: _buttonStyle(),
-                                  onPressed: () {
-                                    Navigator.pop(context, true);
-                                  },
-                                  child: Text(S.current.dialogConfirm, style: const TextStyle(fontSize: 17)),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      );
-                      if (isDelete == true) {
-                        widget.onDelete?.call();
-                      }
-                    },
-                    child: Text(S.current.delete),
-                  ),
+                  child: Text(S.current.delete),
                 ),
+              ),
               TvFocusEffect(
                 focusRadius: 13,
                 onFocusChange: _onFocusChange,

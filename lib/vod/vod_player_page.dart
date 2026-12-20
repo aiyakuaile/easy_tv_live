@@ -451,7 +451,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
           _showControls = true;
         });
         _hideTimer?.cancel();
-        _refocusVideo();
+        // 焦点交给重播钮 grabFocus，不再还给视频面吞方向键。
       }
       return;
     }
@@ -1820,7 +1820,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              VodChip(title: S.current.vodReplay, icon: Icons.replay, autofocus: form.usesRemoteFocus, onTap: _replay),
+              VodChip(
+                title: S.current.vodReplay,
+                icon: Icons.replay,
+                autofocus: form.usesRemoteFocus,
+                grabFocus: form.isTv,
+                onTap: _replay,
+              ),
               if (_nextEpisodeIndex != null) ...[
                 const SizedBox(width: 12),
                 VodChip(
@@ -1965,7 +1971,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
               const SizedBox(width: 16),
               // 安卓 TV 上自动聚焦取消按钮，确认键即可取消；
               // 取消或切集后焦点还给视频面。
-              VodChip(title: S.current.dialogCancel, autofocus: form.isTv, onTap: _cancelAutoNext),
+              VodChip(title: S.current.dialogCancel, autofocus: form.isTv, grabFocus: form.isTv, onTap: _cancelAutoNext),
             ],
           ),
         ),
@@ -2818,11 +2824,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                             // 左边界，默认 hardEdge 裁剪把放大左半边切平，
                             // 焦点环（根 Overlay 不裁剪）悬在可见填充左侧
                             // 不贴合。TV 放开滚动区裁剪、改由外层 ClipRect
-                            // 只横向放宽 12（够最大按钮宽 300×3%+环），
+                            // 只横向放宽 16（线路整宽条目 380×3%+环，
+                            // 选集最大按钮宽 300 亦够，落在面板内边距内），
                             // 纵向仍按视口裁剪，滚动不盖标题行。
                             // 非 TV expand=0，裁剪与原来一致。
                             child: ClipRect(
-                              clipper: _PanelHorizontalClipper(isTv ? 12 : 0),
+                              clipper: _PanelHorizontalClipper(isTv ? 16 : 0),
                               child: SingleChildScrollView(
                                 clipBehavior: isTv ? Clip.none : Clip.hardEdge,
                                 controller: _panelScrollController,

@@ -62,6 +62,8 @@
   "tvParsePushError": "请推送有效的订阅链接",
   "pasterContent": "复制订阅链接后回到此页，可自动添加",
   "addDataSource": "添加订阅",
+  "noSubscriptionTitle": "还没有订阅源",
+  "noSubscriptionDesc": "本应用不提供任何直播源和影视插件，添加你自己的订阅源后即可开始观看。",
   "addFiledHintText": "请输入或粘贴订阅链接",
   "addRepeat": "该订阅已添加",
   "addNoHttpLink": "请输入 http/https 链接",

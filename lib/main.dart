@@ -9,7 +9,6 @@ import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/phone_assist_overlay.dart';
 import 'package:easy_tv_live/setting/phone_assist_service.dart';
-import 'package:easy_tv_live/setting/subscribe_page.dart';
 import 'package:easy_tv_live/util/app_theme.dart';
 import 'package:easy_tv_live/util/app_version.dart';
 import 'package:easy_tv_live/util/env_util.dart';
@@ -113,7 +112,6 @@ class MyApp extends StatelessWidget {
             ),
           ),
           routes: {
-            RouterKeys.subScribe: (BuildContext context) => const AdaptiveSubPage(child: SubScribePage()),
             RouterKeys.setting: (BuildContext context) => const SettingPage(),
             RouterKeys.settingFont: (BuildContext context) => const AdaptiveSubPage(child: SettingFontPage()),
             RouterKeys.settingReward: (BuildContext context) => const AdaptiveSubPage(child: RewardPage()),

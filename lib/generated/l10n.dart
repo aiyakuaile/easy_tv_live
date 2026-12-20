@@ -232,6 +232,16 @@ class S {
     return Intl.message('添加订阅', name: 'addDataSource', desc: '', args: []);
   }
 
+  /// `还没有订阅源`
+  String get noSubscriptionTitle {
+    return Intl.message('还没有订阅源', name: 'noSubscriptionTitle', desc: '', args: []);
+  }
+
+  /// `本应用不提供任何直播源和影视插件，添加你自己的订阅源后即可开始观看。`
+  String get noSubscriptionDesc {
+    return Intl.message('本应用不提供任何直播源和影视插件，添加你自己的订阅源后即可开始观看。', name: 'noSubscriptionDesc', desc: '', args: []);
+  }
+
   /// `请输入或粘贴订阅链接`
   String get addFiledHintText {
     return Intl.message('请输入或粘贴订阅链接', name: 'addFiledHintText', desc: '', args: []);

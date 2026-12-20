@@ -65,9 +65,6 @@ class EnvUtil {
     return 'https://github.com/aiyakuaile/easy_tv_live';
   }
 
-  static String videoDefaultChannelHost() {
-    return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/temp';
-  }
 
   static String checkVersionHost() {
     return 'https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/versions_v3.json';

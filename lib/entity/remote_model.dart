@@ -7,7 +7,6 @@ class RemoteModel {
   RemoteModel({
     this.dtaId,
     this.channels,
-    this.dataValueProxy,
     this.timeoutSwitchLine,
     this.leftRightSelect,
     this.fontScale,
@@ -33,7 +32,6 @@ class RemoteModel {
           .toList();
       channels![0].selected = true;
     }
-    dataValueProxy = int.tryParse(json['dataValueProxy']) ?? 0;
     timeoutSwitchLine = int.tryParse(json['timeoutSwitchLine']) ?? 15;
     leftRightSelect = json['leftRightSelect'];
     fontScale = double.tryParse(json['fontScale']) ?? 1.0;
@@ -52,7 +50,6 @@ class RemoteModel {
   }
   int? dtaId;
   List<SubScribeModel>? channels;
-  int? dataValueProxy;
   int? timeoutSwitchLine;
   bool? leftRightSelect;
   double? fontScale;

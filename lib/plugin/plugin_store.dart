@@ -434,12 +434,12 @@ class PluginStore {
     return tl == null || tl.isEmpty ? null : tl;
   }
 
+  /// 删除一条影视订阅：所有订阅都可删（含使用中）。删使用中后的
+  /// 激活回落由调用方 SubscriptionAddUtil.reconcileActiveAfterDelete
+  /// 统一处理（同类优先），这里不擅自切直播。
   static Future<void> removeSubscription(String url) async {
     final subscriptions = loadSubscriptions()..removeWhere((e) => e.url == url);
     await saveSubscriptions(subscriptions);
-    if (isVodActive && activeVodUrl == url) {
-      await activateLive();
-    }
   }
 
   /// 刷新一条影视订阅：重新拉取订阅列表，源有增删改随之更新；

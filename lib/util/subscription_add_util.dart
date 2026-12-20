@@ -28,14 +28,21 @@ class SubscriptionLinkParts {
 class SubscriptionAddUtil {
   SubscriptionAddUtil._();
 
+  /// 直播与影视是否一条订阅都没有（首次安装/删光后）。
+  static bool get hasAnySubscription => M3uUtil.liveSubscriptionsSync().isNotEmpty || PluginStore.loadSubscriptions().isNotEmpty;
+
   static Future<bool> addOnlineSubscription(String url) async {
     final res = url.trim();
     LogUtil.v('添加网络订阅源::::：$res');
+    // 添加前无任何订阅时，这是第一个订阅：自动设为使用中
+    // 并切到对应首页，不用再手动启用；已有订阅时新增不抢激活。
+    final isFirst = !hasAnySubscription;
     try {
       if (res.startsWith('http')) {
         AppLoading.show(status: S.current.setIdentifyingSubscription);
         final isVod = await PluginStore.tryAddVodSubscription(res);
         if (isVod) {
+          if (isFirst) await PluginStore.activateVod(res);
           AppToast.success(S.current.setVodSubscriptionAdded);
           return true;
         }
@@ -50,10 +57,11 @@ class SubscriptionAddUtil {
           SubScribeModel(
             time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
             link: res,
-            selected: false,
+            selected: isFirst,
           ),
         );
         await M3uUtil.saveLocalData(list);
+        if (isFirst) await PluginStore.activateLive();
         return true;
       }
       AppToast.show(S.current.addNoHttpLink);
@@ -67,10 +75,9 @@ class SubscriptionAddUtil {
     }
   }
 
-  /// 订阅显示名：与订阅卡片一致（默认源、tl 参数、本地文件名、链接末段）。
+  /// 订阅显示名：与订阅卡片一致（tl 参数、本地文件名、链接末段）。
   static String displayName(SubScribeModel model) {
     final link = model.link ?? '';
-    if (link == 'default') return S.current.defaultText;
     if (link.contains('?')) {
       final tl = Uri.tryParse(link)?.queryParameters['tl'];
       if (tl != null) return tl;
@@ -241,25 +248,52 @@ class SubscriptionAddUtil {
     }
   }
 
-  /// 删除一条直播订阅。默认源不可删；使用中（selected 且直播激活）
-  /// 与 TV 卡片一致不可删（卡片不显示删除按钮），先切换再删。
+  /// 删除后校正激活状态：所有订阅都可删（含使用中/本地），
+  /// 删掉使用中的自动切到其他订阅（同类优先，其次另一类），
+  /// 删光则回空首页（hasAnySubscription 为 false 时首页显示空状态）。
+  static Future<void> reconcileActiveAfterDelete() async {
+    final live = await M3uUtil.getLocalData();
+    final vod = PluginStore.loadSubscriptions();
+    final state = PluginStore.activeState;
+    if (state.isVod && vod.any((e) => e.url == state.vodUrl)) return;
+    if (!state.isVod && live.any((e) => e.selected == true)) return;
+    // 激活的已被删：同类优先。
+    if (state.isVod && vod.isNotEmpty) {
+      await PluginStore.activateVod(vod.first.url);
+      return;
+    }
+    if (live.isNotEmpty) {
+      for (var i = 0; i < live.length; i++) {
+        live[i].selected = i == 0;
+      }
+      await M3uUtil.saveLocalData(live);
+      await SpUtil.remove('m3u_cache');
+      await PluginStore.activateLive();
+      return;
+    }
+    if (vod.isNotEmpty) {
+      await PluginStore.activateVod(vod.first.url);
+      return;
+    }
+    await SpUtil.remove('m3u_cache');
+    await PluginStore.activateLive();
+  }
+
+  /// 删除一条直播订阅：所有订阅都可删（含使用中/本地），
+  /// 删使用中后自动回落到其他订阅或空状态。
   /// 返回 null 成功，否则失败文案。
   static Future<String?> deleteSubscriptionLink(String link) async {
-    if (link == 'default') return S.current.tvParsePushError;
     final list = await M3uUtil.getLocalData();
     final index = list.indexWhere((e) => e.link == link);
     if (index < 0) return S.current.tvParsePushError;
-    final model = list[index];
-    if (PluginStore.activeState.isLiveActive(selected: model.selected == true)) {
-      return S.current.tvParsePushError;
-    }
     list.removeAt(index);
     await M3uUtil.saveLocalData(list);
+    await reconcileActiveAfterDelete();
     return null;
   }
 
   /// 编辑一条直播订阅链接（订阅卡片与手机协助网页共用）。
-  /// 默认源/本地源不可编辑，与卡片规则一致。
+  /// 本地源不可编辑，与卡片规则一致。
   /// 返回 null 表示成功，否则为失败提示文案。
   static Future<String?> editSubscriptionLink(String oldLink, String newLink) async {
     final res = newLink.trim();
@@ -268,7 +302,7 @@ class SubscriptionAddUtil {
     final index = list.indexWhere((e) => e.link == oldLink);
     if (index < 0) return S.current.tvParsePushError;
     final model = list[index];
-    if (model.link == 'default' || model.local == true) return S.current.tvParsePushError;
+    if (model.local == true) return S.current.tvParsePushError;
     if (res == oldLink) return null;
     if (list.any((e) => e.link == res)) return S.current.addRepeat;
     model.link = res;

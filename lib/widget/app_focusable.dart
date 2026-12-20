@@ -25,6 +25,12 @@ class AppFocusable extends StatefulWidget {
   final ValueChanged<bool>? onFocusChange;
   final DpadDirectionCallback? onDirection;
   final bool autofocus;
+
+  /// 出现即抢焦（opt-in）：autofocus 只在焦点域无焦点时生效，
+  /// 同页内嵌出现且旧元素持焦时会被忽略。真要抢焦的点
+  /// （播完重播、自动下一集取消、错误重试等）传 true，
+  /// 挂载后显式落焦；常驻列表项不要用，重挂会反抢回顶。
+  final bool grabFocus;
   final bool enabled;
   final bool entry;
   final DpadHighlight? highlight;
@@ -68,6 +74,7 @@ class AppFocusable extends StatefulWidget {
     this.onFocusChange,
     this.onDirection,
     this.autofocus = false,
+    this.grabFocus = false,
     this.enabled = true,
     this.entry = false,
     this.highlight,
@@ -92,6 +99,37 @@ class AppFocusable extends StatefulWidget {
 }
 
 class _AppFocusableState extends State<AppFocusable> {
+  FocusNode? _ownNode;
+  FocusNode get _node => widget.focusNode ?? (_ownNode ??= FocusNode(debugLabel: 'app-grab-focus'));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.grabFocus) _scheduleGrab();
+  }
+
+  @override
+  void didUpdateWidget(AppFocusable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.grabFocus && !oldWidget.grabFocus) _scheduleGrab();
+  }
+
+  @override
+  void dispose() {
+    _ownNode?.dispose();
+    super.dispose();
+  }
+
+  void _scheduleGrab() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.grabFocus || !widget.enabled || !EnvUtil.isTV()) return;
+      // 路由护栏：后台页不抢前台焦点。
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) return;
+      _node.requestFocus();
+    });
+  }
+
   bool _hovered = false;
   bool _pressed = false;
 
@@ -203,7 +241,7 @@ class _AppFocusableState extends State<AppFocusable> {
         enabled: widget.enabled,
         entry: widget.entry,
         highlight: widget.highlight,
-        focusNode: widget.focusNode,
+        focusNode: widget.grabFocus ? _node : widget.focusNode,
         debugLabel: widget.debugLabel,
         semanticLabel: widget.semanticLabel,
         // 内置 autoScroll 关掉，改由 _revealOnFocus 用同样的

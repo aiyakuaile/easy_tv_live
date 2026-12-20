@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'live_home_page.dart';
 import 'plugin/plugin_store.dart';
 import 'router_keys.dart';
+import 'setting/setting_page.dart';
+import 'util/subscription_add_util.dart';
 import 'util/system_ui_util.dart';
 import 'vod/vod_home_page.dart';
+import 'widget/empty_page.dart';
 import 'widget/tv_back_scope.dart';
 
 /// 设置/订阅页覆盖首页时为 true：首页不切换、不启动播放，
@@ -15,7 +18,7 @@ class HomeCoverObserver extends RouteObserver<ModalRoute<void>> {
 
   bool _isCoverRoute(Route<dynamic>? route) {
     final name = route?.settings.name;
-    return name == RouterKeys.setting || name == RouterKeys.subScribe;
+    return name == RouterKeys.setting;
   }
 
   void _update(int delta) {
@@ -98,6 +101,30 @@ class _HomePageState extends State<HomePage> {
           valueListenable: PluginStore.activeNotifier,
           builder: (context, _, _) {
             final current = _current;
+            // 直播/影视一条订阅都没有（首次安装/删光）：统一空首页
+            // 引导添加，不进直播/影视首页白屏或报错。设置页在前台
+            // 时也保持空首页：旧写法 covered 时 _shown 为空会现挂
+            // 一个直播首页在后台，其视频面/失败页 autofocus 会把
+            // 焦点从设置页抢走（TV 焦点框残留在旧按钮位置）。
+            // covered 且从未显示过首页（空首页进设置、刚添加第一个
+            // 订阅）同样不现挂直播/影视首页抢焦点，回首页再建。
+            if (!SubscriptionAddUtil.hasAnySubscription || (covered && _shown == null)) {
+              _shown = null;
+              _pendingSwitch = false;
+              return TvBackScope(
+                enabled: !covered,
+                child: NoSubscriptionPage(
+                  onAddSubscription: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: RouterKeys.setting),
+                        builder: (_) => const SettingPage(openSubscriptionManagement: true),
+                      ),
+                    );
+                  },
+                ),
+              );
+            }
             if (covered) {
               // 前台是设置/订阅页：保持原首页（直播暂停），切源只记待办。
               if (_shown != null && _shown != current) _pendingSwitch = true;
@@ -132,4 +159,3 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
-

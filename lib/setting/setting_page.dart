@@ -47,7 +47,11 @@ import '../provider/theme_provider.dart';
 /// 统一规范：图标全部 Material `*_outlined` 一套，放在同尺寸圆角底衬里；
 /// 行尾统一 chevron / 开关 / 当前值 + chevron。
 class SettingPage extends StatefulWidget {
-  const SettingPage({super.key});
+  /// 打开即定位订阅管理：双栏左栏选中「订阅管理」、右栏显示订阅页；
+  /// 单列在其上 push 订阅页，返回回到设置。无订阅空首页添加按钮用。
+  final bool openSubscriptionManagement;
+
+  const SettingPage({super.key, this.openSubscriptionManagement = false});
 
   @override
   State<SettingPage> createState() => _SettingPageState();
@@ -68,11 +72,11 @@ class _SettingPageState extends State<SettingPage> {
   /// 返回或再选分组切回分组内容。
   /// 各端双栏（横屏 / TV / 桌面 / 平板宽窗口）统一默认选中左栏
   /// 第一项「赞赏」，不落到第一个分组「外观」；竖屏单列不读此值。
-  _SidePage? _sidePage = _SidePage.donate;
+  late _SidePage? _sidePage = widget.openSubscriptionManagement ? _SidePage.subscription : _SidePage.donate;
 
   /// 当前内嵌页是否为进入设置时的默认选中（默认赞赏）：
   /// 决定 TV 初始 autofocus 落在赞赏项而非「外观」分组。
-  bool _sidePageIsDefault = true;
+  late bool _sidePageIsDefault = !widget.openSubscriptionManagement;
 
   /// 左栏初始 autofocus 只在进页首帧有效，之后立即关闭。
   /// 若常驻：选中订阅管理后 _sidePageIsDefault 变 false，「外观」
@@ -114,12 +118,60 @@ class _SettingPageState extends State<SettingPage> {
 
   FocusNode _navFocusNode(String key) => _navFocusNodes.putIfAbsent(key, () => FocusNode(debugLabel: 'setting-nav-$key'));
 
+  /// TV 显式落焦左栏初始项：autofocus 只在焦点域无焦点时生效，
+  /// 从首页按钮 push 进来时旧按钮仍持有焦点，autofocus 被忽略，
+  /// 飞移高亮残留在旧按钮位置。首帧主动 requestFocus；转场
+  /// 动画结束再兜底一次——转场期间后台首页重建/卸载可能把
+  /// 焦点抢走或让首帧落焦失效，只在焦点不在本页时才补，
+  /// 不打断用户已移动的焦点。
+  void _focusInitialNavItem({bool onlyIfFocusOutsidePage = false}) {
+    if (!mounted || !EnvUtil.isTV()) return;
+    final node = _navFocusNode(widget.openSubscriptionManagement ? 'side-subscription' : 'side-donate');
+    if (node.hasFocus) return;
+    if (onlyIfFocusOutsidePage) {
+      final primaryContext = FocusManager.instance.primaryFocus?.context;
+      var insidePage = false;
+      primaryContext?.visitAncestorElements((element) {
+        if (identical(element, context)) insidePage = true;
+        return !insidePage;
+      });
+      if (insidePage) return;
+    }
+    node.requestFocus();
+  }
+
+  Animation<double>? _routeAnimation;
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _focusInitialNavItem(onlyIfFocusOutsidePage: true);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animation = ModalRoute.of(context)?.animation;
+    if (!identical(animation, _routeAnimation)) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = animation;
+      _routeAnimation?.addStatusListener(_onRouteAnimationStatus);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _initialNavAutofocus) {
+      if (!mounted) return;
+      _focusInitialNavItem();
+      if (_initialNavAutofocus) {
         setState(() => _initialNavAutofocus = false);
+      }
+      // 单列无左栏：定位订阅管理即在其上 push 订阅页，返回回设置。
+      if (widget.openSubscriptionManagement) {
+        final size = MediaQuery.sizeOf(context);
+        final twoPane = EnvUtil.isTV() || size.width > size.height || size.width >= 840;
+        if (!twoPane) _openSubscriptionManagement(context);
       }
     });
   }
@@ -130,6 +182,7 @@ class _SettingPageState extends State<SettingPage> {
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
     _sideNavScrollController.dispose();
     for (final node in _navFocusNodes.values) {
       node.dispose();
@@ -327,7 +380,7 @@ class _SettingPageState extends State<SettingPage> {
     final uri = Uri.parse(res.toString());
     await navigator.push(
       MaterialPageRoute(
-        settings: const RouteSettings(name: RouterKeys.subScribe),
+        settings: const RouteSettings(name: RouterKeys.setting),
         builder: (ctx) => AdaptiveSubPage(child: SubScribePage(remoteIp: uri.host, isTV: false)),
       ),
     );
@@ -356,7 +409,7 @@ class _SettingPageState extends State<SettingPage> {
   void _openSubscriptionManagement(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        settings: const RouteSettings(name: RouterKeys.subScribe),
+        settings: const RouteSettings(name: RouterKeys.setting),
         builder: (_) => AdaptiveSubPage(child: SubScribePage(isTV: EnvUtil.isTV())),
       ),
     );
@@ -793,6 +846,7 @@ class _SettingPageState extends State<SettingPage> {
                   title: S.current.setSubscriptionManagement,
                   compact: compact,
                   selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.subscription,
+                  autofocus: focusable && _initialNavAutofocus && widget.openSubscriptionManagement,
                   onFocus: focusable ? () => _previewSide(_SidePage.subscription) : null,
                   focusNode: _navFocusNode('side-subscription'),
                   onSelect: () => _selectSidePage(_SidePage.subscription),
@@ -832,7 +886,7 @@ class _SettingPageState extends State<SettingPage> {
                         (_previewGroupIndex != null || _sidePage == null),
                     // TV/桌面初始焦点落第一个分组导航，不落返回按钮；
                     // 手机/平板触摸点选，不抢焦点、不做聚焦预览。
-                    autofocus: focusable && _initialNavAutofocus && !_sidePageIsDefault && i == 0,
+                    autofocus: focusable && _initialNavAutofocus && !_sidePageIsDefault && !widget.openSubscriptionManagement && i == 0,
                     compact: compact,
                     onFocus: focusable ? () => _previewGroup(i) : null,
                     focusNode: _navFocusNode('group-$i'),

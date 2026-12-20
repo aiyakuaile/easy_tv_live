@@ -61,6 +61,8 @@ class MessageLookup extends MessageLookupByLibrary {
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
     "actor": MessageLookupByLibrary.simpleMessage("演员"),
     "addDataSource": MessageLookupByLibrary.simpleMessage("添加订阅"),
+    "noSubscriptionTitle": MessageLookupByLibrary.simpleMessage("还没有订阅源"),
+    "noSubscriptionDesc": MessageLookupByLibrary.simpleMessage("本应用不提供任何直播源和影视插件，添加你自己的订阅源后即可开始观看。"),
     "addFiledHintText": MessageLookupByLibrary.simpleMessage("请输入或粘贴订阅链接"),
     "addNoHttpLink": MessageLookupByLibrary.simpleMessage("请输入 http/https 链接"),
     "addRepeat": MessageLookupByLibrary.simpleMessage("该订阅已添加"),

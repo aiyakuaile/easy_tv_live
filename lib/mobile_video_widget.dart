@@ -96,7 +96,25 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
               onSwitchSource: widget.onSwitchSource,
             ),
           ),
-          Flexible(child: widget.toastString == 'UNKNOWN' ? EmptyPage(onRefresh: widget.onChangeSubSource) : widget.drawChild),
+          Flexible(
+            child: widget.toastString == 'UNKNOWN'
+                ? EmptyPage(
+                    onRefresh: widget.onChangeSubSource,
+                    onOpenSubscriptionManagement: () async {
+                      widget.controller?.pause();
+                      await M3uUtil.openAddSource(context, openSubscriptionManagement: true);
+                      if (!mounted) return;
+                      // 返回时检查订阅是否变化，变了才重拉，没变恢复播放。
+                      final isChange = await M3uUtil.isChangeChannelLink();
+                      if (isChange) {
+                        widget.onChangeSubSource.call();
+                      } else {
+                        widget.controller?.play();
+                      }
+                    },
+                  )
+                : widget.drawChild,
+          ),
         ],
       ),
     );

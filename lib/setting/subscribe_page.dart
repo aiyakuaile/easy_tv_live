@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
@@ -64,6 +65,9 @@ class _SubScribePageState extends State<SubScribePage> {
 
   /// 剪贴板链接询问进行中（含确认后的订阅处理）：防切回前台时重复弹窗。
   bool _checkingClipboard = false;
+
+  /// 首次加载完成标记：未完成时列表为空不算无订阅，避免空状态闪现。
+  bool _loaded = false;
 
   @override
   void initState() {
@@ -179,6 +183,7 @@ class _SubScribePageState extends State<SubScribePage> {
     setState(() {
       _m3uList = res;
       _vodSubscriptions = PluginStore.loadSubscriptions();
+      _loaded = true;
     });
   }
 
@@ -260,18 +265,21 @@ class _SubScribePageState extends State<SubScribePage> {
               ],
             ),
           ),
-        Flexible(
-          // 扫码配置已统一到手机协助页，本页列表占满宽度；
-          // 横屏按可用宽度适配 1/2 列。
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final size = MediaQuery.sizeOf(context);
-              final landscape = size.width > size.height;
-              final columns = landscape ? _subscriptionColumns(constraints.maxWidth - (widget.embedded ? 0 : 32)) : 1;
-              return _buildSubscriptionList(columns: columns);
-            },
+        if (_loaded && _m3uList.isEmpty && _vodSubscriptions.isEmpty)
+          Expanded(child: _buildEmptyState())
+        else
+          Flexible(
+            // 扫码配置已统一到手机协助页，本页列表占满宽度；
+            // 横屏按可用宽度适配 1/2 列。
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final size = MediaQuery.sizeOf(context);
+                final landscape = size.width > size.height;
+                final columns = landscape ? _subscriptionColumns(constraints.maxWidth - (widget.embedded ? 0 : 32)) : 1;
+                return _buildSubscriptionList(columns: columns);
+              },
+            ),
           ),
-        ),
         if (!widget.isTV)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -279,6 +287,49 @@ class _SubScribePageState extends State<SubScribePage> {
           ),
         if (!widget.embedded) SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
       ],
+    );
+  }
+
+  /// 无订阅空状态：TV 直接显示手机协助二维码扫码添加，不用再点按钮；
+  /// 非 TV 显示提示文案 + 添加按钮引导。有订阅走原列表。
+  Widget _buildEmptyState() {
+    if (EnvUtil.isTV()) return const _TvSubscriptionQr();
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              S.current.noSubscriptionTitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600, height: 1.2),
+            ),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Text(
+                S.current.noSubscriptionDesc,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 14.5, height: 1.5),
+              ),
+            ),
+            const SizedBox(height: 24),
+            TextButton(
+              style: _buttonStyle().copyWith(
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.hovered)
+                      ? AppTheme.accent.withValues(alpha: 0.28)
+                      : AppTheme.accent.withValues(alpha: 0.16),
+                ),
+                padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 24, vertical: 12)),
+              ),
+              onPressed: _addM3uSource,
+              child: Text(S.current.setAddOnline),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -377,6 +428,7 @@ class _SubScribePageState extends State<SubScribePage> {
       onDelete: () async {
         _m3uList.removeAt(index);
         await M3uUtil.saveLocalData(_m3uList);
+        await SubscriptionAddUtil.reconcileActiveAfterDelete();
         await _getData();
       },
       onUse: () async {
@@ -507,12 +559,14 @@ class _SubScribePageState extends State<SubScribePage> {
                   focusRadius: 13,
                   onSelect: () async {
                     await PluginStore.removeSubscription(subscription.url);
+                    await SubscriptionAddUtil.reconcileActiveAfterDelete();
                     await _getData();
                   },
                   child: TextButton(
                     style: _buttonStyle(compact: compact),
                     onPressed: () async {
                       await PluginStore.removeSubscription(subscription.url);
+                      await SubscriptionAddUtil.reconcileActiveAfterDelete();
                       await _getData();
                     },
                     child: Text(S.current.delete),
@@ -716,14 +770,17 @@ class _SubScribePageState extends State<SubScribePage> {
         AppToast.show(S.current.addRepeat);
         return;
       }
+      // 第一个订阅（此前直播/影视都无订阅）自动设为使用中。
+      final isFirst = !SubscriptionAddUtil.hasAnySubscription;
       final sub = SubScribeModel(
         time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
         link: file.path,
-        selected: false,
+        selected: isFirst,
         local: true,
       );
       _m3uList.add(sub);
       await M3uUtil.saveLocalData(_m3uList);
+      if (isFirst) await PluginStore.activateLive();
       setState(() {
         Future.delayed(const Duration(milliseconds: 300), () {
           if (_scrollController.positions.isNotEmpty) {
@@ -904,5 +961,77 @@ class _SubScribePageState extends State<SubScribePage> {
     } finally {
       AppLoading.dismiss();
     }
+  }
+}
+
+/// TV 无订阅时直接显示的手机协助二维码：扫码打开推送页添加订阅，
+/// 添加成功后订阅列表刷新，本组件随空状态一并消失。
+/// 服务与手机协助页共用单例，acquire/release 配对。
+class _TvSubscriptionQr extends StatefulWidget {
+  const _TvSubscriptionQr();
+
+  @override
+  State<_TvSubscriptionQr> createState() => _TvSubscriptionQrState();
+}
+
+class _TvSubscriptionQrState extends State<_TvSubscriptionQr> {
+  String? _address;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final address = await PhoneAssistService.instance.acquire(context);
+      if (mounted) setState(() => _address = address);
+    });
+  }
+
+  @override
+  void dispose() {
+    PhoneAssistService.instance.release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              S.current.noSubscriptionTitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600, height: 1.2),
+            ),
+            const SizedBox(height: 18),
+            Container(
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+              padding: const EdgeInsets.all(16),
+              width: 220,
+              child: _address == null ? const SizedBox(height: 190) : PrettyQrView.data(data: '$_address/?tab=push'),
+            ),
+            const SizedBox(height: 16),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Text(
+                S.current.setPhoneAssistDesc,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 14, height: 1.55, color: Colors.white54),
+              ),
+            ),
+            if (_address != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                '$_address/?tab=push',
+                style: const TextStyle(fontSize: 13, color: Colors.white38),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }

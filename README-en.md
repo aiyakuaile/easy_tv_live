@@ -4,29 +4,30 @@
 [![简体中文](https://img.shields.io/badge/语言-简体中文-blueviolet?style=for-the-badge)](README.md)
 
 # EasyTV
-EasyTV is a lightweight IPTV player that supports all platforms and Android TV large screens. It is simple and easy to use. Welcome to download and experience!
+EasyTV is a lightweight IPTV player that supports all platforms and Android TV large screens. It is simple and easy to use. Welcome to download and experience! v3.0 adds video on demand, with live and VOD subscriptions managed together and auto-detected on add. Channels and videos come from subscriptions you add yourself.
 
 #### ⚠️Breaking Changes
-> Due to limitations of the development framework, starting from version v3.0, the Android platform only supports `Android 7.0` and above, the iOS platform only supports `iOS 15.6` and above, and the macOS platform only supports `macOS 11.0` and above. Please install version v2.9.9 for systems below these versions. Users on other platforms may try at their own risk.
+> Due to limitations of the development framework, starting from version v3.0, the Android platform only supports `Android 7.0` and above, the iOS platform only supports `iOS 15.6` and above, and the macOS platform only supports `macOS 12.0` and above. Please install version v2.9.9 for systems below these versions. Users on other platforms may try at their own risk.
 >
 > Due to changes in system compatibility in version v3.0, to avoid overwriting old versions and to distinguish them, v3.0 adopts a new product logo and can coexist with old versions.
 
-#### TV Sources
-> The built-in program sources of this application come from the [IPTV-ORG](https://github.com/iptv-org/iptv) project. Thanks to this project for its open source contribution and sharing.
-> The built-in sources will automatically sync from [IPTV-ORG](https://github.com/iptv-org/iptv) daily at 7:00 and 19:00. This application does not guarantee the accessibility of third-party subscription sources; it is recommended to add your own subscription sources.
+#### Disclaimer
+> This app is a TV / video player shell. All content comes from subscriptions you add yourself, and we are not responsible for the availability or content of third-party sources.
 
 #### Features
 - [x] IPTV player that supports all platforms
 - [x] Support for parsing .m3u files
 - [x] Support for parsing .txt files (added in v1.5.0)
 - [x] Support switching fonts and font sizes
-- [x] Support using Bing daily images as video backgrounds
 - [x] Automatically merge and group the same channels
 - [x] Support channel switching via number keys
 - [x] Support [Basic Authentication](https://github.com/aiyakuaile/easy_tv_live/blob/main/README-en.md#Basic-Authentication) for requesting subscription sources (new in v2.9.1)
 - [x] Support adding local files as subscription sources (new in v2.9.5)
 - [x] Remote Configuration Feature
 - [x] Support custom [User-Agent](https://github.com/aiyakuaile/easy_tv_live/blob/main/README-en.md#user-agent)（new in v2.9.7）
+- [x] Video on demand: plugin subscriptions, categories/search/favorites/history, episodes/speed/lines (new in v3.0)
+- [x] Phone assist: scan with your phone to push links, add subscriptions, remote config and search input on TV (new in v3.0)
+- [x] Theme colors and TV focus sounds (new in v3.0)
 
 #### TV Version Interaction
 
@@ -92,7 +93,7 @@ For example: https://aiyakuaile:a123456@baidu.com/easy_tv_live/live.m3u
 #### Fonts
 The fonts that support switching need to use the [easy_tv_font](https://github.com/aiyakuaile/easy_tv_font) project. If you want to add other fonts, please follow the instructions in this project.
 
-> For iOS, after downloading the ipa, you need to sign it for installation using tools.
+> iOS 15.6+ is supported. After downloading the ipa, you need to sign it for installation using tools.
 > If the added live source is an IPv6 address, please confirm that your current network can access IPv6 addresses normally.
 > [IPv6 Test Address](https://v6t.ipip.net/)
 

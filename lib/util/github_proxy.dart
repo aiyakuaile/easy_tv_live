@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../generated/l10n.dart';
-import 'log_util.dart';
 
 /// 数据代理模式：关闭（直连，默认）/ 手动（用户指定一条代理线路）。
 /// 不再有自动竞速：用户选了才用，不选就不用。
@@ -57,10 +56,7 @@ class ProxyProbeResult {
 /// raw.githubusercontent.com 地址进来，由这里按当前设置改写：
 /// - 关闭（默认）：原始地址直连，不走任何代理；
 /// - 手动：只走用户选的那一条代理线路，失败不自动换线。
-///
-/// 旧设置迁移：旧「自动」→ 关闭；旧手动保留所选线路；
-/// 更旧的整数设置（dataValueProxy：0 关闭 / 1 代理1 / 2 代理2）：
-/// 0、1 → 关闭（代理1 已下线），2 → 手动 ghp.keleyaa.com。
+
 class GithubProxy {
   GithubProxy._();
 
@@ -77,12 +73,11 @@ class GithubProxy {
 
   static const _modeKey = 'dataProxyMode';
   static const _manualRouteKey = 'dataProxyManualRoute';
-  static const _legacyKey = 'dataValueProxy';
 
   static DataProxyMode? _mode;
   static String? _manualRouteId;
 
-  /// 当前模式（首次读取时做旧设置迁移并落盘）。
+  /// 当前模式（无设置默认直连）。
   static DataProxyMode get mode {
     _ensureLoaded();
     return _mode!;
@@ -115,14 +110,6 @@ class GithubProxy {
     SpUtil.putString(_manualRouteKey, routeId);
   }
 
-  /// 旧版整数设置 → 新模式/线路（远程配置下发旧值时也走这里）。
-  static ({DataProxyMode mode, String? manualRouteId}) migrateLegacy(int legacy) {
-    return switch (legacy) {
-      2 => (mode: DataProxyMode.manual, manualRouteId: 'keleyaa'),
-      _ => (mode: DataProxyMode.direct, manualRouteId: null),
-    };
-  }
-
   static void _ensureLoaded() {
     if (_mode != null) return;
     final savedMode = SpUtil.getString(_modeKey, defValue: '') ?? '';
@@ -132,28 +119,9 @@ class GithubProxy {
       // 手动保留所选线路；线路已不存在时回落关闭，不擅自换一条代理。
       final route = routeById(_manualRouteId);
       _mode = (route != null && route.id != directRoute.id) ? DataProxyMode.manual : DataProxyMode.direct;
-      if (_mode == DataProxyMode.direct) SpUtil.putString(_modeKey, _mode!.name);
       return;
     }
-    if (savedMode == DataProxyMode.direct.name) {
-      _mode = DataProxyMode.direct;
-      return;
-    }
-    if (savedMode == 'auto') {
-      // 旧自动模式已去掉，迁移为关闭（直连）。
-      _mode = DataProxyMode.direct;
-      SpUtil.putString(_modeKey, _mode!.name);
-      LogUtil.v('数据代理旧自动模式迁移为关闭（直连）');
-      return;
-    }
-    // 无新设置：按更旧的整数值迁移（无旧值默认关闭）。
-    final legacy = SpUtil.getInt(_legacyKey, defValue: 0) ?? 0;
-    final migrated = migrateLegacy(legacy);
-    _mode = migrated.mode;
-    _manualRouteId ??= migrated.manualRouteId;
-    SpUtil.putString(_modeKey, _mode!.name);
-    if (_manualRouteId != null) SpUtil.putString(_manualRouteKey, _manualRouteId!);
-    LogUtil.v('数据代理旧设置 $legacy 迁移为 ${_mode!.name}${_manualRouteId != null ? '/$_manualRouteId' : ''}');
+    _mode = DataProxyMode.direct;
   }
 
   /// 剥掉已知代理前缀（含已下线的），还原原始 GitHub 地址；非 GitHub 地址原样返回。
