@@ -175,10 +175,22 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6.0.2
-      - uses: subosito/flutter-action@v2
+      # Flutter publishes no Linux arm64 SDK archive (releases_linux.json
+      # is x64-only), so flutter-action fails on the arm runner. Clone the
+      # SDK at the pinned tag there instead; x64 keeps the cached action.
+      - if: matrix.flutter_arch == 'x64'
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - if: matrix.flutter_arch == 'arm64'
+        name: Install Flutter from source (Linux arm64)
+        run: |
+          git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" \
+            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+          "$RUNNER_TEMP/flutter/bin/flutter" precache --linux
       - uses: actions/cache@v4
         with:
           path: ~/.pub-cache
