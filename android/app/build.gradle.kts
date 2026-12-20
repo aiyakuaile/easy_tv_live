@@ -35,6 +35,9 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_ALIAS_PASSWORD")
+                // vivo 等厂商安装器认 v1 签名，缺了报"缺乏开发者证书"
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
