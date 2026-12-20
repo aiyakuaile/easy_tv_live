@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 
 import 'dart:io';
 
@@ -36,11 +37,16 @@ class CheckVersionUtil {
     return 0;
   }
 
+  /// 按设备架构选包：x86_64 用 -x86_64 后缀包，其余（arm64）用无后缀包。
+  static String apkUrl(String version) {
+    final suffix = Abi.current() == Abi.androidX64 ? '-x86_64' : '';
+    return '${EnvUtil.sourceDownloadHost()}/$version/easyTV-$version$suffix.apk';
+  }
+
   static Future<String?> checkVersionAndAutoUpdate() async {
     final latestVersionEntity = await checkRelease(false, false);
     if (latestVersionEntity != null) {
-      final url = '${EnvUtil.sourceDownloadHost()}/${latestVersionEntity.latestVersion}/easyTV-${latestVersionEntity.latestVersion}.apk';
-      return url;
+      return apkUrl(latestVersionEntity.latestVersion!);
     }
     return null;
   }
@@ -139,8 +145,7 @@ class CheckVersionUtil {
                   ),
                 ),
                 UpdateDownloadBtn(
-                  apkUrl:
-                      '${EnvUtil.sourceDownloadHost()}/${latestVersionEntity!.latestVersion}/easyTV-${latestVersionEntity!.latestVersion}.apk',
+                  apkUrl: apkUrl(latestVersionEntity!.latestVersion!),
                 ),
                 const SizedBox(height: 30),
               ],
