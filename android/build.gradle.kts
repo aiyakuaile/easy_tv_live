@@ -1,13 +1,15 @@
 allprojects {
     repositories {
-        // 通用镜像放前面；flutter-io.cn 只托管 Flutter 引擎产物，绝大多数依赖在这里是 404，
-        // 放最后避免每个依赖都先白等一次 HEAD 超时
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
-        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+        if (System.getenv("CI") == null) {
+            // 本地走镜像加速；CI 在国外走官方源，镜像反而超时
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+            maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
+        }
         google()
         mavenCentral()
-        maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
+        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
     }
 }
 

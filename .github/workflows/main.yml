@@ -4,313 +4,266 @@ on:
   push:
     tags:
       - '*'
-  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.50.3'
 
 jobs:
-  build_android_ios_macos:
-    runs-on: macos-latest
+  build_android:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: actions/setup-java@v5.2.0
         with:
           distribution: 'zulu'
           java-version: '17'
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
-
-      - run: flutter pub get
-
-      # Build macOS
-      - name: Build macOS
-        run: |
-          flutter build macos --release
-          cd build/macos/Build/Products/Release
-          zip -r easyTV-${{ github.ref_name }}-macos.zip *.app
-
-      # Build iOS
-      - name: Build iOS
-        run: |
-          flutter build ios --release --no-codesign
-          cd build/ios/iphoneos
-          mkdir Payload
-          mv Runner.app Payload/
-          zip -r easyTV-${{ github.ref_name }}.ipa Payload
-
-
-      - name: Upload ios-macos artifact
-        uses: actions/upload-artifact@v7.0.0
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: actions/cache@v4
         with:
-          name: ios-macos-artifact
-          path: |
-            build/ios/iphoneos/easyTV-${{ github.ref_name }}.ipa
-            build/macos/Build/Products/Release/easyTV-${{ github.ref_name }}-macos.zip
-
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
+      - run: flutter pub get
       - name: Decode keystore
-        run: |
-          echo "${{ secrets.KEYSTORE_FILE }}" | base64 --decode > keystore.jks
-
-      # Build Android（单包：手机+电视运行时自动识别，不再分开打包）
+        run: echo "${{ secrets.KEYSTORE_FILE }}" | base64 --decode > keystore.jks
       - name: Build Android APK
         run: flutter build apk --split-per-abi --release
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_ALIAS_PASSWORD: ${{ secrets.KEY_ALIAS_PASSWORD }}
-
-      - name: Rename Android APK
+      - name: Rename APKs
         run: |
-          mv build/app/outputs/apk/release/app-arm64-v8a-release.apk build/app/outputs/flutter-apk/easyTV-${{ github.ref_name }}.apk
-          mv build/app/outputs/apk/release/app-armeabi-v7a-release.apk build/app/outputs/flutter-apk/easyTV-${{ github.ref_name }}-arm32.apk
-          mv build/app/outputs/apk/release/app-x86_64-release.apk build/app/outputs/flutter-apk/easyTV-${{ github.ref_name }}-x86_64.apk
-
-      - name: Upload android artifact
-        uses: actions/upload-artifact@v7.0.0
+          mkdir -p dist
+          cp build/app/outputs/apk/release/app-arm64-v8a-release.apk "dist/easyTV-${{ github.ref_name }}.apk"
+          cp build/app/outputs/apk/release/app-armeabi-v7a-release.apk "dist/easyTV-${{ github.ref_name }}-arm32.apk"
+          cp build/app/outputs/apk/release/app-x86_64-release.apk "dist/easyTV-${{ github.ref_name }}-x86_64.apk"
+      - uses: actions/upload-artifact@v7.0.0
         with:
-          name: android-artifact
-          path: |
-            build/app/outputs/flutter-apk/easyTV-${{ github.ref_name }}.apk
-            build/app/outputs/flutter-apk/easyTV-${{ github.ref_name }}-arm32.apk
-            build/app/outputs/flutter-apk/easyTV-${{ github.ref_name }}-x86_64.apk
+          name: android
+          path: dist/*
 
-  build_linux:
-    if: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  build_apple:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6.0.2
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-
-      - name: Cache dependencies
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
-          path: |
-            ~/.pub-cache
-          key: ${{ runner.os }}-x64-deps-${{ hashFiles('**/pubspec.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-x64-deps-
-
-      - run: |
-          sudo apt-get update -y
-          sudo apt-get install -y cmake ninja-build libgtk-3-dev libasound2-dev libx11-dev libxi-dev
-          sudo apt-get install -y pkg-config libblkid-dev liblzma-dev
-
-      - run: flutter config --enable-linux-desktop
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
       - run: flutter pub get
-
-      - name: Build Linux x64
+      - name: Build macOS (Universal) DMG
         run: |
-          flutter build linux --release
-
-      - name: Create Linux packages
+          set -euo pipefail
+          flutter build macos --release
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          echo "app: $APP"
+          lipo -archs "$APP/Contents/MacOS/"* || true
+          mkdir -p dist dmg-staging
+          cp -R "$APP" dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create -volname "EasyTV" -srcfolder dmg-staging -ov -format UDZO \
+            "dist/easyTV-${{ github.ref_name }}-macos.dmg"
+      - name: Build iOS IPA (unsigned)
         run: |
-          # 准备打包目录
-          mkdir -p packages
-          cd build/linux/x64/release/bundle
-          
-          # 创建传统tar.gz包
-          tar -czf ../../../../../packages/easyTV-${{ github.ref_name }}-linux-x64.tar.gz .
-          
-          # 准备deb包目录结构
-          cd ../../../../../
-          mkdir -p deb-package/DEBIAN
-          mkdir -p deb-package/usr/bin
-          mkdir -p deb-package/usr/share/applications
-          mkdir -p deb-package/usr/share/icons/hicolor/256x256/apps
-          mkdir -p deb-package/usr/share/doc/easytv-live
-          
-          # 复制应用文件
-          cp -r build/linux/x64/release/bundle/* deb-package/usr/bin/
-          
-          # 创建desktop文件
-          cat > deb-package/usr/share/applications/easytv-live.desktop << EOF
-          [Desktop Entry]
-          Version=1.0
-          Type=Application
-          Name=Easy TV Live
-          Comment=Easy TV Live Application
-          Exec=/usr/bin/easy_tv_live
-          Icon=easytv-live
-          Terminal=false
-          Categories=AudioVideo;Video;Player;
-          StartupNotify=true
-          EOF
-          
-          # 创建DEBIAN控制文件
-          cat > deb-package/DEBIAN/control << EOF
-          Package: easytv-live
-          Version: ${{ github.ref_name }}
-          Section: video
-          Priority: optional
-          Architecture: amd64
-          Depends: libgtk-3-0, libasound2
-          Maintainer: Easy TV Live Team
-          Description: Easy TV Live Application
-           A modern TV live streaming application built with Flutter.
-          EOF
-          
-          # 创建postinst脚本
-          cat > deb-package/DEBIAN/postinst << EOF
-          #!/bin/bash
-          chmod +x /usr/bin/easy_tv_live
-          update-desktop-database
-          EOF
-          chmod 755 deb-package/DEBIAN/postinst
-          
-          # 构建deb包
-          dpkg-deb --build deb-package packages/easyTV-${{ github.ref_name }}-linux-amd64.deb
-          
-          # 准备rpm包目录结构
-          mkdir -p rpm-package/SPECS
-          mkdir -p rpm-package/BUILD
-          mkdir -p rpm-package/RPMS
-          mkdir -p rpm-package/SOURCES
-          mkdir -p rpm-package/BUILDROOT/easytv-live-${{ github.ref_name }}-1.x86_64/usr/bin
-          mkdir -p rpm-package/BUILDROOT/easytv-live-${{ github.ref_name }}-1.x86_64/usr/share/applications
-          
-          # 复制文件到rpm构建目录
-          cp -r build/linux/x64/release/bundle/* rpm-package/BUILDROOT/easytv-live-${{ github.ref_name }}-1.x86_64/usr/bin/
-          cp deb-package/usr/share/applications/easytv-live.desktop rpm-package/BUILDROOT/easytv-live-${{ github.ref_name }}-1.x86_64/usr/share/applications/
-          
-          # 创建rpm spec文件
-          cat > rpm-package/SPECS/easytv-live.spec << EOF
-          Name: easytv-live
-          Version: ${{ github.ref_name }}
-          Release: 1
-          Summary: Easy TV Live Application
-          License: MIT
-          Group: Applications/Multimedia
-          BuildArch: x86_64
-          Requires: gtk3, alsa-lib
-          
-          %description
-          A modern TV live streaming application built with Flutter.
-          
-          %files
-          /usr/bin/*
-          /usr/share/applications/easytv-live.desktop
-          
-          %post
-          chmod +x /usr/bin/easy_tv_live
-          update-desktop-database
-          
-          %changelog
-          * $(date +'%a %b %d %Y') Easy TV Live Team - ${{ github.ref_name }}-1
-          - Release ${{ github.ref_name }}
-          EOF
-          
-          # 安装rpm-build工具
-          sudo apt-get update
-          sudo apt-get install -y rpm
-          
-          # 构建rpm包
-          rpmbuild --define "_topdir $(pwd)/rpm-package" -bb rpm-package/SPECS/easytv-live.spec
-          cp rpm-package/RPMS/x86_64/*.rpm packages/easyTV-${{ github.ref_name }}-linux-x86_64.rpm
-          
-          # 创建AppImage
-          mkdir -p AppDir/usr/bin
-          mkdir -p AppDir/usr/share/applications
-          mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
-          
-          # 复制应用文件
-          cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
-          cp deb-package/usr/share/applications/easytv-live.desktop AppDir/usr/share/applications/
-          # AppImage需要在根目录有desktop文件
-          cp deb-package/usr/share/applications/easytv-live.desktop AppDir/
-          
-          # 复制图标文件
-          if [ -f "assets/images/logo.png" ]; then
-            cp assets/images/logo.png AppDir/easytv-live.png
-          else
-            echo "Warning: logo.png not found in assets/images/"
-          fi
-          
-          # 创建AppRun脚本
-          cat > AppDir/AppRun << 'EOF'
-          #!/bin/bash
-          HERE="$(dirname "$(readlink -f "${0}")")"
-          export LD_LIBRARY_PATH="${HERE}/usr/bin/lib:${LD_LIBRARY_PATH}"
-          exec "${HERE}/usr/bin/easy_tv_live" "$@"
-          EOF
-          chmod +x AppDir/AppRun
-          
-          # 安装FUSE并下载appimagetool
-          sudo apt-get install -y fuse libfuse2
-          wget -O appimagetool https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool
-          
-          # 尝试使用FUSE运行，如果失败则使用提取模式
-          ./appimagetool AppDir packages/easyTV-${{ github.ref_name }}-linux-x86_64.AppImage || \
-          ./appimagetool --appimage-extract-and-run AppDir packages/easyTV-${{ github.ref_name }}-linux-x86_64.AppImage
-
-      - name: Upload linux-x64 artifact
-        uses: actions/upload-artifact@v7.0.0
+          set -euo pipefail
+          flutter build ios --release --no-codesign
+          mkdir -p dist Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr "dist/easyTV-${{ github.ref_name }}.ipa" Payload
+      - uses: actions/upload-artifact@v7.0.0
         with:
-          name: linux-x64-artifact
-          path: |
-            packages/easyTV-${{ github.ref_name }}-linux-x64.tar.gz
-            packages/easyTV-${{ github.ref_name }}-linux-amd64.deb
-            packages/easyTV-${{ github.ref_name }}-linux-x86_64.rpm
-            packages/easyTV-${{ github.ref_name }}-linux-x86_64.AppImage
+          name: apple
+          path: dist/*
 
   build_windows:
-    if: true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~\.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
       - name: Build Windows
+        shell: pwsh
         run: |
           flutter build windows --release
-          cp windows/system32/* build/windows/x64/runner/Release/
-          ls -l build/windows/x64/runner/Release
-          cd build/windows/x64/runner/Release
-          7z a easyTV-${{ github.ref_name }}-windows.zip *
-
-      - name: Upload windows artifact
-        uses: actions/upload-artifact@v7.0.0
+          Copy-Item windows\system32\* build\windows\x64\runner\Release\ -Force
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          @"
+          [Setup]
+          AppName=EasyTV
+          AppVersion=$version
+          DefaultDirName={autopf}\EasyTV
+          DefaultGroupName=EasyTV
+          OutputDir=$PWD\dist
+          OutputBaseFilename=easyTV-$version-windows-setup
+          Compression=lzma2
+          SolidCompression=yes
+          ArchitecturesInstallIn64BitMode=x64compatible
+          DisableProgramGroupPage=yes
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+          [Files]
+          Source: "$PWD\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+          [Icons]
+          Name: "{group}\EasyTV"; Filename: "{app}\easy_tv_live.exe"
+          Name: "{autodesktop}\EasyTV"; Filename: "{app}\easy_tv_live.exe"; Tasks: desktopicon
+          [Run]
+          Filename: "{app}\easy_tv_live.exe"; Description: "Launch EasyTV"; Flags: nowait postinstall skipifsilent
+          "@ | Set-Content -Encoding UTF8 installer.iss
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer.iss
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v7.0.0
         with:
-          name: windows-artifact
-          path: |
-            build/windows/x64/runner/Release/easyTV-${{ github.ref_name }}-windows.zip
+          name: windows
+          path: dist/*
+
+  build_linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
+      - name: Install build deps
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y cmake ninja-build clang pkg-config \
+            libgtk-3-dev libasound2-dev libx11-dev libxi-dev \
+            libblkid-dev liblzma-dev rpm fuse libfuse2
+      - run: flutter config --enable-linux-desktop
+      - run: flutter pub get
+      - name: Build Linux
+        run: flutter build linux --release
+      - name: Package tar.gz
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf "dist/easyTV-${{ github.ref_name }}-linux-x64.tar.gz" \
+            -C build/linux/x64/release/bundle .
+      - name: Package deb
+        run: |
+          set -euo pipefail
+          V="${{ github.ref_name }}"
+          mkdir -p deb/DEBIAN deb/usr/lib/easytv-live deb/usr/bin \
+            deb/usr/share/applications deb/usr/share/icons/hicolor/256x256/apps
+          cp -r build/linux/x64/release/bundle/. deb/usr/lib/easytv-live/
+          ln -s /usr/lib/easytv-live/easy_tv_live deb/usr/bin/easy_tv_live
+          cp assets/images/logo.png deb/usr/share/icons/hicolor/256x256/apps/easytv-live.png
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=EasyTV' \
+            'Exec=easy_tv_live' 'Icon=easytv-live' 'Terminal=false' \
+            'Categories=AudioVideo;Video;Player;' \
+            > deb/usr/share/applications/easytv-live.desktop
+          printf '%s\n' 'Package: easytv-live' "Version: $V" 'Section: video' \
+            'Priority: optional' 'Architecture: amd64' \
+            'Depends: libgtk-3-0, libasound2t64 | libasound2' \
+            'Maintainer: Easy TV Live Team' \
+            'Description: Easy TV Live Application' \
+            > deb/DEBIAN/control
+          dpkg-deb --build --root-owner-group deb "dist/easyTV-$V-linux-amd64.deb"
+      - name: Package rpm
+        run: |
+          set -euo pipefail
+          V="${{ github.ref_name }}"
+          TOP="$PWD/rpmbuild"
+          mkdir -p "$TOP"/{SPECS,BUILD,RPMS,SOURCES,BUILDROOT}
+          ROOT="$TOP/BUILDROOT/easytv-live-$V-1.x86_64"
+          mkdir -p "$ROOT/usr/lib/easytv-live" "$ROOT/usr/bin" \
+            "$ROOT/usr/share/applications" "$ROOT/usr/share/icons/hicolor/256x256/apps"
+          cp -r build/linux/x64/release/bundle/. "$ROOT/usr/lib/easytv-live/"
+          ln -s /usr/lib/easytv-live/easy_tv_live "$ROOT/usr/bin/easy_tv_live"
+          cp deb/usr/share/applications/easytv-live.desktop "$ROOT/usr/share/applications/"
+          cp assets/images/logo.png "$ROOT/usr/share/icons/hicolor/256x256/apps/easytv-live.png"
+          cat > "$TOP/SPECS/easytv-live.spec" <<SPEC
+          Name: easytv-live
+          Version: $V
+          Release: 1
+          Summary: Easy TV Live Application
+          License: MIT
+          BuildArch: x86_64
+          Requires: gtk3, alsa-lib
+          %description
+          Easy TV Live Application
+          %files
+          /usr/bin/easy_tv_live
+          /usr/lib/easytv-live/
+          /usr/share/applications/easytv-live.desktop
+          /usr/share/icons/hicolor/256x256/apps/easytv-live.png
+          %changelog
+          * $(date +'%a %b %d %Y') Easy TV Live Team - $V-1
+          - Release $V
+          SPEC
+          rpmbuild --define "_topdir $TOP" --buildroot "$ROOT" -bb "$TOP/SPECS/easytv-live.spec"
+          cp "$TOP"/RPMS/x86_64/*.rpm "dist/easyTV-$V-linux-x86_64.rpm"
+      - name: Package AppImage
+        run: |
+          set -euo pipefail
+          V="${{ github.ref_name }}"
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications
+          cp -r build/linux/x64/release/bundle/. AppDir/usr/bin/
+          cp deb/usr/share/applications/easytv-live.desktop AppDir/
+          cp deb/usr/share/applications/easytv-live.desktop AppDir/usr/share/applications/
+          cp assets/images/logo.png AppDir/easytv-live.png
+          printf '%s\n' '#!/bin/bash' \
+            'HERE="$(dirname "$(readlink -f "${0}")")"' \
+            'export LD_LIBRARY_PATH="${HERE}/usr/bin/lib:${LD_LIBRARY_PATH}"' \
+            'exec "${HERE}/usr/bin/easy_tv_live" "$@"' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          wget -q -O appimagetool \
+            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run \
+            AppDir "dist/easyTV-$V-linux-x86_64.AppImage"
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: linux
+          path: dist/*
 
   create_release:
-    needs: [ build_linux, build_windows, build_android_ios_macos ]
+    needs: [build_android, build_apple, build_windows, build_linux]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6.0.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Download artifact artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
-      - name: display Release dir
-        run: |
-          realpath release  
-          ls -l release
-          pwd
-
-      - name: Upload artifacts to Release
-        uses: softprops/action-gh-release@v2
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: ls -lh release
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          release_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
           draft: true
-          prerelease: false
-          files: |
-            ./release/**/easyTV-${{ github.ref_name }}*
+          files: release/easyTV-${{ github.ref_name }}*
