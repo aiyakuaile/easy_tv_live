@@ -258,6 +258,14 @@ jobs:
     needs: [build_android, build_apple, build_windows, build_linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Generate release notes
+        run: |
+          python3 - <<'EOF'
+          import json
+          log = json.load(open('versions_v3.json'))['update_log']
+          open('release_notes.md','w').write('\n'.join(log) + '\n')
+          EOF
       - uses: actions/download-artifact@v4
         with:
           path: release
@@ -268,4 +276,6 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           draft: true
+          body_path: release_notes.md
+          generate_release_notes: true
           files: release/easyTV-${{ github.ref_name }}*
