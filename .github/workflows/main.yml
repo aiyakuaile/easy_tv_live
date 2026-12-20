@@ -131,7 +131,7 @@ jobs:
           [Setup]
           AppName=EasyTV
           AppVersion=$version
-          DefaultDirName={autopf}\EasyTV
+          DefaultDirName={localappdata}\Programs\EasyTV
           DefaultGroupName=EasyTV
           OutputDir=$PWD\dist
           OutputBaseFilename=easyTV-$version-windows-setup
@@ -139,6 +139,7 @@ jobs:
           SolidCompression=yes
           ArchitecturesInstallIn64BitMode=x64compatible
           DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
           [Files]
