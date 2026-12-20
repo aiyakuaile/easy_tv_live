@@ -1,165 +1,52 @@
-import 'package:easy_tv_live/util/env_util.dart';
-import 'package:easy_tv_live/util/http_util.dart';
-import 'package:flutter/material.dart';
-import 'dart:async';
+import 'package:easy_tv_live/setting/reward_page.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../generated/l10n.dart';
+import '../setting/setting_pane_style.dart';
+
+/// TV 赞赏页：左边赞赏码图片，右边赞赏名单自动滚动，
+/// 底部上下按钮可遥控聚焦手动滚动，停手 3 秒后恢复自动滚动。
 class TvAppreciatePage extends StatefulWidget {
-  const TvAppreciatePage({super.key});
+  /// 内嵌在横屏设置右栏时为 true：不用竖屏标题栏，
+  /// 只出分组页同款小标题头 + 平铺内容。
+  final bool embedded;
+  const TvAppreciatePage({super.key, this.embedded = false});
 
   @override
   State<TvAppreciatePage> createState() => _TvAppreciatePageState();
 }
 
 class _TvAppreciatePageState extends State<TvAppreciatePage> {
-  String rewardText = '';
-  final _scrollController = ScrollController();
-  Timer? _autoScrollTimer;
-  Timer? _resumeScrollTimer;
-  bool _isUserScrolling = false;
+  String rewardText = RewardTextCache.cached ?? '';
 
   @override
   void initState() {
     _loadReward();
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        _startAutoScroll();
-      }
-    });
     super.initState();
   }
 
-  @override
-  void dispose() {
-    _autoScrollTimer?.cancel();
-    _resumeScrollTimer?.cancel();
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  _loadReward() async {
-    final res =
-        await HttpUtil().getRequest(EnvUtil.rewardLink(), isShowLoading: false);
-    if (mounted && res != null && res != '') {
-      setState(() {
-        rewardText = res.toString();
-      });
+  Future<void> _loadReward() async {
+    final text = await RewardTextCache.load();
+    if (mounted && text != null && text != rewardText) {
+      setState(() => rewardText = text);
     }
-  }
-
-  void _startAutoScroll() {
-    _autoScrollTimer?.cancel();
-    const scrollDuration = Duration(milliseconds: 50);
-    const scrollAmount = 1.0;
-
-    _autoScrollTimer = Timer.periodic(scrollDuration, (timer) {
-      if (!mounted || rewardText.isEmpty || _isUserScrolling) return;
-
-      if (_scrollController.hasClients) {
-        final maxScroll = _scrollController.position.maxScrollExtent;
-        final currentScroll = _scrollController.offset;
-
-        if (currentScroll >= maxScroll) {
-          _autoScrollTimer?.cancel();
-          _scrollController.jumpTo(0);
-          Future.delayed(const Duration(seconds: 3), () {
-            if (mounted && !_isUserScrolling) {
-              _startAutoScroll();
-            }
-          });
-        } else {
-          _scrollController.jumpTo(currentScroll + scrollAmount);
-        }
-      }
-    });
-  }
-
-  void _handleManualScroll() {
-    _isUserScrolling = true;
-    _autoScrollTimer?.cancel();
-
-    // 取消之前的恢复定时器（如果存在）
-    _resumeScrollTimer?.cancel();
-
-    // 设置新的恢复定时器
-    _resumeScrollTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) {
-        setState(() {
-          _isUserScrolling = false;
-          _startAutoScroll();
-        });
-      }
-    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF1E2022),
-      appBar: AppBar(
-        leading: const SizedBox.shrink(),
-        title: const Text('使用微信扫一扫，为我打赏！'),
-        backgroundColor: const Color(0xFF1E2022),
-      ),
-      body: Row(
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Image.asset('assets/images/appreciate.png'),
-          Expanded(
-            child: Container(
-              color: Theme.of(context).cardColor,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10.0),
-                  const Text(
-                    '💝 赞赏榜 💝',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                  ),
-                  const Divider(),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      controller: _scrollController,
-                      child: Text(
-                        rewardText,
-                        style: const TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: IconButton(
-                          onPressed: () {
-                            _handleManualScroll();
-                            _scrollController.animateTo(
-                              _scrollController.offset - 100,
-                              duration: const Duration(milliseconds: 300),
-                              curve: Curves.linear,
-                            );
-                          },
-                          icon: const Icon(Icons.keyboard_arrow_up),
-                        ),
-                      ),
-                      Expanded(
-                        child: IconButton(
-                          onPressed: () {
-                            _handleManualScroll();
-                            _scrollController.animateTo(
-                              _scrollController.offset + 100,
-                              duration: const Duration(milliseconds: 300),
-                              curve: Curves.linear,
-                            );
-                          },
-                          icon: const Icon(Icons.keyboard_arrow_down),
-                        ),
-                      ),
-                    ],
-                  )
-                ],
-              ),
-            ),
-          )
+          SettingPaneHeader(title: S.current.setDonateList),
+          Expanded(child: RewardLandscapeView(rewardText: rewardText, embedded: true)),
         ],
-      ),
+      );
+    }
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(leading: const SizedBox.shrink(), title: Text(S.current.wechatRewardTitle), backgroundColor: Colors.black),
+      body: RewardLandscapeView(rewardText: rewardText),
     );
   }
 }

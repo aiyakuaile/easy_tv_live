@@ -1,22 +1,27 @@
 {
   "appName": "极简TV",
-  "loading": "正在加载",
-  "lineToast": "线路{line}播放: {channel}",
+  "loading": "正在加载…",
+  "lineToast": "线路 {line} 播放：{channel}",
   "@lineToast": {
     "placeholders": {
       "line": {},
       "channel": {}
     }
   },
-  "playError": "{channel}：无法播放，请更换其它频道",
-  "switchLine": "切换线路{line} ...",
+  "playError": "{channel} 无法播放，请切换其他频道",
+  "@playError": {
+    "placeholders": {
+      "channel": {}
+    }
+  },
+  "switchLine": "正在切换到线路 {line}…",
   "@switchLine": {
     "placeholders": {
       "line": {}
     }
   },
-  "playReconnect": "出错了，尝试重新连接...",
-  "lineIndex": "线路{index}",
+  "playReconnect": "播放出错，正在重新连接…",
+  "lineIndex": "线路 {index}",
   "@lineIndex": {
     "placeholders": {
       "index": {}
@@ -24,14 +29,15 @@
   },
   "tipChannelList": "频道列表",
   "tipChangeLine": "切换线路",
-  "portrait": "竖屏模式",
-  "landscape": "横屏模式",
-  "fullScreen": "全屏切换",
+  "selectLine": "选择线路",
+  "nowPlaying": "正在播放",
+  "portrait": "竖屏",
+  "landscape": "横屏",
+  "fullScreen": "全屏",
   "settings": "设置",
   "homePage": "主页",
-  "releaseHistory": "发布历史",
   "checkUpdate": "检查更新",
-  "newVersion": "新版本v{version}",
+  "newVersion": "新版本 v{version}",
   "@newVersion": {
     "placeholders": {
       "version": {}
@@ -41,48 +47,471 @@
   "latestVersion": "已是最新版本",
   "findNewVersion": "发现新版本",
   "updateContent": "更新内容",
-  "dialogTitle": "温馨提示",
-  "dataSourceContent": "确定添加此数据源吗？",
+  "dialogTitle": "提示",
+  "dataSourceContent": "确定添加此订阅吗？",
   "dialogCancel": "取消",
   "dialogConfirm": "确定",
-  "subscribe": "IPTV订阅",
+  "subscribe": "订阅",
   "createTime": "创建时间",
+  "updateTime": "更新时间",
   "dialogDeleteContent": "确定删除此订阅吗？",
   "delete": "删除",
   "setDefault": "设为默认",
   "inUse": "使用中",
-  "tvParseParma": "参数错误",
   "tvParseSuccess": "推送成功",
-  "tvParsePushError": "请推送正确的链接",
-  "tvScanTip": "扫码添加订阅源",
-  "pushAddress": "推送地址：{address}",
-  "@pushAddress": {
-    "placeholders": {
-      "address": {}
-    }
-  },
-  "tvPushContent": "注意：必须在同一WIFI网络环境下\n1、使用极简TV手机版扫码可快速完成数据添加和双向同步\n2、使用其他App扫码，在扫码结果页，输入新的订阅源，点击页面中的推送即可添加成功",
-  "pasterContent": "复制订阅源后，回到此页面可自动添加订阅源",
-  "addDataSource": "添加订阅源",
-  "addFiledHintText": "请输入或粘贴.m3u或.txt格式的订阅源链接",
-  "addRepeat": "已添加过此订阅源",
-  "addNoHttpLink": "请输入http/https链接",
+  "tvParsePushError": "请推送有效的订阅链接",
+  "pasterContent": "复制订阅链接后回到此页，可自动添加",
+  "addDataSource": "添加订阅",
+  "noSubscriptionTitle": "还没有订阅源",
+  "noSubscriptionDesc": "本应用不提供任何直播源和影视插件，添加你自己的订阅源后即可开始观看。",
+  "addFiledHintText": "请输入或粘贴订阅链接",
+  "addRepeat": "该订阅已添加",
+  "addNoHttpLink": "请输入 http/https 链接",
   "netTimeOut": "连接超时",
   "netSendTimeout": "请求超时",
   "netReceiveTimeout": "响应超时",
-  "netBadResponse": "响应异常{code}",
-  "@netBadResponse": {
-    "placeholders": {
-      "code": {}
-    }
-  },
-  "netCancel": "请求取消",
-  "parseError": "解析数据源出错",
+  "netCancel": "请求已取消",
+  "parseError": "订阅内容解析失败",
   "defaultText": "默认",
-  "getDefaultError": "获取默认数据源失败",
+  "getDefaultError": "获取默认订阅失败",
   "okRefresh": "【OK键】刷新",
   "refresh": "刷新",
-  "noEPG": "暂无节目信息",
   "noFile": "文件不存在",
-  "edit": "编辑"
+  "editLinkBase": "链接主体",
+  "edit": "编辑",
+  "vodBack": "返回",
+  "vodRetry": "重试",
+  "vodFavorited": "已收藏",
+  "vodFavorite": "收藏",
+  "vodUnfavorite": "取消收藏",
+  "vodFavoriteRemoved": "已取消收藏",
+  "vodNoPlayableEpisodes": "暂无可播放的集数",
+  "vodPlayNow": "立即播放",
+  "vodEpisodes": "选集",
+  "vodSearch": "搜索",
+  "vodSpeed": "倍速",
+  "vodDurationMinutes": "{minutes} 分钟",
+  "@vodDurationMinutes": {
+    "placeholders": {
+      "minutes": {}
+    }
+  },
+  "vodContinuePlayingEpisode": "继续播放 {name}",
+  "@vodContinuePlayingEpisode": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "vodPlaybackLine": "播放线路",
+  "vodMyFavorites": "我的收藏",
+  "vodSourceLoadFailed": "源加载失败",
+  "vodCategories": "分类",
+  "vodViewDetails": "查看详情",
+  "vodNoContent": "暂无内容",
+  "vodClear": "清空",
+  "vodLine": "线路",
+  "vodNextEpisode": "下一集",
+  "vodDetailLoadFailed": "详情加载失败",
+  "vodScore": "{score}分",
+  "@vodScore": {
+    "placeholders": {
+      "score": {}
+    }
+  },
+  "vodContinuePlayingAt": "继续播放 · {time}",
+  "@vodContinuePlayingAt": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "vodContinuePlayingEpisodeAt": "继续播放 {name} · {time}",
+  "@vodContinuePlayingEpisodeAt": {
+    "placeholders": {
+      "name": {},
+      "time": {}
+    }
+  },
+  "vodSynopsis": "简介",
+  "vodCollapse": "收起",
+  "vodExpandAll": "展开全部",
+  "vodCastAndCrew": "演职人员",
+  "vodLocateCurrentEpisode": "定位当前集",
+  "vodDescending": "倒序",
+  "vodAscending": "正序",
+  "vodRelatedRecommendations": "相关推荐",
+  "vodSpecials": "特别篇",
+  "vodSeason": "第 {season} 季",
+  "@vodSeason": {
+    "placeholders": {
+      "season": {}
+    }
+  },
+  "vodLoadingDetails": "详情加载中",
+  "vodSourceLoadFailedWithError": "源加载失败：{error}",
+  "@vodSourceLoadFailedWithError": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "vodNoEnabledSources": "这个订阅里没有开启的源\n到订阅页的源设置里开启，或打开成人内容开关",
+  "vodOpenSettings": "打开设置",
+  "vodHome": "首页",
+  "vodLive": "直播",
+  "vodNoBrowsableContent": "该源没有可浏览的内容入口",
+  "vodPlaybackFailedWithError": "播放失败：{error}",
+  "@vodPlaybackFailedWithError": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "vodSourceDeleted": "该源已被删除，无法打开",
+  "vodSourceDisabled": "该源已关闭，请到订阅设置里开启后再打开",
+  "vodSourceNotVisible": "该源当前不可见，请检查成人内容开关",
+  "vodLoadMoreFailed": "加载更多失败",
+  "vodWatchHistory": "观看历史",
+  "vodFinished": "已看完",
+  "vodWatchedUpTo": "看到 {time}",
+  "@vodWatchedUpTo": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "vodRemoveFavorite": "移除收藏",
+  "vodDeleteRecord": "删除记录",
+  "vodFavoriteRemovedToast": "已移除收藏",
+  "vodRecordDeleted": "已删除记录",
+  "vodClearFavorites": "清空收藏",
+  "vodClearWatchHistory": "清空历史",
+  "vodClearFavoritesConfirm": "确定清空全部收藏吗？此操作不可恢复。",
+  "vodClearWatchHistoryConfirm": "确定清空全部观看历史吗？此操作不可恢复。",
+  "vodFavoritesCleared": "已清空收藏",
+  "vodWatchHistoryCleared": "已清空观看历史",
+  "vodNoFavoritesOrHistory": "还没有收藏和观看记录\n在首页长按海报即可收藏，播放过的作品会出现在这里",
+  "vodBrowseHome": "去首页看看",
+  "vodNoCategories": "暂无分类",
+  "vodSearchHintEmpty": "输入片名开始搜索",
+  "vodSearchHistory": "搜索历史",
+  "vodHotSearches": "热门搜索",
+  "vodSearchNoResults": "在 {count} 个源里都没有找到「{query}」",
+  "@vodSearchNoResults": {
+    "placeholders": {
+      "count": {},
+      "query": {}
+    }
+  },
+  "vodSearchingSources": "正在各源搜索「{query}」… 已完成 {done}/{total} 个源",
+  "@vodSearchingSources": {
+    "placeholders": {
+      "query": {},
+      "done": {},
+      "total": {}
+    }
+  },
+  "vodSearchHint": "输入片名搜索",
+  "vodSearchKeySpace": "空格",
+  "vodSearchPhoneInput": "手机输入",
+  "vodSearchKeyInput": "按键输入",
+  "vodSearchPhoneRecommend": "推荐使用手机扫码输入更便捷",
+  "vodNoChannels": "暂无频道",
+  "vodSourceDisconnected": "源连接已断开，请重试",
+  "vodNetworkError": "网络异常，请检查网络后重试",
+  "vodSourceTimeout": "源响应超时，请稍后重试",
+  "vodLoadFailedRetry": "加载失败，请重试",
+  "vodLoadFailed": "加载失败",
+  "vodBackToTop": "回到顶部",
+  "vodUnknownPlaybackError": "未知播放错误",
+  "vodEpisodeLocked": "该集未解锁",
+  "vodBrightness": "亮度 {percent}%",
+  "@vodBrightness": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "vodVolume": "音量 {percent}%",
+  "@vodVolume": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "vodFastForwarding": "{speed}x 快进中",
+  "@vodFastForwarding": {
+    "placeholders": {
+      "speed": {}
+    }
+  },
+  "vodSeekSeconds": "{sign}{seconds} 秒 · {time}",
+  "@vodSeekSeconds": {
+    "placeholders": {
+      "sign": {},
+      "seconds": {},
+      "time": {}
+    }
+  },
+  "vodEpisodeNotFound": "无第 {number} 集",
+  "@vodEpisodeNotFound": {
+    "placeholders": {
+      "number": {}
+    }
+  },
+  "vodEpisodeNumberLocked": "第 {number} 集未解锁",
+  "@vodEpisodeNumberLocked": {
+    "placeholders": {
+      "number": {}
+    }
+  },
+  "vodEpisodeNumber": "第 {label} 集",
+  "@vodEpisodeNumber": {
+    "placeholders": {
+      "label": {}
+    }
+  },
+  "vodAutoNextCancelled": "已取消自动连播",
+  "vodPlaybackFailed": "播放失败",
+  "vodFinishedPlaying": "已播完",
+  "vodReplay": "重新播放",
+  "vodPlayNextEpisode": "播放下一集",
+  "vodNextEpisodeIn": "{seconds} 秒后播放下一集",
+  "@vodNextEpisodeIn": {
+    "placeholders": {
+      "seconds": {}
+    }
+  },
+  "vodLiveNow": "直播中",
+  "vodPause": "暂停",
+  "vodPlay": "播放",
+  "vodExitFullScreen": "退出全屏",
+  "vodFullScreen": "全屏",
+  "vodEpisodesCount": "选集 · 共 {count} 集",
+  "@vodEpisodesCount": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "vodNoLineToSwitch": "暂无可切换的线路",
+  "vodNoChannelData": "无频道数据",
+  "vodGroupNoChannels": "该分组无频道",
+  "vodProgramGuide": "节目单",
+  "vodSwitchSource": "切换源",
+  "vodDownloading": "下载中…{percent}%",
+  "@vodDownloading": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "setScan": "扫一扫",
+  "setFlashlight": "闪光灯",
+  "setScanHint": "将二维码放入取景框内，即可自动识别",
+  "setCameraUnavailable": "相机不可用\n请检查相机权限后重试",
+  "setDonateList": "赞赏榜",
+  "setDonateWechatTip": "使用微信扫一扫下方赞赏码，支持本软件！",
+  "setDonateThanks": "🌈特别鸣谢以下老铁！",
+  "setDonateMissingTip": "若有遗漏请前往 GitHub 联系我补充",
+  "setFontSettings": "字体设置",
+  "setFontSize": "字体大小",
+  "setDownloading": "下载中",
+  "setUse": "使用",
+  "setAboutApp": "关于应用",
+  "setScanToDonate": "扫码赞赏",
+  "setSubscriptionManagement": "订阅管理",
+  "setTimeoutSwitchLine": "超时自动切换线路",
+  "setTimeoutSwitchLineSubtitle": "超过多少秒未播放则自动切换下一个线路",
+  "setAppearance": "外观",
+  "setFont": "字体",
+  "setFocusSound": "焦点音效",
+  "setFocusSoundSubtitle": "遥控移动焦点时的提示音音量",
+  "setFocusSoundOff": "关",
+  "setFocusSoundLow": "小",
+  "setFocusSoundMedium": "中",
+  "setFocusSoundHigh": "大",
+  "setPlaybackNetwork": "播放与网络",
+  "setPhoneAssistConnected": "协助已连接",
+  "setPhoneAssist": "手机协助",
+  "setPhoneAssistTip": "手机扫码协助电视完成配置",
+  "setPhoneAssistDesc": "任意手机扫码打开网页，可推送订阅链接和远程配置链接；装了极简TV 的手机扫码可同步订阅与设置到电视。请确保手机与电视在同一 Wi-Fi 网络。",
+  "setPhoneAssistFillTip": "手机扫码打开输入网页，发送后内容会填入当前输入框。请确保手机与电视在同一 Wi-Fi 网络。",
+  "setRemoteConfig": "远程配置",
+  "setDataProxy": "数据代理",
+  "setDataProxySubtitle": "默认关闭，手动选择线路后用于 GitHub 资源访问",
+  "setDirect": "关闭（直连）",
+  "setUpdate": "更新",
+  "setAutoUpdate": "自动更新",
+  "setAutoUpdateSubtitle": "发现新版本将会自动下载并安装",
+  "setUpdateDoNotDisturb": "更新提示免打扰",
+  "setUpdateDoNotDisturbSubtitle": "开启后,播放页面的更新弹窗将会变成普通的消息提醒",
+  "setShowAdultSources": "显示成人内容源",
+  "setShowAdultSourcesSubtitle": "默认隐藏标记为成人内容的影视源",
+  "setBack": "返回",
+  "setProxyTesting": "测速中…",
+  "setManualSelectRoute": "手动选择线路",
+  "setThemeColor": "主题色",
+  "setThemeColorName": "主题色 {name}",
+  "@setThemeColorName": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "setProcessingRemoteConfig": "处理远程配置",
+  "setApplyConfigSuccess": "应用配置成功",
+  "setRemoteConfigActiveTip": "远程配置已生效，远程配置修改后将会覆盖应用内设置，请知悉",
+  "setRemoteConfigAddressHint": "请输入远程配置地址",
+  "setRemoteConfigAddress": "远程配置地址",
+  "setEnterAccessibleHttpLink": "请输入可访问的 http 链接",
+  "setApplyRemoteConfig": "应用远程配置",
+  "setDeleteRemoteConfig": "删除远程配置",
+  "setRemoteConfigScanTip": "手机扫描下方二维码进行推送远程配置地址",
+  "setRemoteConfigDesc": "通过远程链接导入配置，应用后将自动获取最新配置并覆盖应用内设置。",
+  "setDeviceConnected": "设备已连接",
+  "setConnectionFailed": "连接失败",
+  "setConnectionDisconnected": "连接已断开",
+  "setAddLocal": "本地添加",
+  "setAddOnline": "网络添加",
+  "setDeviceConnectedSyncTip": "设备连接成功，可以同步啦！",
+  "setSyncNow": "立即同步",
+  "setSyncAllSettings": "同步所有设置",
+  "setSyncSubscriptions": "同步订阅源",
+  "setSyncFontSettings": "同步字体设置",
+  "setSourcesEnabledCount": "已开启 {enabled}/{total} 个源",
+  "@setSourcesEnabledCount": {
+    "placeholders": {
+      "enabled": {},
+      "total": {}
+    }
+  },
+  "setSourceSettings": "源设置",
+  "setSwitchedToVodHome": "已切换到影视首页",
+  "setSourceSettingsTitle": "{name} · 源设置",
+  "@setSourceSettingsTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "setAdultHiddenTip": "成人内容开关关闭时不显示",
+  "setIdentifyingSubscription": "正在识别订阅",
+  "setVodSubscriptionAdded": "已添加影视订阅",
+  "setRefreshingSubscription": "正在刷新订阅…",
+  "setSubscriptionRefreshed": "订阅已刷新",
+  "setSubscriptionRefreshFailed": "刷新失败，请检查网络后重试",
+  "setDataSync": "数据同步",
+  "setSyncing": "正在同步…",
+  "setSyncSuccess": "同步成功",
+  "setSyncFailed": "同步失败",
+  "newVersionDownloading": "新版本开始下载，稍后为您自动安装",
+  "lastProgram": "已是最后一个节目",
+  "firstProgram": "已是第一个节目",
+  "noMoreLines": "🤣没有更多线路！",
+  "openSettings": "进入设置",
+  "openChannelList": "打开频道列表",
+  "previousProgram": "上一个节目",
+  "nextProgram": "下一个节目",
+  "firstChannel": "已是第一个频道",
+  "lastChannel": "已是最后一个频道",
+  "noProgramDataReselect": "无节目数据，请重新选台",
+  "playbackSurfaceSemantic": "播放画面，确认打开频道列表",
+  "wechatRewardTitle": "使用微信扫一扫，为我打赏！",
+  "rewardList": "赞赏名单",
+  "subscriptionSource": "订阅源",
+  "addSourceHeading": "添加{source}",
+  "@addSourceHeading": {
+    "placeholders": {
+      "source": {}
+    }
+  },
+  "pushLinkHint": "请输入可访问的 http 链接",
+  "pushNow": "立即推送",
+  "themeColorClassicRed": "经典红",
+  "themeColorSkyBlue": "天空蓝",
+  "themeColorEmeraldGreen": "翡翠绿",
+  "themeColorVibrantOrange": "活力橙",
+  "themeColorDreamPurple": "梦幻紫",
+  "themeColorFreshTeal": "清新青",
+  "themeColorCherryPink": "樱花粉",
+  "newVersionUpdateHint": "发现新版本，请及时更新哦！",
+  "processing": "正在处理…",
+  "syncSuccess": "同步成功",
+  "remoteConfigParseError": "远程配置无法解析",
+  "directConnection": "直连",
+  "unavailable": "不可用",
+  "invalidResponseContent": "返回内容无效",
+  "routeInvalidResponseContent": "线路 {route} 返回内容无效",
+  "@routeInvalidResponseContent": {
+    "placeholders": {
+      "route": {}
+    }
+  },
+  "routeHtmlErrorPage": "线路返回 HTML 错误页",
+  "downloadInterrupted": "下载中断 {received}/{total}",
+  "@downloadInterrupted": {
+    "placeholders": {
+      "received": {},
+      "total": {}
+    }
+  },
+  "pluginMissingMeta": "插件缺少 meta",
+  "pluginMetaIncomplete": "插件 meta 不完整",
+  "pluginProtocolTooNew": "插件协议版本过高，请更新应用",
+  "pluginUnloaded": "插件已卸载",
+  "sourceFeatureUnsupported": "该源不支持此功能",
+  "pluginResponseTimeout": "插件响应超时",
+  "pluginCallFailed": "插件调用失败",
+  "siteLineNotSet": "未设置站点线路",
+  "hostMethodUnsupported": "宿主不支持 {method}",
+  "@hostMethodUnsupported": {
+    "placeholders": {
+      "method": {}
+    }
+  },
+  "invalidRequestUrl": "请求地址不合法",
+  "onlyHttpRequestsAllowed": "只允许 http/https 请求",
+  "responseTooLarge": "响应体过大",
+  "responseNotValidJson": "响应不是合法 JSON",
+  "unsupportedDigestAlgorithm": "不支持的摘要算法 {algorithm}",
+  "@unsupportedDigestAlgorithm": {
+    "placeholders": {
+      "algorithm": {}
+    }
+  },
+  "vodTypeMovie": "电影",
+  "vodTypeSeries": "剧集",
+  "vodTypeAnime": "动漫",
+  "vodTypeVariety": "综艺",
+  "vodTypeDocumentary": "纪录片",
+  "vodTypeShort": "短剧",
+  "vodTypeLive": "直播",
+  "vodUpdatedToEpisode": "更新至 {count} 集",
+  "@vodUpdatedToEpisode": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "vodOngoing": "连载中",
+  "vodTotalEpisodes": "全 {count} 集",
+  "@vodTotalEpisodes": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "vodSeriesFinished": "已完结",
+  "vodUpcoming": "即将上线",
+  "playlist": "播放列表",
+  "director": "导演",
+  "actor": "演员",
+  "enterSubscriptionUrl": "请输入 http/https 订阅地址",
+  "subscriptionAlreadyAdded": "该订阅已添加",
+  "invalidPluginList": "订阅内容不是有效的插件列表",
+  "noAvailableSourceInSubscription": "订阅里没有可用源",
+  "vodSubscription": "影视订阅",
+  "downloadFailedCheckNetwork": "下载失败，请检查网络或数据代理设置",
+  "vodErrorLoginRequired": "该源需要登录或暂无访问权限",
+  "vodErrorRateLimited": "请求过于频繁，请稍后再试",
+  "vodErrorParseFailed": "内容解析失败，该源可能已失效",
+  "vodErrorUnsupported": "暂不支持此内容或格式，请切换线路或源重试",
+  "vodErrorNoPlayable": "暂无可播放的地址",
+  "vodErrorResolverNeeded": "该内容需要解析器插件，请先订阅解析器后重试",
+  "setResolverPlugin": "解析器插件",
+  "vodErrorInvalidSubscription": "订阅内容无效，请检查链接后重试",
+  "vodErrorResourceNotFound": "资源不存在或已失效，请切换其他源",
+  "vodErrorSourceUnavailable": "该源暂时不可用，请稍后重试或切换其他源",
+  "vodErrorServer": "源服务异常，请稍后重试",
+  "vodErrorPlaybackRetry": "播放失败，请切换线路或稍后重试",
+  "pressBackAgainToExit": "再按一次返回退出"
 }

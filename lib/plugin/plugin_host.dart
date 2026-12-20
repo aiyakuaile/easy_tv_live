@@ -1,0 +1,976 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as crypto_pkg;
+import 'package:dio/dio.dart';
+import 'package:encrypt/encrypt.dart' as encrypt_pkg;
+import 'package:flutter_qjs_next/flutter_qjs.dart';
+import 'package:html/dom.dart' as html_dom;
+import 'package:html/parser.dart' as html_parser;
+import 'package:intl/intl.dart';
+import 'package:sp_util/sp_util.dart';
+
+import '../generated/l10n.dart';
+import '../util/app_version.dart';
+import '../util/http_error.dart';
+import '../util/log_util.dart';
+import 'plugin_models.dart';
+
+/// 插件调用失败（插件抛错、超时、宿主错误统一成这个）。
+class PluginCallException implements Exception {
+  final String code;
+  final String message;
+
+  /// 运行时已被释放（会话层据此自动重建重试，不靠匹配本地化消息文本）。
+  final bool unloaded;
+  const PluginCallException(this.code, this.message, {this.unloaded = false});
+  @override
+  String toString() => message.isEmpty ? code : '$code: $message';
+}
+
+/// 一个已加载的影视源插件：独立 JS 运行时 + 宿主 API。
+///
+/// 插件文件是 ES 模块（export const meta / export default 工厂），
+/// 这里把 export 语法转成普通脚本后在沙箱执行，工厂拿到的宿主对象
+/// 由 JS 垫片构造，实际工作经桥调用 Dart 实现。
+class PluginRuntime {
+  final PluginMeta meta;
+  final JavascriptRuntime _js;
+  final _HostBridge _bridge;
+  bool _disposed = false;
+
+  /// 进行中的调用数。释放时若还有调用在飞（旋转/切源把首页会话
+  /// 释放掉、详情/播放页的解析还没回来），JS 运行时延迟到最后
+  /// 一个调用结束再真正销毁，避免在飞的 Promise 被腰斩。
+  int _activeCalls = 0;
+  bool _disposePending = false;
+
+  bool get isDisposed => _disposed;
+
+  PluginRuntime._(this.meta, this._js, this._bridge);
+
+  /// QuickJS C 栈上限。flutter_qjs_next 默认 Windows 只有 256KiB、
+  /// 其他平台 1MiB（Windows 线程栈默认 1MiB，限额必须留余量），
+  /// 结果同一批源手机能解析、Windows 全部 stack overflow。
+  /// Windows 提到 512KiB（仍留一半线程栈给 Dart/FFI 帧），
+  /// 其余平台与默认一致 1MiB。
+  static int get _stackSize => Platform.isWindows ? 512 * 1024 : 1024 * 1024;
+
+  /// 能力集合，如 {home, catalog, search, media}。
+  Set<String> get capabilities => _bridge.capabilities;
+
+  bool hasCapability(String name) => capabilities.contains(name);
+
+  /// 只读 meta（不执行工厂）：在临时运行时里求值模块顶层。
+  static PluginMeta readMeta(String source) {
+    final js = getJavascriptRuntime(timeout: 5000, stackSize: _stackSize, memoryLimit: 32 * 1024 * 1024);
+    try {
+      final code = '${_transformModule(source)}\n;JSON.stringify(__meta || null);';
+      final result = js.evaluate(code);
+      if (result.isError) {
+        LogUtil.v('插件加载失败详情: ${result.stringResult}');
+        throw PluginCallException('LOAD_FAILED', S.current.vodErrorSourceUnavailable);
+      }
+      final decoded = jsonDecode(result.stringResult);
+      if (decoded is! Map) {
+        throw PluginCallException('LOAD_FAILED', S.current.pluginMissingMeta);
+      }
+      final meta = PluginMeta.fromJson(decoded.cast<String, dynamic>());
+      if (meta.id.isEmpty || meta.name.isEmpty) {
+        throw PluginCallException('LOAD_FAILED', S.current.pluginMetaIncomplete);
+      }
+      if (meta.protocol > 1) {
+        throw PluginCallException('UNSUPPORTED', S.current.pluginProtocolTooNew);
+      }
+      return meta;
+    } finally {
+      js.dispose();
+    }
+  }
+
+  /// 加载插件并执行工厂，枚举能力。
+  static Future<PluginRuntime> load(String source, {Map<String, dynamic> settings = const {}}) async {
+    final meta = readMeta(source);
+    final bridge = _HostBridge(meta: meta, settings: settings);
+    final js = getJavascriptRuntime(
+      timeout: 10000,
+      stackSize: _stackSize,
+      memoryLimit: 64 * 1024 * 1024,
+      webApis: const JsWebApis(modules: {JsWebModule.url, JsWebModule.encoding, JsWebModule.events}),
+    );
+    bridge.attach(js);
+    final runtime = PluginRuntime._(meta, js, bridge);
+    try {
+      final code =
+          '''
+${_hostShim(meta, settings)}
+${_transformModule(source)}
+;globalThis.__plugin = __factory(globalThis.__hg);
+;JSON.stringify(Object.keys(globalThis.__plugin || {}));
+''';
+      final result = js.evaluate(code);
+      if (result.isError) {
+        LogUtil.v('插件初始化失败详情: ${result.stringResult}');
+        throw PluginCallException('LOAD_FAILED', S.current.vodErrorSourceUnavailable);
+      }
+      final keys = jsonDecode(result.stringResult);
+      if (keys is List) {
+        bridge.capabilities = keys.map((e) => e.toString()).toSet();
+      }
+      // 工厂可能返回 Promise，等它落定后再枚举一次
+      final pending = await js.evaluateAsync(
+        'Promise.resolve(globalThis.__plugin).then(p => { globalThis.__plugin = p; return JSON.stringify(Object.keys(p || {})); })',
+      );
+      js.executePendingJobs();
+      final done = await js.handlePromise(pending, timeout: const Duration(seconds: 5));
+      final resolvedKeys = jsonDecode(done.stringResult);
+      if (resolvedKeys is List && resolvedKeys.isNotEmpty) {
+        bridge.capabilities = resolvedKeys.map((e) => e.toString()).toSet();
+      }
+      return runtime;
+    } catch (e) {
+      runtime.dispose();
+      if (e is PluginCallException) rethrow;
+      LogUtil.v('插件初始化失败详情: $e');
+      throw PluginCallException('LOAD_FAILED', S.current.vodErrorSourceUnavailable);
+    }
+  }
+
+  /// 调用插件能力方法，如 call('search', 'search', {query: 'x'})。
+  /// 返回 JSON 结构（Map/List/标量），插件抛错转成 [PluginCallException]。
+  Future<dynamic> call(
+    String namespace,
+    String method,
+    Map<String, dynamic> params, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (_disposed) throw PluginCallException('INTERNAL', S.current.pluginUnloaded, unloaded: true);
+    _activeCalls++;
+    try {
+      return await _callLocked(namespace, method, params, timeout);
+    } finally {
+      _activeCalls--;
+      if (_disposePending && _activeCalls == 0) _disposeJs();
+    }
+  }
+
+  Future<dynamic> _callLocked(String namespace, String method, Map<String, dynamic> params, Duration timeout) async {
+    final paramsJson = jsonEncode(params);
+    final code =
+        '''
+(async () => {
+  const ns = globalThis.__plugin && globalThis.__plugin[${jsonEncode(namespace)}];
+  const fn = ns && ns[${jsonEncode(method)}];
+  if (typeof fn !== 'function') {
+    return JSON.stringify({__error: {code: 'UNSUPPORTED', message: ${jsonEncode(S.current.sourceFeatureUnsupported)}}});
+  }
+  try {
+    const ctx = {requestId: String(Date.now()), deadline: Date.now() + ${timeout.inMilliseconds}, signal: undefined};
+    const value = await fn(JSON.parse(${jsonEncode(paramsJson)}), ctx);
+    return JSON.stringify({__value: value === undefined ? null : value});
+  } catch (e) {
+    return JSON.stringify({__error: {
+      code: (e && e.code) || 'INTERNAL',
+      message: (e && e.message) || String(e),
+    }});
+  }
+})()
+''';
+    final pending = await _js.evaluateAsync(code);
+    _js.executePendingJobs();
+    final JsEvalResult done;
+    try {
+      done = await _js.handlePromise(pending, timeout: timeout);
+    } on TimeoutException {
+      throw PluginCallException('TIMEOUT', S.current.pluginResponseTimeout);
+    }
+    if (done.isError) {
+      LogUtil.v('插件执行失败详情: ${done.stringResult}');
+      throw PluginCallException('INTERNAL', S.current.vodSourceDisconnected);
+    }
+    final decoded = jsonDecode(done.stringResult);
+    if (decoded is Map && decoded['__error'] is Map) {
+      final error = (decoded['__error'] as Map).cast<String, dynamic>();
+      LogUtil.v('插件抛错详情: code=${error['code']} message=${error['message']}');
+      final rawMessage = error['message']?.toString() ?? '';
+      // 插件返回循环引用/超深结构时 JSON.stringify 抛 stack overflow /
+      // circular，界面只给友好文案，原文留在日志。
+      if (rawMessage.contains('stack overflow') || rawMessage.toLowerCase().contains('circular')) {
+        throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+      }
+      throw PluginCallException(error['code']?.toString() ?? 'INTERNAL', rawMessage.isEmpty ? S.current.pluginCallFailed : rawMessage);
+    }
+    return decoded is Map ? decoded['__value'] : null;
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    // 还有调用在飞时只标记卸载（新调用会被拒、由会话层重建运行时），
+    // JS 本体等在飞调用落定后再销毁，不腰斩 Promise。
+    if (_activeCalls > 0) {
+      _disposePending = true;
+      return;
+    }
+    _disposeJs();
+  }
+
+  void _disposeJs() {
+    _disposePending = false;
+    try {
+      _js.evaluate('try { globalThis.__plugin && globalThis.__plugin.dispose && globalThis.__plugin.dispose(); } catch (_) {}');
+    } catch (_) {}
+    _js.dispose();
+  }
+
+  /// ES 模块转普通脚本：export const meta / export default 工厂。
+  static String _transformModule(String source) {
+    var code = source;
+    code = code.replaceAll(RegExp(r'export\s+const\s+meta\s*='), 'const __meta =');
+    code = code.replaceAll(RegExp(r'export\s+let\s+meta\s*='), 'const __meta =');
+    code = code.replaceAll(RegExp(r'export\s+var\s+meta\s*='), 'const __meta =');
+    code = code.replaceAll(RegExp(r'export\s+default\s+function'), 'const __factory = function');
+    code = code.replaceAll(RegExp(r'export\s+default\s+async\s+function'), 'const __factory = async function');
+    code = code.replaceAll(RegExp(r'export\s+default\s*'), 'const __factory = ');
+    // 其余 export 声明直接去掉 export 关键字
+    code = code.replaceAll(RegExp(r'^export\s+', multiLine: true), '');
+    return code;
+  }
+
+  static String _hostShim(PluginMeta meta, Map<String, dynamic> settings) {
+    final env = {
+      'protocol': '1.0.0',
+      'app': {'name': S.current.appName, 'version': AppVersion.version.isEmpty ? '0.0.0' : AppVersion.version},
+      'plugin': {'id': meta.id, 'version': meta.version},
+      'platform': Platform.operatingSystem,
+      'locale': (Intl.defaultLocale ?? 'zh_CN').replaceAll('_', '-'),
+      'features': <String>[],
+      'media': {
+        'codecs': ['h264', 'hevc'],
+        'formats': ['hls', 'progressive'],
+      },
+    };
+    return '''
+(() => {
+  const __env = ${jsonEncode(env)};
+  const __settings = ${jsonEncode(settings)};
+  const __metaSettings = ${jsonEncode(meta.settings)};
+
+  // 插件可能传循环引用/超深结构（如把响应对象原样塞回 fetch 请求）。
+  // 编解码用显式栈迭代、不用递归：Windows 的 QuickJS 栈只有
+  // 512KiB（见 Dart 侧 _stackSize），递归编解码每层都吃 JS 栈，
+  // 同一批源手机能解析、Windows 却 stack overflow。迭代后深度
+  // 只受下面上限约束，超限抛友好 PluginError，插件 await 处能
+  // catch，界面走解析失败文案。路径集查环，共享引用（DAG）放行。
+  const __maxDepth = 256;
+  function __tooDeep() {
+    return new PluginError('UPSTREAM_CHANGED', ${jsonEncode(S.current.vodErrorParseFailed)});
+  }
+  function encodeValue(root) {
+    const encodeLeaf = v => {
+      if (v instanceof Uint8Array) {
+        let bin = '';
+        for (let i = 0; i < v.length; i++) bin += String.fromCharCode(v[i]);
+        return {__bytes: btoa(bin)};
+      }
+      return v;
+    };
+    if (!root || typeof root !== 'object' || root instanceof Uint8Array) return encodeLeaf(root);
+    const rootOut = Array.isArray(root) ? [] : {};
+    const seen = new Set([root]);
+    const stack = [{src: root, dst: rootOut, keys: Object.keys(root), index: 0, depth: 0}];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        seen.delete(frame.src);
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index++];
+      const value = frame.src[key];
+      if (!Array.isArray(frame.src) && (value === undefined || typeof value === 'function')) continue;
+      if (!value || typeof value !== 'object' || value instanceof Uint8Array) {
+        frame.dst[key] = encodeLeaf(value);
+        continue;
+      }
+      if (frame.depth + 1 >= __maxDepth || seen.has(value)) throw __tooDeep();
+      const childOut = Array.isArray(value) ? [] : {};
+      frame.dst[key] = childOut;
+      seen.add(value);
+      stack.push({src: value, dst: childOut, keys: Object.keys(value), index: 0, depth: frame.depth + 1});
+    }
+    return rootOut;
+  }
+  function decodeValue(root) {
+    const decodeLeaf = v => {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if (typeof v.__bytes === 'string' && Object.keys(v).length === 1) {
+          const bin = atob(v.__bytes);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return {leaf: true, value: bytes};
+        }
+        if (typeof v.__node === 'number' && Object.keys(v).length === 1) {
+          return {leaf: true, value: wrapNode(v.__node)};
+        }
+      }
+      return {leaf: false, value: v};
+    };
+    if (!root || typeof root !== 'object') return root;
+    const rootLeaf = decodeLeaf(root);
+    if (rootLeaf.leaf) return rootLeaf.value;
+    const rootOut = Array.isArray(root) ? [] : {};
+    const stack = [{src: root, dst: rootOut, keys: Object.keys(root), index: 0, depth: 0}];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index++];
+      const value = frame.src[key];
+      if (!value || typeof value !== 'object') {
+        frame.dst[key] = value;
+        continue;
+      }
+      const leaf = decodeLeaf(value);
+      if (leaf.leaf) {
+        frame.dst[key] = leaf.value;
+        continue;
+      }
+      if (frame.depth + 1 >= __maxDepth) throw __tooDeep();
+      const childOut = Array.isArray(value) ? [] : {};
+      frame.dst[key] = childOut;
+      stack.push({src: value, dst: childOut, keys: Object.keys(value), index: 0, depth: frame.depth + 1});
+    }
+    return rootOut;
+  }
+  function syncCall(method, args) {
+    const raw = sendMessage('__host', JSON.stringify({method, args: encodeValue(args || [])}));
+    const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (result && result.__hostError) throw new PluginError(result.__hostError.code, result.__hostError.message);
+    return decodeValue(result ? result.__value : null);
+  }
+  function asyncCall(method, args) {
+    const promise = (async () => {
+      const raw = await sendMessage('__hostAsync', JSON.stringify({method, args: encodeValue(args || [])}));
+      const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (result && result.__hostError) throw new PluginError(result.__hostError.code, result.__hostError.message);
+      return decodeValue(result ? result.__value : null);
+    })();
+    // 插件若不 await/catch（fire-and-forget），拒绝会被引擎报
+    // Unhandled promise rejection；挂空 catch 标记已处理，
+    // 真正 await 的调用方仍能收到同一个拒绝。
+    promise.catch(() => {});
+    return promise;
+  }
+
+  class PluginError extends Error {
+    constructor(code, message, options) {
+      super(message || code);
+      this.name = 'PluginError';
+      this.code = code;
+      if (options) {
+        this.retryable = options.retryable;
+        this.retryAfterSec = options.retryAfterSec;
+        this.details = options.details;
+      }
+    }
+  }
+
+  function wrapNode(id) {
+    return {
+      get tag() { return syncCall('html.tag', [id]); },
+      select(selector) { return syncCall('html.select', [id, selector]); },
+      first(selector) { return syncCall('html.first', [id, selector]); },
+      text() { return syncCall('html.text', [id]); },
+      ownText() { return syncCall('html.ownText', [id]); },
+      attr(name) { return syncCall('html.attr', [id, name]); },
+      attrs() { return syncCall('html.attrs', [id]); },
+      html() { return syncCall('html.html', [id]); },
+      outerHtml() { return syncCall('html.outerHtml', [id]); },
+      parent() { return syncCall('html.parent', [id]); },
+      children() { return syncCall('html.children', [id]); },
+    };
+  }
+
+  const hg = {
+    env: __env,
+    PluginError,
+    endpoint: {
+      current: null,
+      url(path) { throw new PluginError('UNSUPPORTED', ${jsonEncode(S.current.siteLineNotSet)}); },
+    },
+    http: {
+      fetch(request) { return asyncCall('http.fetch', [request || {}]); },
+    },
+    storage: {
+      get(key) { return asyncCall('storage.get', [key]); },
+      set(key, value, options) { return asyncCall('storage.set', [key, value, options || null]); },
+      delete(key) { return asyncCall('storage.delete', [key]); },
+      keys(prefix) { return asyncCall('storage.keys', [prefix || null]); },
+      clear() { return asyncCall('storage.clear', []); },
+    },
+    cookies: {
+      get(params) { return asyncCall('cookies.get', [params || {}]); },
+      set(params) { return asyncCall('cookies.set', [params || {}]); },
+      clear(params) { return asyncCall('cookies.clear', [params || null]); },
+    },
+    settings: {
+      get(key) {
+        if (Object.prototype.hasOwnProperty.call(__settings, key)) return __settings[key];
+        const def = __metaSettings.find(s => s && s.key === key);
+        return def ? def.default : undefined;
+      },
+      getAll() {
+        const out = {};
+        for (const s of __metaSettings) if (s && s.key) out[s.key] = hg.settings.get(s.key);
+        return Object.assign(out, __settings);
+      },
+    },
+    log: {
+      debug(...args) { syncCall('log', ['debug', args.map(String)]); },
+      info(...args) { syncCall('log', ['info', args.map(String)]); },
+      warn(...args) { syncCall('log', ['warn', args.map(String)]); },
+      error(...args) { syncCall('log', ['error', args.map(String)]); },
+    },
+    codec: {
+      base64Encode(data, options) { return syncCall('codec.base64Encode', [data, options || null]); },
+      base64Decode(text) { return syncCall('codec.base64Decode', [text]); },
+      hexEncode(data) { return syncCall('codec.hexEncode', [data]); },
+      hexDecode(text) { return syncCall('codec.hexDecode', [text]); },
+      utf8Encode(text) { return syncCall('codec.utf8Encode', [text]); },
+      utf8Decode(data) { return syncCall('codec.utf8Decode', [data]); },
+      decodeText(data, charset) { return syncCall('codec.decodeText', [data, charset]); },
+    },
+    crypto: {
+      digest(algorithm, data) { return syncCall('crypto.digest', [algorithm, data]); },
+      hmac(algorithm, key, data) { return syncCall('crypto.hmac', [algorithm, key, data]); },
+      aesEncrypt(params, data) { return syncCall('crypto.aesEncrypt', [params, data]); },
+      aesDecrypt(params, data) { return syncCall('crypto.aesDecrypt', [params, data]); },
+      randomBytes(length) { return syncCall('crypto.randomBytes', [length]); },
+      randomUUID() { return syncCall('crypto.randomUUID', []); },
+    },
+    html: {
+      parse(html) { return syncCall('html.parse', [String(html || '')]); },
+    },
+  };
+  globalThis.__hg = hg;
+})();
+''';
+  }
+}
+
+/// Dart 侧宿主实现：桥的同步/异步两条通道。
+class _HostBridge {
+  final PluginMeta meta;
+  final Map<String, dynamic> settings;
+  Set<String> capabilities = {};
+  final Map<int, html_dom.Element> _nodes = {};
+  int _nextNodeId = 1;
+  final Dio _dio = Dio();
+
+  _HostBridge({required this.meta, required this.settings});
+
+  void attach(JavascriptRuntime js) {
+    js.onMessage('__host', (args) {
+      try {
+        final request = _decodeRequest(args);
+        final value = _handleSync(request.method, request.args);
+        return jsonEncode({'__value': _encodeValue(value)});
+      } on PluginCallException catch (e) {
+        return jsonEncode({
+          '__hostError': {'code': e.code, 'message': e.message},
+        });
+      } catch (e) {
+        LogUtil.v('插件宿主调用失败详情: $e');
+        return jsonEncode({
+          '__hostError': {'code': 'INTERNAL', 'message': S.current.vodSourceDisconnected},
+        });
+      }
+    });
+    js.onMessage('__hostAsync', (args) async {
+      try {
+        final request = _decodeRequest(args);
+        final value = await _handleAsync(request.method, request.args);
+        return jsonEncode({'__value': _encodeValue(value)});
+      } on PluginCallException catch (e) {
+        return jsonEncode({
+          '__hostError': {'code': e.code, 'message': e.message},
+        });
+      } catch (e) {
+        LogUtil.v('插件宿主调用失败详情: $e');
+        return jsonEncode({
+          '__hostError': {'code': 'INTERNAL', 'message': S.current.vodSourceDisconnected},
+        });
+      }
+    });
+  }
+
+  ({String method, List<dynamic> args}) _decodeRequest(dynamic args) {
+    final map = (args as Map).cast<String, dynamic>();
+    return (method: map['method']?.toString() ?? '', args: ((map['args'] as List?) ?? const []).map(_decodeValue).toList());
+  }
+
+  // 与 JS 垫片同限深：超深结构抛友好错误，不让 Dart 递归栈溢出。
+  static const _maxDepth = 256;
+
+  dynamic _decodeValue(dynamic value, [int depth = 0]) {
+    if (value is List || value is Map) {
+      if (depth >= _maxDepth) throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+    }
+    if (value is List) return value.map((e) => _decodeValue(e, depth + 1)).toList();
+    if (value is Map) {
+      if (value.length == 1 && value['__bytes'] is String) {
+        return base64Decode(value['__bytes'] as String);
+      }
+      return value.map((k, v) => MapEntry(k.toString(), _decodeValue(v, depth + 1)));
+    }
+    return value;
+  }
+
+  dynamic _encodeValue(dynamic value, [int depth = 0]) {
+    if (value is List || value is Map) {
+      if (depth >= _maxDepth) throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+    }
+    if (value is Uint8List) return {'__bytes': base64Encode(value)};
+    if (value is List) return value.map((e) => _encodeValue(e, depth + 1)).toList();
+    if (value is Map) return value.map((k, v) => MapEntry(k.toString(), _encodeValue(v, depth + 1)));
+    return value;
+  }
+
+  int _registerNode(html_dom.Element element) {
+    final id = _nextNodeId++;
+    _nodes[id] = element;
+    if (_nodes.length > 20000) {
+      // 防节点句柄无限增长：粗暴清空旧的（单次调用内通常用不完）
+      final keys = _nodes.keys.take(10000).toList();
+      for (final key in keys) {
+        _nodes.remove(key);
+      }
+    }
+    return id;
+  }
+
+  Map<String, int> _nodeRef(html_dom.Element element) => {'__node': _registerNode(element)};
+
+  dynamic _handleSync(String method, List<dynamic> args) {
+    switch (method) {
+      case 'log':
+        LogUtil.v('插件[${meta.id}] ${args.isNotEmpty ? args[0] : ''}: ${args.length > 1 ? args[1] : ''}');
+        return null;
+      case 'codec.base64Encode':
+        final options = args.length > 1 && args[1] is Map ? (args[1] as Map) : const {};
+        var encoded = base64Encode(_bytesOf(args[0]));
+        if (options['urlSafe'] == true) encoded = encoded.replaceAll('+', '-').replaceAll('/', '_');
+        if (options['pad'] == false) encoded = encoded.replaceAll('=', '');
+        return encoded;
+      case 'codec.base64Decode':
+        return base64Decode(_padBase64(args[0].toString().replaceAll('-', '+').replaceAll('_', '/')));
+      case 'codec.hexEncode':
+        return _bytesOf(args[0]).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      case 'codec.hexDecode':
+        final hex = args[0].toString().replaceAll(RegExp(r'\s'), '');
+        return Uint8List.fromList([for (var i = 0; i + 1 < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
+      case 'codec.utf8Encode':
+        return Uint8List.fromList(utf8.encode(args[0].toString()));
+      case 'codec.utf8Decode':
+        return utf8.decode(_bytesOf(args[0]), allowMalformed: true);
+      case 'codec.decodeText':
+        // 第一期只支持 UTF-8，其余字符集按 UTF-8 容错解码
+        return utf8.decode(_bytesOf(args[0]), allowMalformed: true);
+      case 'crypto.digest':
+        return Uint8List.fromList(_hash(args[0].toString()).convert(_bytesOf(args[1])).bytes);
+      case 'crypto.hmac':
+        final hmac = crypto_pkg.Hmac(_hash(args[0].toString()), _bytesOf(args[1]));
+        return Uint8List.fromList(hmac.convert(_bytesOf(args[2])).bytes);
+      case 'crypto.aesEncrypt':
+        return _aes(args[0], _bytesOf(args[1]), encrypt: true);
+      case 'crypto.aesDecrypt':
+        return _aes(args[0], _bytesOf(args[1]), encrypt: false);
+      case 'crypto.randomBytes':
+        final length = (args[0] as num).toInt().clamp(0, 65536);
+        final random = Random.secure();
+        return Uint8List.fromList(List.generate(length, (_) => random.nextInt(256)));
+      case 'crypto.randomUUID':
+        final random = Random.secure();
+        final bytes = List.generate(16, (_) => random.nextInt(256));
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+        return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+      case 'html.parse':
+        final document = html_parser.parse(args[0].toString());
+        return _nodeRef(document.documentElement ?? document.body ?? document.head!);
+      case 'html.tag':
+        return _nodes[args[0]]?.localName ?? '';
+      case 'html.select':
+        final root = _nodes[args[0]];
+        if (root == null) return const [];
+        return root.querySelectorAll(args[1].toString()).map(_nodeRef).toList();
+      case 'html.first':
+        final root = _nodes[args[0]];
+        final found = root?.querySelector(args[1].toString());
+        return found == null ? null : _nodeRef(found);
+      case 'html.text':
+        return _nodes[args[0]]?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+      case 'html.ownText':
+        final node = _nodes[args[0]];
+        if (node == null) return '';
+        return node.nodes.whereType<html_dom.Text>().map((e) => e.text).join().trim();
+      case 'html.attr':
+        return _nodes[args[0]]?.attributes[args[1].toString()];
+      case 'html.attrs':
+        return _nodes[args[0]]?.attributes.map((k, v) => MapEntry(k.toString(), v)) ?? const {};
+      case 'html.html':
+        return _nodes[args[0]]?.innerHtml ?? '';
+      case 'html.outerHtml':
+        return _nodes[args[0]]?.outerHtml ?? '';
+      case 'html.parent':
+        final parent = _nodes[args[0]]?.parent;
+        return parent == null ? null : _nodeRef(parent);
+      case 'html.children':
+        return _nodes[args[0]]?.children.map(_nodeRef).toList() ?? const [];
+      default:
+        throw PluginCallException('UNSUPPORTED', S.current.hostMethodUnsupported(method));
+    }
+  }
+
+  Future<dynamic> _handleAsync(String method, List<dynamic> args) async {
+    switch (method) {
+      case 'http.fetch':
+        return _httpFetch((args[0] as Map).cast<String, dynamic>());
+      case 'storage.get':
+        return _storageGet(args[0].toString());
+      case 'storage.set':
+        await _storageSet(args[0].toString(), args.length > 1 ? args[1] : null);
+        return null;
+      case 'storage.delete':
+        await _storageDelete(args[0].toString());
+        return null;
+      case 'storage.keys':
+        return _storageKeys(args.isNotEmpty ? args[0]?.toString() : null);
+      case 'storage.clear':
+        await _storageClear();
+        return null;
+      case 'cookies.get':
+        return _cookiesGet(((args[0] as Map)['url'] ?? '').toString());
+      case 'cookies.set':
+        await _cookiesSet((args[0] as Map).cast<String, dynamic>());
+        return null;
+      case 'cookies.clear':
+        await _cookiesClear(args.isNotEmpty && args[0] is Map ? (args[0] as Map)['url']?.toString() : null);
+        return null;
+      default:
+        throw PluginCallException('UNSUPPORTED', S.current.hostMethodUnsupported(method));
+    }
+  }
+
+  // ---- http ----
+
+  Future<Map<String, dynamic>> _httpFetch(Map<String, dynamic> request) async {
+    final rawUrl = request['url']?.toString() ?? '';
+    var uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasScheme) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.invalidRequestUrl);
+    }
+    if (uri.scheme != 'https' && !(uri.scheme == 'http' && meta.allowInsecureHttp)) {
+      // 多数影视源上游是 http，放宽为允许 http，避免源全灭
+      if (uri.scheme != 'http') {
+        throw PluginCallException('NETWORK', S.current.onlyHttpRequestsAllowed);
+      }
+    }
+    final query = request['query'];
+    if (query is Map && query.isNotEmpty) {
+      final merged = Map<String, String>.from(uri.queryParameters);
+      query.forEach((k, v) {
+        if (v != null) merged[k.toString()] = v.toString();
+      });
+      uri = uri.replace(queryParameters: merged);
+    }
+    final method = (request['method']?.toString() ?? 'GET').toUpperCase();
+    final headers = <String, String>{};
+    if (request['headers'] is Map) {
+      (request['headers'] as Map).forEach((k, v) => headers[k.toString()] = v.toString());
+    }
+    headers.putIfAbsent('User-Agent', () => 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36');
+    if (request['credentials'] != 'omit') {
+      final cookieHeader = _cookieHeaderFor(uri);
+      if (cookieHeader.isNotEmpty) headers.putIfAbsent('Cookie', () => cookieHeader);
+    }
+    dynamic body;
+    final rawBody = request['body'];
+    if (rawBody is Map && rawBody.containsKey('json')) {
+      body = jsonEncode(rawBody['json']);
+      headers.putIfAbsent('Content-Type', () => 'application/json');
+    } else if (rawBody is Map && rawBody.containsKey('form')) {
+      body = (rawBody['form'] as Map).entries
+          .map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value.toString())}')
+          .join('&');
+      headers.putIfAbsent('Content-Type', () => 'application/x-www-form-urlencoded');
+    } else if (rawBody is Uint8List) {
+      body = rawBody;
+    } else if (rawBody != null) {
+      body = rawBody.toString();
+    }
+    final timeoutMs = ((request['timeoutMs'] as num?)?.toInt() ?? 15000).clamp(1000, 30000);
+    final maxBytes = ((request['maxBytes'] as num?)?.toInt() ?? 2 * 1024 * 1024).clamp(1024, 8 * 1024 * 1024);
+    final retry = ((request['retry'] as num?)?.toInt() ?? 0).clamp(0, 2);
+    final responseType = request['responseType']?.toString() ?? 'text';
+
+    DioException? lastError;
+    for (var attempt = 0; attempt <= retry; attempt++) {
+      try {
+        final response = await _dio.request<List<int>>(
+          uri.toString(),
+          data: (method == 'GET' || method == 'HEAD') ? null : body,
+          options: Options(
+            method: method,
+            headers: headers,
+            responseType: ResponseType.bytes,
+            sendTimeout: Duration(milliseconds: timeoutMs),
+            receiveTimeout: Duration(milliseconds: timeoutMs),
+            followRedirects: request['redirect'] != 'manual' && body == null,
+            maxRedirects: 5,
+            validateStatus: (_) => true,
+          ),
+        );
+        final bytes = Uint8List.fromList(response.data ?? const []);
+        if (bytes.length > maxBytes) {
+          throw PluginCallException('UPSTREAM_ERROR', S.current.responseTooLarge);
+        }
+        final responseHeaders = <String, String>{};
+        response.headers.forEach((name, values) {
+          responseHeaders[name.toLowerCase()] = values.join(', ');
+        });
+        final setCookies = response.headers['set-cookie'] ?? const <String>[];
+        if (request['credentials'] != 'omit') {
+          await _saveSetCookies(uri, setCookies);
+        }
+        dynamic data;
+        if (responseType == 'bytes') {
+          data = bytes;
+        } else if (responseType == 'json') {
+          try {
+            data = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+          } catch (_) {
+            // 非 2xx（如 404 的 HTML 页）不是解析问题：把原文和状态码
+            // 交回插件判断，不冒充 UPSTREAM_CHANGED 更不冒充网络错误。
+            final status = response.statusCode ?? 0;
+            if (status >= 200 && status < 300) {
+              throw PluginCallException('UPSTREAM_CHANGED', S.current.responseNotValidJson);
+            }
+            data = utf8.decode(bytes, allowMalformed: true);
+          }
+        } else {
+          data = utf8.decode(bytes, allowMalformed: true);
+        }
+        return {
+          'status': response.statusCode ?? 0,
+          'ok': (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 300,
+          'url': response.realUri.toString(),
+          'headers': responseHeaders,
+          'setCookies': setCookies,
+          'data': data,
+          'fromCache': false,
+        };
+      } on PluginCallException {
+        rethrow;
+      } on DioException catch (e) {
+        lastError = e;
+        if (attempt < retry) {
+          await Future<void>.delayed(Duration(milliseconds: attempt == 0 ? 400 : 1200));
+          continue;
+        }
+      }
+    }
+    LogUtil.v('插件网络请求失败详情: ${lastError?.message}');
+    if (lastError == null) {
+      throw PluginCallException('NETWORK', S.current.vodNetworkError);
+    }
+    // 按状态码/类型定性：404 资源不存在、403 无权限、5xx 服务异常、
+    // 超时单独一类，只有连接失败才是网络错误。
+    final classified = dioErrorClassification(lastError);
+    throw PluginCallException(classified.code, classified.message);
+  }
+
+  // ---- storage（按插件 id 隔离，sp_util 持久化） ----
+
+  String get _storagePrefix => 'plugin_storage_${meta.id}_';
+
+  dynamic _storageGet(String key) {
+    final raw = SpUtil.getString('$_storagePrefix$key');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return jsonDecode(raw);
+    } catch (_) {
+      return raw;
+    }
+  }
+
+  Future<void> _storageSet(String key, dynamic value) async {
+    await SpUtil.putString('$_storagePrefix$key', jsonEncode(value));
+  }
+
+  Future<void> _storageDelete(String key) async {
+    await SpUtil.remove('$_storagePrefix$key');
+  }
+
+  List<String> _storageKeys(String? prefix) {
+    final keys = SpUtil.getKeys() ?? const <String>{};
+    return keys
+        .where((k) => k.startsWith(_storagePrefix))
+        .map((k) => k.substring(_storagePrefix.length))
+        .where((k) => prefix == null || k.startsWith(prefix))
+        .toList();
+  }
+
+  Future<void> _storageClear() async {
+    for (final key in _storageKeys(null)) {
+      await _storageDelete(key);
+    }
+  }
+
+  // ---- cookies（基础版：按插件隔离的简单罐） ----
+
+  String get _cookieKey => 'plugin_cookies_${meta.id}';
+
+  List<Map<String, dynamic>> _loadCookies() {
+    final raw = SpUtil.getString(_cookieKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return (jsonDecode(raw) as List).whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _saveCookies(List<Map<String, dynamic>> cookies) async {
+    await SpUtil.putString(_cookieKey, jsonEncode(cookies));
+  }
+
+  bool _cookieMatches(Map<String, dynamic> cookie, Uri uri) {
+    final domain = (cookie['domain'] ?? '').toString();
+    if (domain.isNotEmpty && uri.host != domain && !uri.host.endsWith('.$domain')) return false;
+    final path = (cookie['path'] ?? '/').toString();
+    if (!uri.path.startsWith(path)) return false;
+    final expiresAt = (cookie['expiresAt'] as num?)?.toInt();
+    if (expiresAt != null && expiresAt < DateTime.now().millisecondsSinceEpoch) return false;
+    return true;
+  }
+
+  String _cookieHeaderFor(Uri uri) {
+    return _loadCookies().where((c) => _cookieMatches(c, uri)).map((c) => '${c['name']}=${c['value']}').join('; ');
+  }
+
+  List<Map<String, dynamic>> _cookiesGet(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return const [];
+    return _loadCookies().where((c) => _cookieMatches(c, uri)).toList();
+  }
+
+  Future<void> _cookiesSet(Map<String, dynamic> params) async {
+    final uri = Uri.tryParse(params['url']?.toString() ?? '');
+    final cookie = (params['cookie'] as Map?)?.cast<String, dynamic>() ?? const {};
+    if (uri == null || cookie['name'] == null) return;
+    final cookies = _loadCookies()
+      ..removeWhere((c) => c['name'] == cookie['name'] && (c['domain'] ?? uri.host) == (cookie['domain'] ?? uri.host));
+    cookies.add({
+      'name': cookie['name'].toString(),
+      'value': cookie['value']?.toString() ?? '',
+      'domain': (cookie['domain'] ?? uri.host).toString(),
+      'path': (cookie['path'] ?? '/').toString(),
+      if (cookie['expiresAt'] != null) 'expiresAt': cookie['expiresAt'],
+    });
+    await _saveCookies(cookies);
+  }
+
+  Future<void> _cookiesClear(String? url) async {
+    if (url == null || url.isEmpty) {
+      await SpUtil.remove(_cookieKey);
+      return;
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    await _saveCookies(_loadCookies().where((c) => !_cookieMatches(c, uri)).toList());
+  }
+
+  Future<void> _saveSetCookies(Uri uri, List<String> setCookies) async {
+    if (setCookies.isEmpty) return;
+    for (final raw in setCookies) {
+      final parts = raw.split(';');
+      final first = parts.first.trim();
+      final eq = first.indexOf('=');
+      if (eq <= 0) continue;
+      var domain = uri.host;
+      var path = '/';
+      for (final part in parts.skip(1)) {
+        final kv = part.trim().split('=');
+        if (kv.length != 2) continue;
+        if (kv[0].toLowerCase() == 'domain') domain = kv[1].trim().replaceFirst(RegExp(r'^\.'), '');
+        if (kv[0].toLowerCase() == 'path') path = kv[1].trim();
+      }
+      await _cookiesSet({
+        'url': uri.toString(),
+        'cookie': {'name': first.substring(0, eq), 'value': first.substring(eq + 1), 'domain': domain, 'path': path},
+      });
+    }
+  }
+
+  // ---- crypto helpers ----
+
+  crypto_pkg.Hash _hash(String algorithm) {
+    switch (algorithm.toLowerCase()) {
+      case 'md5':
+        return crypto_pkg.md5;
+      case 'sha1':
+        return crypto_pkg.sha1;
+      case 'sha256':
+        return crypto_pkg.sha256;
+      case 'sha512':
+        return crypto_pkg.sha512;
+      default:
+        throw PluginCallException('INVALID_ARGUMENT', S.current.unsupportedDigestAlgorithm(algorithm));
+    }
+  }
+
+  Uint8List _aes(dynamic params, Uint8List data, {required bool encrypt}) {
+    final map = (params as Map).cast<String, dynamic>();
+    final modeName = (map['mode'] ?? 'cbc').toString().toLowerCase();
+    final key = encrypt_pkg.Key(_bytesOf(map['key']));
+    final ivBytes = map['iv'] == null ? null : _bytesOf(map['iv']);
+    final mode = switch (modeName) {
+      'ecb' => encrypt_pkg.AESMode.ecb,
+      'ctr' => encrypt_pkg.AESMode.ctr,
+      'gcm' => encrypt_pkg.AESMode.gcm,
+      _ => encrypt_pkg.AESMode.cbc,
+    };
+    final padding = map['padding']?.toString() == 'none' ? null : 'PKCS7';
+    final encrypter = encrypt_pkg.Encrypter(encrypt_pkg.AES(key, mode: mode, padding: padding));
+    final iv = ivBytes == null ? encrypt_pkg.IV(Uint8List(16)) : encrypt_pkg.IV(ivBytes);
+    try {
+      if (encrypt) {
+        return encrypter.encryptBytes(data, iv: iv).bytes;
+      }
+      return Uint8List.fromList(encrypter.decryptBytes(encrypt_pkg.Encrypted(data), iv: iv));
+    } catch (e) {
+      LogUtil.v('插件 AES ${encrypt ? '加密' : '解密'}失败详情: $e');
+      throw PluginCallException('INVALID_ARGUMENT', S.current.vodErrorParseFailed);
+    }
+  }
+
+  Uint8List _bytesOf(dynamic value) {
+    if (value is Uint8List) return value;
+    if (value is List) return Uint8List.fromList(value.map((e) => (e as num).toInt() & 0xff).toList());
+    return Uint8List.fromList(utf8.encode(value?.toString() ?? ''));
+  }
+
+  String _padBase64(String text) {
+    final remainder = text.length % 4;
+    if (remainder == 0) return text;
+    return text + '=' * (4 - remainder);
+  }
+}

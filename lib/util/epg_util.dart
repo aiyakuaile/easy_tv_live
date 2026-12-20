@@ -14,104 +14,72 @@ import 'package:xml/xml.dart';
 class EpgUtil {
   EpgUtil._();
 
-  static final _EPGMap = <String, EpgModel>{};
+  static final _epgMap = <String, EpgModel>{};
   static Iterable<XmlElement>? _programmes;
-  static CancelToken? _cancelToken;
 
   static Future<EpgModel?> getEpg(Channel? model) async {
     if (model == null) return null;
+    // 只用订阅源自带的 XML 节目单，没有就不加载 EPG。
+    final programmes = _programmes;
+    if (programmes == null || programmes.isEmpty) return null;
 
-    String channelKey = '';
-    String channel = '';
-    String date = '';
-    final isHasXml = _programmes != null && _programmes!.isNotEmpty;
-    LogUtil.v('加载EPG:::$isHasXml:::${_programmes?.length}');
-    if (model.id != null && model.id != '' && isHasXml) {
-      channelKey = model.id!;
-    } else {
-      channel = model.title!.replaceAll(' ', '').replaceAll('-', '');
-      date = DateUtil.formatDate(DateTime.now(), format: "yyyyMMdd");
-      channelKey = "$date-$channel";
-    }
+    final channelKey = (model.id != null && model.id!.isNotEmpty) ? model.id! : (model.title ?? '');
+    final cached = _epgMap[channelKey];
+    if (cached != null) return cached;
 
-    if (_EPGMap.containsKey(channelKey)) {
-      final cacheModel = _EPGMap[channelKey]!;
-      LogUtil.v('命中EPG:::${cacheModel.toJson()}');
-      return cacheModel;
-    }
-
-    if (isHasXml) {
-      EpgModel epgModel = EpgModel(channelName: model.title, epgData: []);
-      for (var programme in _programmes!) {
-        final channel = programme.getAttribute('channel');
-        if (channel == model.id || channel == model.title) {
-          final start = programme.getAttribute('start')!;
-          final dateStart = DateUtil.formatDate(DateUtil.parseCustomDateTimeString(start), format: "HH:mm");
-          final stop = programme.getAttribute('stop')!;
-          final dateEnd = DateUtil.formatDate(DateUtil.parseCustomDateTimeString(stop), format: "HH:mm");
-          final title = programme.findAllElements('title').first.innerText;
-          epgModel.epgData!.add(EpgData(title: title, start: dateStart, end: dateEnd));
-        }
+    final epgModel = EpgModel(channelName: model.title, epgData: []);
+    for (final programme in programmes) {
+      final channel = programme.getAttribute('channel');
+      if (channel == model.id || channel == model.title) {
+        final start = programme.getAttribute('start')!;
+        final dateStart = DateUtil.formatDate(DateUtil.parseCustomDateTimeString(start), format: "HH:mm");
+        final stop = programme.getAttribute('stop')!;
+        final dateEnd = DateUtil.formatDate(DateUtil.parseCustomDateTimeString(stop), format: "HH:mm");
+        final title = programme.findAllElements('title').first.innerText;
+        epgModel.epgData!.add(EpgData(title: title, start: dateStart, end: dateEnd));
       }
-      if (epgModel.epgData!.isEmpty) return null;
-      _EPGMap[channelKey] = epgModel;
-      return epgModel;
     }
-
-    try {
-      _cancelToken?.cancel();
-      _cancelToken ??= CancelToken();
-      final epgRes = await HttpUtil().getRequest('https://epg.v1.mk/json?ch=$channel&date=$date', cancelToken: _cancelToken, isShowLoading: false);
-      LogUtil.v('epgRes:::$epgRes');
-      _cancelToken = null;
-      if (epgRes != null) {
-        LogUtil.v('epgRes:channelName::${epgRes['channel_name']}');
-        if (channel.contains(epgRes['channel_name'])) {
-          final epg = EpgModel.fromJson(epgRes);
-          _EPGMap[channelKey] = epg;
-          return epg;
-        }
-      }
-    } catch (e) {
-      LogUtil.v('epgRes:error::$e');
-    }
-    return null;
+    if (epgModel.epgData!.isEmpty) return null;
+    _epgMap[channelKey] = epgModel;
+    return epgModel;
   }
 
-  static loadEPGXML(String url) async {
+  static Future<void> loadEPGXML(String url) async {
     int index = 0;
     String uStr = url.replaceAll(' ', '').replaceAll('.xml/http', '.xml,http').replaceAll('.gz/http', '.gz,http');
     final urlLink = uStr.split(',');
     XmlDocument? tempXmlDocument;
     while (tempXmlDocument == null && index < urlLink.length) {
       final cUrl = urlLink[index];
-      if (cUrl.endsWith('.gz')) {
-        final res = await HttpUtil().getRequest(cUrl, isShowLoading: false, options: Options(responseType: ResponseType.bytes));
-        if (res != null) {
-          final zipper = GZip();
-          final decRes = await zipper.decompress(res);
-          String strRes = utf8.decode(decRes, allowMalformed: true);
-          tempXmlDocument = XmlDocument.parse(strRes);
+      index += 1;
+      try {
+        if (cUrl.endsWith('.gz')) {
+          final res = await HttpUtil().getRequest(cUrl, isShowLoading: false, options: Options(responseType: ResponseType.bytes));
+          if (res != null) {
+            final zipper = GZip();
+            final decRes = await zipper.decompress(res);
+            final strRes = utf8.decode(decRes, allowMalformed: true);
+            tempXmlDocument = XmlDocument.parse(strRes);
+          }
         } else {
-          tempXmlDocument = null;
-          index += 1;
+          final res = await HttpUtil().getRequest(cUrl, isShowLoading: false);
+          if (res != null) {
+            tempXmlDocument = XmlDocument.parse(res.toString());
+          }
         }
-      } else {
-        final res = await HttpUtil().getRequest(cUrl, isShowLoading: false);
-        if (res != null) {
-          tempXmlDocument = XmlDocument.parse(res.toString());
-        } else {
-          tempXmlDocument = null;
-          index += 1;
-        }
+      } catch (e) {
+        // 单个 EPG 源坏掉不影响尝试下一个
+        LogUtil.v('EPG XML 解析失败，尝试下一个源:::::$cUrl:::::$e');
+        tempXmlDocument = null;
       }
     }
     _programmes = tempXmlDocument?.findAllElements('programme');
   }
 
-  static resetEPGXML() {
+  static void resetEPGXML() {
     LogUtil.v('****reset EPG Xml ****');
     _programmes = null;
+    _epgMap.clear();
   }
 }
 

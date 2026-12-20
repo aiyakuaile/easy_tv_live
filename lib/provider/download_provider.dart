@@ -1,6 +1,6 @@
-import 'package:apk_installer/apk_installer.dart';
+import 'package:flutter/services.dart';
 import 'package:easy_tv_live/util/log_util.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/http_util.dart';
@@ -20,13 +20,21 @@ class DownloadProvider extends ChangeNotifier {
     LogUtil.v('download apk :::: $url');
     LogUtil.v('apk save path:::: $savePath');
 
-    final code = await HttpUtil().downloadFile(url, savePath, progressCallback: (double currentProgress) {
-      _progress = currentProgress;
-      notifyListeners();
-    });
+    final code = await HttpUtil().downloadFile(
+      url,
+      savePath,
+      progressCallback: (double currentProgress) {
+        _progress = currentProgress;
+        notifyListeners();
+      },
+    );
     if (code == 200) {
       _isDownloading = false;
-      await ApkInstaller.installApk(filePath: savePath);
+      try {
+        await const MethodChannel('easy_tv_live/device').invokeMethod('installApk', {'path': savePath});
+      } catch (e) {
+        LogUtil.v('install apk failed: $e');
+      }
       notifyListeners();
     } else {
       _isDownloading = false;

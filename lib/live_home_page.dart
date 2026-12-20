@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/provider/download_provider.dart';
@@ -6,11 +7,10 @@ import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/latency_checker_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
 import 'package:easy_tv_live/widget/focus_button.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
 import 'package:provider/provider.dart';
-import 'package:responsive_builder/responsive_builder.dart';
+import 'package:dpad/dpad.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -25,10 +25,18 @@ import 'util/env_util.dart';
 import 'util/epg_util.dart';
 import 'util/log_util.dart';
 import 'util/m3u_util.dart';
+import 'util/player_kernel_util.dart';
+import 'util/system_ui_util.dart';
 import 'widget/empty_page.dart';
+import 'util/app_theme.dart';
+import 'widget/app_focusable.dart';
+import 'widget/app_toast.dart';
+import 'widget/live_glass.dart';
 
 class LiveHomePage extends StatefulWidget {
-  const LiveHomePage({super.key});
+  /// false 表示设置/订阅页在前台：暂停且不启动播放，回首页恢复。
+  final bool active;
+  const LiveHomePage({super.key, this.active = true});
 
   @override
   State<LiveHomePage> createState() => _LiveHomePageState();
@@ -45,17 +53,33 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   VideoPlayerController? _playerController;
 
+  /// 请求资源中（拉频道列表）：左上角小转圈，请求回来就消失。
+  bool _isRequesting = true;
+
+  /// 播放中缓冲：同位置左上角小转圈。未出首帧时由雪花占位图
+  /// 表达加载，不转圈（控制器初始化后监听才同步此状态）。
   bool isBuffering = false;
 
   bool isPlaying = false;
-  double aspectRatio = 16/9;
+  double aspectRatio = 16 / 9;
 
   bool _drawerIsOpen = false;
 
   int _channelSerialNum = 1;
+  int _playGeneration = 0;
+  bool _errorHandling = false;
+  // 双内核兜底状态：当前线路是否已用 fvp 重试过、全部线路失败后是否已 fvp 兜底过
+  bool _fvpRetriedCurrentLine = false;
+  bool _fvpFallbackTried = false;
+  bool _forceFvp = false;
 
-  _playVideo(String entMsg) async {
-    if (_currentChannel == null) return;
+  Future<void> _playVideo(String entMsg) async {
+    if (!widget.active) return;
+    if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) {
+      return;
+    }
+    final generation = ++_playGeneration;
+    _errorHandling = false;
     _channelSerialNum = _currentChannel!.serialNum ?? 1;
     int timeoutNum = 15;
     if (mounted) {
@@ -63,25 +87,36 @@ class _LiveHomePageState extends State<LiveHomePage> {
       timeoutNum = context.read<ThemeProvider>().timeoutSwitchLine;
     }
     toastString = S.current.lineToast(_sourceIndex + 1, _currentChannel!.title ?? '');
+    isPlaying = false;
+    isBuffering = false;
     setState(() {});
     final url = _currentChannel!.urls![_sourceIndex > _currentChannel!.urls!.length - 1 ? 0 : _sourceIndex].toString();
     LogUtil.v('PlayVideo:【$entMsg】正在播放:$_sourceIndex::${_currentChannel!.toJson()}');
     try {
       if (_playerController != null) {
-        _playerController?.removeListener(_videoListener);
-        await _playerController?.pause();
-        if (_playerController!.value.isInitialized) {
-          await _playerController?.dispose();
-        }
+        final old = _playerController!;
         _playerController = null;
-        setState(() {});
+        old.removeListener(_videoListener);
+        // 未初始化完成的旧控制器也要释放，否则切台/切内核后它会成孤儿。
+        try {
+          unawaited(old.setVolume(0).catchError((_) {}));
+          await old.pause();
+        } catch (_) {}
+        try {
+          await old.dispose();
+        } catch (_) {}
+        if (mounted) setState(() {});
       }
+      if (generation != _playGeneration || !mounted) return;
       await Future.delayed(Duration.zero);
       LogUtil.v('检测User-Agent::::::${_channelListModel?.uaHint}');
       final httpHeader = <String, String>{};
       if (_channelListModel != null && _channelListModel!.uaHint != null && _channelListModel!.uaHint!.isNotEmpty) {
         httpHeader['User-Agent'] = _channelListModel!.uaHint!;
       }
+      final useFvp = _forceFvp || PlayerKernelUtil.needsFvp(url);
+      PlayerKernelUtil.ensureKernel(useFvp: useFvp);
+      LogUtil.v('播放内核: ${useFvp ? 'fvp' : '原生'} url=$url');
       _playerController = VideoPlayerController.networkUrl(
         Uri.parse(url),
         videoPlayerOptions: VideoPlayerOptions(
@@ -91,108 +126,165 @@ class _LiveHomePageState extends State<LiveHomePage> {
         ),
         httpHeaders: httpHeader,
       )..setVolume(1.0);
-      await _playerController!.initialize().timeout(
+      final controller = _playerController!;
+      await controller.initialize().timeout(
         Duration(seconds: timeoutNum),
         onTimeout: () {
           LogUtil.v('视频初始化超时');
           throw TimeoutException('Video initialization timeout', Duration(seconds: timeoutNum));
         },
       );
-      _playerController!.addListener(_videoListener);
-      _playerController!.play();
+      if (generation != _playGeneration || !mounted) {
+        // 快速切台/切到影视首页时旧播放器初始化完成已过期，
+        // 直接释放避免串台、后台出声。
+        if (identical(_playerController, controller)) _playerController = null;
+        controller.removeListener(_videoListener);
+        try {
+          await controller.pause();
+        } catch (_) {}
+        await controller.dispose();
+        return;
+      }
+      controller.addListener(_videoListener);
+      if (!widget.active) {
+        // 初始化期间进了设置/订阅页：不启动，回首页再播。
+        if (mounted) {
+          setState(() {
+            isPlaying = controller.value.isPlaying;
+          });
+        }
+        await controller.pause();
+        return;
+      }
+      unawaited(controller.play());
       setState(() {
-        toastString = S.current.loading;
-        aspectRatio = _playerController?.value.aspectRatio ?? 16/9;
+        isPlaying = controller.value.isPlaying;
+        isBuffering = controller.value.isBuffering;
+        toastString = '';
+        aspectRatio = _playerController?.value.aspectRatio ?? 16 / 9;
       });
     } catch (e) {
+      if (generation != _playGeneration || !mounted) return;
       LogUtil.v('播放出错:::::$e');
-      _sourceIndex += 1;
-      if (_sourceIndex > _currentChannel!.urls!.length - 1) {
-        _sourceIndex = _currentChannel!.urls!.length - 1;
+      final handled = await _handlePlayFailure(e.toString());
+      if (!handled && mounted) {
         setState(() {
+          isPlaying = false;
+          isBuffering = false;
           toastString = S.current.playError(_currentChannel!.title ?? '');
         });
-      } else {
-        setState(() {
-          toastString = S.current.switchLine(_sourceIndex + 1);
-        });
-        await Future.delayed(const Duration(seconds: 2));
-        _playVideo('错误拦截后再次进入，并触发切换线路');
       }
     }
   }
 
-  _videoListener() async {
-    if (_playerController == null) return;
-    // LogUtil.v('播放状态:::::${_playerController!.value.toString()}');
-    if (_playerController!.value.hasError && !_playerController!.value.isCompleted) {
-      _sourceIndex += 1;
-      if (_sourceIndex > _currentChannel!.urls!.length - 1) {
-        if (_playerController!.value.errorDescription != null) {
-          setState(() {
-            toastString = S.current.playError(_currentChannel!.title ?? '');
-          });
-        } else {
-          _sourceIndex = 0;
-          setState(() {
-            toastString = S.current.playReconnect;
-          });
-          await Future.delayed(const Duration(seconds: 2));
-          _playVideo('videoListener事件监听进入:触发播放重连:::');
-        }
-      } else {
+  /// 播放失败处理：格式不支持先 fvp 重试同一条线路；网络类切线路；
+  /// 全部线路失败后用 fvp 兜底重试第一条。返回 true 表示已安排重试。
+  Future<bool> _handlePlayFailure(String? errorDescription) async {
+    final urls = _currentChannel!.urls!;
+    final currentUrl = urls[_sourceIndex > urls.length - 1 ? 0 : _sourceIndex].toString();
+    final usingFvp = _forceFvp || PlayerKernelUtil.needsFvp(currentUrl);
+    // 格式不支持且还没用 fvp 试过这条线路：同线路切 fvp 重试
+    if (!usingFvp && !_fvpRetriedCurrentLine && PlayerKernelUtil.isFormatError(errorDescription)) {
+      _fvpRetriedCurrentLine = true;
+      _forceFvp = true;
+      LogUtil.v('格式不支持，切 fvp 重试当前线路: $errorDescription');
+      await Future.delayed(const Duration(seconds: 1));
+      unawaited(_playVideo('格式不支持切fvp重试'));
+      return true;
+    }
+    _forceFvp = false;
+    _fvpRetriedCurrentLine = false;
+    _sourceIndex += 1;
+    if (_sourceIndex > urls.length - 1) {
+      // 全部线路失败：还没 fvp 兜底过则用 fvp 试第一条
+      if (!_fvpFallbackTried && !PlayerKernelUtil.needsFvp(urls.first.toString())) {
+        _fvpFallbackTried = true;
+        _forceFvp = true;
+        _sourceIndex = 0;
+        LogUtil.v('全部线路失败，fvp 兜底重试第一条');
         setState(() {
-          toastString = '${S.current.switchLine(_sourceIndex + 1)}...';
+          toastString = S.current.playReconnect;
         });
         await Future.delayed(const Duration(seconds: 2));
-        _playVideo('videoListener事件监听进入:触发切换线路:::');
+        unawaited(_playVideo('全部线路失败fvp兜底'));
+        return true;
       }
-      return;
+      // 无明确错误描述（多为直播流中断）：保持原有自动重连行为
+      if (errorDescription == null) {
+        _fvpFallbackTried = false;
+        _sourceIndex = 0;
+        setState(() {
+          toastString = S.current.playReconnect;
+        });
+        await Future.delayed(const Duration(seconds: 2));
+        unawaited(_playVideo('播放中断自动重连'));
+        return true;
+      }
+      _sourceIndex = urls.length - 1;
+      return false;
     }
-    if (isBuffering != _playerController!.value.isBuffering) {
-      setState(() {
-        isBuffering = _playerController!.value.isBuffering;
-      });
-    }
+    setState(() {
+      toastString = S.current.switchLine(_sourceIndex + 1);
+    });
+    await Future.delayed(const Duration(seconds: 2));
+    unawaited(_playVideo('播放失败切换线路'));
+    return true;
+  }
 
-    if (isPlaying != _playerController!.value.isPlaying) {
+  Future<void> _videoListener() async {
+    if (_playerController == null || _currentChannel == null || !mounted) return;
+    final value = _playerController!.value;
+    // 缓冲状态先同步再处理错误：报错分支 return 不能挡住
+    // buffering 结束的同步，否则左上角转圈残留。
+    final buffering = value.isInitialized && value.isBuffering;
+    if (isPlaying != value.isPlaying || isBuffering != buffering) {
       setState(() {
-        isPlaying = _playerController!.value.isPlaying;
+        isPlaying = value.isPlaying;
+        isBuffering = buffering;
       });
+    }
+    if (value.hasError && !value.isCompleted) {
+      if (_errorHandling) return;
+      _errorHandling = true;
+      final handled = await _handlePlayFailure(value.errorDescription);
+      if (!handled && mounted) {
+        setState(() {
+          isPlaying = false;
+          isBuffering = false;
+          toastString = S.current.playError(_currentChannel!.title ?? '');
+        });
+      }
     }
   }
 
-  _onTapChannel(Channel? model) {
+  void _onTapChannel(Channel? model) {
     _currentChannel = model;
     _sourceIndex = 0;
+    _fvpRetriedCurrentLine = false;
+    _fvpFallbackTried = false;
+    _forceFvp = false;
     if (_channelListModel != null && model != null) {
       _channelListModel!.playGroupIndex = model.groupIndex;
       _channelListModel!.playChannelIndex = model.channelIndex;
     }
     LogUtil.v('切换频道:::::${_currentChannel?.toJson()}');
-    _playVideo('onTapChannel方法进入');
+    unawaited(_playVideo('onTapChannel方法进入'));
   }
 
   @override
   void initState() {
     super.initState();
-    EasyLoading.instance
-      ..loadingStyle = EasyLoadingStyle.custom
-      ..indicatorColor = Colors.black
-      ..textColor = Colors.black
-      ..backgroundColor = Colors.white70;
-    // if (!EnvUtil.isMobile) windowManager.setTitleBarStyle(TitleBarStyle.hidden);
     Future.delayed(Duration.zero, _loadData);
   }
 
-  _loadData() async {
-    await RemoteUtil.getRemoteData(context);
+  Future<void> _loadData() async {
+    await RemoteUtil.getRemoteData(context, false);
     await _parseData(true);
     if (mounted) {
       if (context.read<ThemeProvider>().useAutoUpdate && Platform.isAndroid) {
         final url = await CheckVersionUtil.checkVersionAndAutoUpdate();
         if (mounted && url != null) {
-          EasyLoading.showToast('新版本开始下载，稍后为您自动安装', toastPosition: EasyLoadingToastPosition.top);
+          AppToast.show(S.current.newVersionDownloading, top: true);
           context.read<DownloadProvider>().downloadApk(url);
         }
       } else {
@@ -206,15 +298,53 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   @override
-  dispose() {
-    WakelockPlus.disable();
-    _playerController?.removeListener(_videoListener);
-    _playerController?.dispose();
+  void didUpdateWidget(LiveHomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      // 设置/订阅页到前台：只静音保活不暂停，暂停会让直播流
+      // 回首页时重新拉流，看起来像首页重新获取数据。
+      unawaited(_playerController?.setVolume(0).catchError((_) {}));
+    } else if (!oldWidget.active && widget.active) {
+      final controller = _playerController;
+      if (controller != null && controller.value.isInitialized) {
+        unawaited(controller.setVolume(1).catchError((_) {}));
+        if (!controller.value.isPlaying) unawaited(controller.play());
+      } else if (_currentChannel != null) {
+        unawaited(_playVideo('回首页恢复播放'));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    // 切到影视首页时作废在途初始化，并先静音/暂停再释放；
+    // 只 dispose 的话，释放完成前声音还在，内核切换后还可能停不掉。
+    _playGeneration++;
+    // 竖屏/横屏按钮锁的方向随直播页离开一并释放，
+    // 不能把影视首页钉死在一个方向。
+    SystemUiUtil.restoreAutoOrientation();
+    unawaited(WakelockPlus.disable());
+    final controller = _playerController;
+    _playerController = null;
+    if (controller != null) {
+      controller.removeListener(_videoListener);
+      unawaited(controller.setVolume(0).catchError((_) {}));
+      unawaited(controller.pause().catchError((_) {}));
+      unawaited(controller.dispose().catchError((_) {}));
+    }
     super.dispose();
   }
 
-  _parseData([bool isSkipRestSerialNum = false]) async {
-    final resMap = await M3uUtil.getDefaultM3uData();
+  Future<void> _parseData([bool isSkipRestSerialNum = false]) async {
+    if (mounted && !_isRequesting) setState(() => _isRequesting = true);
+    final PlayChannelListModel? resMap;
+    try {
+      resMap = await M3uUtil.getDefaultM3uData();
+    } finally {
+      // 请求回来（成功/失败）请求转圈就消失；之后起播靠雪花
+      // 占位，播放中缓冲再由缓冲状态驱动同一位置小转圈。
+      if (mounted && _isRequesting) setState(() => _isRequesting = false);
+    }
     _channelListModel = resMap;
     _sourceIndex = 0;
     if (mounted && !isSkipRestSerialNum) {
@@ -227,15 +357,22 @@ class _LiveHomePageState extends State<LiveHomePage> {
         _onTapChannel(channel ?? M3uUtil.serialNumMap['1']);
         if (_channelListModel!.type == PlayListType.m3u) {
           if (_channelListModel?.epgUrl != null && _channelListModel?.epgUrl != '') {
-            EpgUtil.loadEPGXML(_channelListModel!.epgUrl!);
+            unawaited(EpgUtil.loadEPGXML(_channelListModel!.epgUrl!));
           }
         }
       }
     } else {
       setState(() {
         _currentChannel = null;
-        _playerController?.dispose();
+        final old = _playerController;
         _playerController = null;
+        if (old != null) {
+          old.removeListener(_videoListener);
+          unawaited(old.pause().catchError((_) {}));
+          unawaited(old.dispose().catchError((_) {}));
+        }
+        isPlaying = false;
+        isBuffering = false;
         toastString = 'UNKNOWN';
       });
     }
@@ -250,34 +387,36 @@ class _LiveHomePageState extends State<LiveHomePage> {
         onTapChannel: _onTapChannel,
         toastString: toastString,
         controller: _playerController,
-        isBuffering: isBuffering,
         isPlaying: isPlaying,
+        isRequesting: _isRequesting,
+        isBuffering: isBuffering,
         aspectRatio: aspectRatio,
         onChangeSubSource: _parseData,
         changeChannelSources: _changeChannelSources,
       );
     }
     return Material(
-      child: OrientationLayoutBuilder(
-        portrait: (context) {
-          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-          return MobileVideoWidget(
-            toastString: toastString,
-            controller: _playerController,
-            changeChannelSources: _changeChannelSources,
-            isLandscape: false,
-            isBuffering: isBuffering,
-            isPlaying: isPlaying,
-            aspectRatio: aspectRatio,
-            onChangeSubSource: _parseData,
-            drawChild: ChannelDrawerPage(channelListModel: _channelListModel, onTapChannel: _onTapChannel, isLandscape: false),
-            onPreviousChannel: _previousChannel,
-            onNextChannel: _nextChannel,
-            onSwitchSource: _switchSource,
-          );
-        },
-        landscape: (context) {
-          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      child: OrientationBuilder(
+        builder: (context, orientation) {
+          // 系统栏由 LandscapeImmersive 按方向统一管理（横屏沉浸/竖屏恢复），
+          // 这里只按方向选布局，不再单独切系统栏。
+          if (orientation == Orientation.portrait) {
+            return MobileVideoWidget(
+              toastString: toastString,
+              controller: _playerController,
+              changeChannelSources: _changeChannelSources,
+              isLandscape: false,
+              isPlaying: isPlaying,
+              isRequesting: _isRequesting,
+              isBuffering: isBuffering,
+              aspectRatio: aspectRatio,
+              onChangeSubSource: _parseData,
+              drawChild: ChannelDrawerPage(channelListModel: _channelListModel, onTapChannel: _onTapChannel, isLandscape: false),
+              onPreviousChannel: _previousChannel,
+              onNextChannel: _nextChannel,
+              onSwitchSource: _switchSource,
+            );
+          }
           return PopScope(
             canPop: false,
             onPopInvokedWithResult: (didPop, _) {
@@ -319,24 +458,23 @@ class _LiveHomePageState extends State<LiveHomePage> {
                               onTap: _parseData,
                               // onHover: (bool isHover) {
                               //   if (isHover) {
-                              //     windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true);
                               //   } else {
-                              //     windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
                               //   }
                               // },
                               child: EmptyPage(
                                 onRefresh: _parseData,
-                                onEnterSetting: () async {
-                                  await M3uUtil.openAddSource(context);
-                                  _parseData();
+                                onOpenSubscriptionManagement: () async {
+                                  await M3uUtil.openAddSource(context, openSubscriptionManagement: true);
+                                  await _parseData();
                                 },
                               ),
                             )
                           : TableVideoWidget(
                               toastString: toastString,
                               controller: _playerController,
-                              isBuffering: isBuffering,
                               isPlaying: isPlaying,
+                              isRequesting: _isRequesting,
+                              isBuffering: isBuffering,
                               aspectRatio: aspectRatio,
                               drawerIsOpen: _drawerIsOpen,
                               changeChannelSources: _changeChannelSources,
@@ -357,10 +495,22 @@ class _LiveHomePageState extends State<LiveHomePage> {
     );
   }
 
-  Future<void> _changeChannelSources([FocusNode? videoNode]) async {
+  Future<void> _changeChannelSources() async {
     LogUtil.v('_changeChannelSources:::::::::::');
-    videoNode?.unfocus();
-    List<String> sources = _currentChannel!.urls!;
+    final sources = _currentChannel?.urls ?? const <String>[];
+    if (sources.isEmpty) return;
+    // 横屏与 TV：毛玻璃线路弹窗（非 TV 锚定右下按钮栏上方，TV 锚定右下）；
+    // 竖屏保持原底部弹层。
+    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (EnvUtil.isTV() || isLandscape) {
+      final selectedIndex = await _showLineGlassPanel(sources, tv: EnvUtil.isTV());
+      if (selectedIndex != null && _sourceIndex != selectedIndex) {
+        _sourceIndex = selectedIndex;
+        LogUtil.v('切换线路:====线路${_sourceIndex + 1}');
+        unawaited(_playVideo('changeChannelSources方法进入'));
+      }
+      return;
+    }
     final selectedIndex = await showModalBottomSheet(
       context: context,
       useRootNavigator: true,
@@ -368,59 +518,225 @@ class _LiveHomePageState extends State<LiveHomePage> {
       backgroundColor: Colors.black87,
       builder: (BuildContext context) {
         return SingleChildScrollView(
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 40),
-            color: Colors.transparent,
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: List.generate(sources.length, (index) {
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    FocusButton(
-                      autofocus: _sourceIndex == index,
-                      onTap: _sourceIndex == index
-                          ? null
-                          : () {
-                              Navigator.pop(context, index);
-                            },
-                      title: S.current.lineIndex(index + 1),
-                      selected: _sourceIndex == index,
-                    ),
-                    Positioned(
-                      top: -2,
-                      right: 8,
-                      child: FutureBuilder<Color>(
-                        future: LatencyCheckerUtil.checkLatencies(sources[index]),
-                        initialData: Colors.transparent,
-                        builder: (BuildContext context, AsyncSnapshot<Color> snapshot) {
-                          return Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(color: snapshot.data, borderRadius: BorderRadius.circular(4)),
-                          );
-                        },
+          child: DpadRegion(
+            debugLabel: 'line-sources',
+            horizontalEdge: DpadEdgeBehavior.lineWrap,
+            verticalEdge: DpadEdgeBehavior.stop,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 40),
+              color: Colors.transparent,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: List.generate(sources.length, (index) {
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      FocusButton(
+                        autofocus: _sourceIndex == index,
+                        onTap: _sourceIndex == index
+                            ? null
+                            : () {
+                                Navigator.pop(context, index);
+                              },
+                        title: S.current.lineIndex(index + 1),
+                        selected: _sourceIndex == index,
                       ),
-                    ),
-                  ],
-                );
-              }),
+                      Positioned(
+                        top: -2,
+                        right: 8,
+                        child: FutureBuilder<Color>(
+                          future: LatencyCheckerUtil.checkLatencies(sources[index], userAgent: _channelListModel?.uaHint),
+                          initialData: Colors.transparent,
+                          builder: (BuildContext context, AsyncSnapshot<Color> snapshot) {
+                            return Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(color: snapshot.data, borderRadius: BorderRadius.circular(4)),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+              ),
             ),
           ),
         );
       },
     );
-    videoNode?.requestFocus();
     if (selectedIndex != null && _sourceIndex != selectedIndex) {
       _sourceIndex = selectedIndex;
       LogUtil.v('切换线路:====线路${_sourceIndex + 1}');
-      _playVideo('changeChannelSources方法进入');
+      unawaited(_playVideo('changeChannelSources方法进入'));
     }
   }
 
-  _nextChannel() async {
+  /// 毛玻璃线路弹窗：右下毛玻璃面板，延迟色点 + 当前线路对勾。
+  /// TV 档放大一档、遥控焦点主题色框、打开落在当前线路。
+  Future<int?> _showLineGlassPanel(List<String> sources, {bool tv = false}) {
+    return showGeneralDialog<int>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: S.current.selectLine,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
+      transitionDuration: const Duration(milliseconds: 240),
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, animation, secondaryAnimation) {
+        final size = MediaQuery.sizeOf(context);
+        return Align(
+          alignment: Alignment.bottomRight,
+          child: Padding(
+            // 与底部按钮栏右边缘对齐，锚定在其上方。
+            padding: EdgeInsets.only(right: tv ? 48 : 28, bottom: tv ? 48 : 104),
+            child: SizedBox(
+              width: tv ? 420 : 340,
+              child: LiveGlassPanel(
+                radius: 28,
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                child: Material(
+                  color: Colors.transparent,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      LiveGlassTitle(S.current.selectLine, fontSize: tv ? 19 : 17),
+                      const SizedBox(height: 14),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: size.height - 220),
+                        child: DpadRegion(
+                          debugLabel: 'line-glass',
+                          verticalEdge: DpadEdgeBehavior.stop,
+                          horizontalEdge: DpadEdgeBehavior.stop,
+                          // TV 聚焦放大 1.06 后整宽条目左右缘越过列表
+                          // 视口，默认 hardEdge 把放大填充切平，焦点环
+                          // （根 Overlay 不裁剪）悬在可见填充外不贴合。
+                          // 与影视选集面板同款：放开列表裁剪、外层
+                          // ClipRect 只横向放宽 16（够条目宽 380×3%+环，
+                          // 落在面板 20 内边距内），纵向仍按视口裁剪。
+                          child: ClipRect(
+                            clipper: _LinePanelHorizontalClipper(tv ? 16 : 0),
+                            child: ListView.builder(
+                              clipBehavior: tv ? Clip.none : Clip.hardEdge,
+                              shrinkWrap: true,
+                              itemCount: sources.length,
+                              itemBuilder: (context, index) {
+                                final selected = _sourceIndex == index;
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: AppFocusable(
+                                    autofocus: tv && selected,
+                                    // 线路条目圆角 14，焦点框同圆角。
+                                    focusRadius: 14,
+                                    // 与影视选集条目同款显式高亮：按放大
+                                    // 1.06 后矩形绘制，只外扩 1 让 2px 环
+                                    // 骑按钮边缘、同心圆角 14×1.06+1 贴合；
+                                    // 走全局高亮时圆角靠形状探测，与放大后
+                                    // 按钮不一致，框比按钮大一圈。
+                                    highlight: tv
+                                        ? DpadHighlight(
+                                            duration: const Duration(milliseconds: 240),
+                                            curve: Curves.easeOutCubic,
+                                            padding: const EdgeInsets.all(1),
+                                            nudgeOffset: 8,
+                                            effects: [
+                                              DpadHighlightSpotlightEffect(
+                                                color: AppTheme.accent,
+                                                opacity: 0.16,
+                                                borderRadius: 14 * 1.06 + 1,
+                                              ),
+                                              DpadHighlightRingEffect(
+                                                color: AppTheme.accent,
+                                                width: 2,
+                                                pressedScale: 0.98,
+                                                borderRadius: 14 * 1.06 + 1,
+                                              ),
+                                            ],
+                                          )
+                                        : null,
+                                    onSelect: selected ? null : () => Navigator.pop(context, index),
+                                    builder: (context, state, child) {
+                                      return AnimatedContainer(
+                                        duration: const Duration(milliseconds: 180),
+                                        curve: Curves.easeOutCubic,
+                                        height: tv ? 64 : 54,
+                                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? AppTheme.accent.withValues(alpha: 0.16)
+                                              : Colors.white.withValues(alpha: state.focused ? 0.1 : 0.05),
+                                          borderRadius: BorderRadius.circular(14),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            FutureBuilder<Color>(
+                                              future: LatencyCheckerUtil.checkLatencies(
+                                                sources[index],
+                                                userAgent: _channelListModel?.uaHint,
+                                              ),
+                                              initialData: Colors.transparent,
+                                              builder: (context, snapshot) {
+                                                return Container(
+                                                  width: 8,
+                                                  height: 8,
+                                                  decoration: BoxDecoration(color: snapshot.data, shape: BoxShape.circle),
+                                                );
+                                              },
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Text(
+                                                S.current.lineIndex(index + 1),
+                                                style: TextStyle(
+                                                  color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
+                                                  fontSize: tv ? 17 : 15,
+                                                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                            if (selected)
+                                              Container(
+                                                width: 22,
+                                                height: 22,
+                                                decoration: BoxDecoration(color: AppTheme.bright, shape: BoxShape.circle),
+                                                child: const Icon(Icons.check, color: Colors.white, size: 15),
+                                              ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                    child: const SizedBox.shrink(),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _nextChannel() {
     if (toastString == 'UNKNOWN') return;
     final lastIndex = _channelSerialNum + 1;
     final channel = M3uUtil.serialNumMap[lastIndex.toString()];
@@ -429,11 +745,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playGroupIndex = channel.groupIndex;
       _onTapChannel.call(channel);
     } else {
-      EasyLoading.showToast('已是最后一个节目');
+      AppToast.show(S.current.lastProgram);
     }
   }
 
-  _previousChannel() async {
+  void _previousChannel() {
     if (toastString == 'UNKNOWN') return;
     final lastIndex = _channelSerialNum - 1;
     final channel = M3uUtil.serialNumMap[lastIndex.toString()];
@@ -442,34 +758,48 @@ class _LiveHomePageState extends State<LiveHomePage> {
       _channelListModel!.playGroupIndex = channel.groupIndex;
       _onTapChannel.call(channel);
     } else {
-      EasyLoading.showToast('已是第一个节目');
+      AppToast.show(S.current.firstProgram);
     }
   }
 
-  _switchSource() async {
+  void _switchSource() {
     if (toastString == 'UNKNOWN') return;
     _sourceIndex = (_sourceIndex + 1) % _currentChannel!.urls!.length;
     if (_currentChannel!.urls!.length == 1) {
-      EasyLoading.showToast('🤣没有更多线路！');
+      AppToast.show(S.current.noMoreLines);
     }
-    _playVideo('switchSource点击屏幕切换线路方法进入');
+    unawaited(_playVideo('switchSource点击屏幕切换线路方法进入'));
   }
 
-  _pushSettingPage(BuildContext context) async {
+  Future<void> _pushSettingPage(BuildContext context) async {
     LogUtil.v('设置：：：：');
-    _playerController?.pause();
+    _playerController?.setVolume(0);
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
     if (isChange) {
-      _parseData();
+      unawaited(_parseData());
     } else {
-      _playerController?.play();
+      _playerController?.setVolume(1);
     }
   }
 
-  _pushChannelDrawer(BuildContext context) {
+  void _pushChannelDrawer(BuildContext context) {
     if (toastString == 'UNKNOWN') return;
     LogUtil.v('节目菜单：：：：');
     Scaffold.of(context).openDrawer();
   }
+}
+
+/// 线路面板横向裁剪放宽：TV 聚焦放大后整宽条目左右溢出列表
+/// 视口，只横向放宽 [expand] 让放大填充完整可见、焦点环骑边缘，
+/// 纵向不放宽，滚动内容不盖标题行。
+class _LinePanelHorizontalClipper extends CustomClipper<Rect> {
+  final double expand;
+  const _LinePanelHorizontalClipper(this.expand);
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(-expand, 0, size.width + expand, size.height);
+
+  @override
+  bool shouldReclip(_LinePanelHorizontalClipper oldClipper) => oldClipper.expand != expand;
 }

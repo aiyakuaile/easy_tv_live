@@ -1,18 +1,20 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import 'dart:io';
 
 import 'package:easy_tv_live/entity/play_channel_list_model.dart';
-import 'package:easy_tv_live/util/date_util.dart';
-import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_easyloading_plus/flutter_easyloading_plus.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sp_util/sp_util.dart';
 
 import '../entity/sub_scribe_model.dart';
 import '../generated/l10n.dart';
-import '../tv/tv_setting_page.dart';
+import '../router_keys.dart';
+import '../setting/setting_page.dart';
 import 'log_util.dart';
+import '../widget/app_toast.dart';
 
 class M3uUtil {
   M3uUtil._();
@@ -39,11 +41,11 @@ class M3uUtil {
           m3uData = await m3uFile.readAsString();
           await SpUtil.putString('m3u_cache', m3uData);
         } else {
-          EasyLoading.showToast(S.current.noFile);
+          AppToast.show(S.current.noFile);
           return null;
         }
       } else {
-        final newRes = await HttpUtil().getRequest(defaultModel.link == 'default' ? EnvUtil.videoDefaultChannelHost() : defaultModel.link!);
+        final newRes = await HttpUtil().getRequest(defaultModel.link!, isShowLoading: false);
         if (newRes != null) {
           LogUtil.v('已获取新数据::::::');
           m3uData = newRes;
@@ -60,14 +62,9 @@ class M3uUtil {
         return null;
       }
     } else {
-      m3uData = await _fetchData();
-      final defaultModel = SubScribeModel(
-        time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
-        link: 'default',
-        selected: true,
-      );
-      await saveLocalData([defaultModel]);
-      currentPlayChannelLink = defaultModel.link;
+      // 无内置默认订阅源：无订阅时返回空，首页走空状态引导添加。
+      currentPlayChannelLink = '';
+      return null;
     }
     String ua = '';
     if (currentPlayChannelLink!.startsWith('http')) {
@@ -99,34 +96,31 @@ class M3uUtil {
 
   static Future<bool> isChangeChannelLink() async {
     final models = await getLocalData();
+    if (models.isEmpty) return currentPlayChannelLink != null && currentPlayChannelLink!.isNotEmpty;
     final defaultModel = models.firstWhere((element) => element.selected == true, orElse: () => models.first);
     return currentPlayChannelLink != defaultModel.link;
   }
 
+  /// 同步读直播订阅（首页判断无订阅空状态用，不等异步）；
+  /// 旧版本注入的系统默认源不算用户订阅。
+  static List<SubScribeModel> liveSubscriptionsSync() {
+    final list = SpUtil.getObjList('local_m3u', (v) => SubScribeModel.fromJson(v), defValue: <SubScribeModel>[])!;
+    return list.where((e) => e.link != 'default').toList();
+  }
+
   // 获取本地m3u数据
   static Future<List<SubScribeModel>> getLocalData() async {
-    Completer completer = Completer();
-    List<SubScribeModel> m3uList = SpUtil.getObjList('local_m3u', (v) => SubScribeModel.fromJson(v), defValue: <SubScribeModel>[])!;
-    completer.complete(m3uList);
-    final res = await completer.future;
-    return res;
+    final list = SpUtil.getObjList('local_m3u', (v) => SubScribeModel.fromJson(v), defValue: <SubScribeModel>[])!;
+    // 清理旧版本注入的系统默认源，用户自加订阅不动。
+    final cleaned = list.where((e) => e.link != 'default').toList();
+    if (cleaned.length != list.length) await saveLocalData(cleaned);
+    return cleaned;
   }
 
   // 保存本地m3u数据
   static Future<bool> saveLocalData(List<SubScribeModel> models) async {
     final res = await SpUtil.putObjectList('local_m3u', models.map((e) => e.toJson()).toList());
     return res ?? false;
-  }
-
-  static Future<String> _fetchData() async {
-    final defaultM3u = EnvUtil.videoDefaultChannelHost();
-    final res = await HttpUtil().getRequest(defaultM3u);
-    if (res == null) {
-      EasyLoading.showToast(S.current.getDefaultError);
-      return '';
-    } else {
-      return res;
-    }
   }
 
   static bool isLiveLink(String link) {
@@ -137,143 +131,142 @@ class M3uUtil {
     return false;
   }
 
-  // 解析m3u文件
-  static Future<PlayChannelListModel> _parseM3u(String m3u, String ua) async {
+  /// 解析 m3u/txt 播放列表。纯函数（不依赖 UI），大列表在 isolate 里跑，
+  /// 避免解析几千个频道时卡住电视界面。分组/频道用 Map 索引，O(n) 完成，
+  /// 合并同名频道多线路的语义与旧版一致。
+  static PlayChannelListModel parsePlaylist(String m3u, String ua, String defaultGroup) {
     final lines = m3u.split('\n');
-    PlayChannelListModel playListModel = PlayChannelListModel(type: PlayListType.txt, playList: [], uaHint: ua);
+    final playListModel = PlayChannelListModel(type: PlayListType.txt, playList: [], uaHint: ua);
+    final groupMap = <String, PlayModel>{};
+    final channelMap = <String, Channel>{};
+
+    PlayModel groupOf(String name) {
+      return groupMap.putIfAbsent(name, () {
+        final model = PlayModel(group: name, channel: []);
+        playListModel.playList!.add(model);
+        return model;
+      });
+    }
+
+    // 订阅源常把公告塞进频道列表（如“请更新最新版”“感谢支持”），直接过滤
+    bool isNoticeChannel(String title) => title.contains('更新') || title.contains('支持');
+
+    Channel channelOf(String group, String title, {String id = '', String logo = ''}) {
+      return channelMap.putIfAbsent('$group\u0000$title', () {
+        final model = Channel(id: id, logo: logo, title: title, urls: []);
+        groupOf(group).channel!.add(model);
+        return model;
+      });
+    }
+
+    void addUrls(Channel channel, String link) {
+      if (link.contains('#')) {
+        channel.urls!.addAll(link.split('#'));
+      } else {
+        channel.urls!.add(link);
+      }
+    }
+
+    String paramValue(List<String> params, String key) {
+      for (final param in params) {
+        if (param.startsWith(key)) return param.split('=').last;
+      }
+      return '';
+    }
+
     if (m3u.startsWith('#EXTM3U') || m3u.startsWith('#EXTINF')) {
       playListModel.type = PlayListType.m3u;
-      String tempGroupTitle = '';
-      String tempChannelName = '';
-      for (int i = 0; i < lines.length - 1; i++) {
-        String line = lines[i];
+      var tempGroupTitle = '';
+      var tempChannelName = '';
+      for (var i = 0; i < lines.length - 1; i++) {
+        var line = lines[i];
         if (line.startsWith('#EXTM3U')) {
-          List<String> params = line.replaceAll('"', '').split(' ');
-          final tvgUrl = params.firstWhere((element) => element.startsWith('x-tvg-url'), orElse: () => '');
+          final params = line.replaceAll('"', '').split(' ');
+          final tvgUrl = paramValue(params, 'x-tvg-url');
           if (tvgUrl.isNotEmpty) {
-            playListModel.epgUrl = tvgUrl.split('=').last;
+            playListModel.epgUrl = tvgUrl;
           }
         } else if (line.startsWith('#EXTINF:')) {
           if (line.startsWith('#EXTINF:-1,')) {
             line = line.replaceFirst('#EXTINF:-1,', '#EXTINF:-1 ');
           }
           final lineList = line.split(',');
-          List<String> params = lineList.first.replaceAll('"', '').split(' ');
-          final groupStr = params.firstWhere((element) => element.startsWith('group-title='), orElse: () => 'group-title=${S.current.defaultText}');
-          String tvgLogo = params.firstWhere((element) => element.startsWith('tvg-logo='), orElse: () => '');
-          String tvgId = params.firstWhere((element) => element.startsWith('tvg-name='), orElse: () => '');
-          if (tvgId.isEmpty) {
-            tvgId = params.firstWhere((element) => element.startsWith('tvg-id='), orElse: () => '');
+          final params = lineList.first.replaceAll('"', '').split(' ');
+          var groupTitle = paramValue(params, 'group-title=');
+          if (groupTitle.isEmpty) groupTitle = defaultGroup;
+          final tvgLogo = paramValue(params, 'tvg-logo=');
+          var tvgId = paramValue(params, 'tvg-name=');
+          if (tvgId.isEmpty) tvgId = paramValue(params, 'tvg-id=');
+          tempGroupTitle = groupTitle;
+          tempChannelName = lineList.last;
+          if (isNoticeChannel(tempChannelName) || isNoticeChannel(tempGroupTitle)) {
+            // 公告频道/公告分组整条跳过，含其后的链接行
+            tempChannelName = '';
+            continue;
           }
-          if (tvgId.isNotEmpty) {
-            tvgId = tvgId.split('=').last;
-          }
-          if (tvgLogo.isNotEmpty) {
-            tvgLogo = tvgLogo.split('=').last;
-          }
-          if (groupStr.isNotEmpty) {
-            tempGroupTitle = groupStr.split('=').last;
-            tempChannelName = lineList.last;
-            final playModel = playListModel.playList!.firstWhere(
-              (model) => model.group == tempGroupTitle,
-              orElse: () {
-                final model = PlayModel(group: tempGroupTitle, channel: []);
-                playListModel.playList!.add(model);
-                return model;
-              },
-            );
-            final channel = playModel.channel!.firstWhere(
-              (element) => element.title == tempChannelName,
-              orElse: () {
-                final model = Channel(id: tvgId, logo: tvgLogo, title: tempChannelName, urls: []);
-                playModel.channel!.add(model);
-                return model;
-              },
-            );
-            final lineNext = lines[i + 1];
-            if (isLiveLink(lineNext)) {
-              if (lineNext.contains('#')) {
-                channel.urls!.addAll(lineNext.split('#'));
-              } else {
-                channel.urls!.add(lineNext);
-              }
-              i += 1;
-            } else if (isLiveLink(lines[i + 2])) {
-              if (lines[i + 2].contains('#')) {
-                channel.urls!.addAll(lines[i + 2].split('#'));
-              } else {
-                channel.urls!.add(lines[i + 2].toString());
-              }
-              i += 2;
-            }
+          final channel = channelOf(tempGroupTitle, tempChannelName, id: tvgId, logo: tvgLogo);
+          final lineNext = lines[i + 1];
+          if (isLiveLink(lineNext)) {
+            addUrls(channel, lineNext);
+            i += 1;
+          } else if (i + 2 < lines.length && isLiveLink(lines[i + 2])) {
+            addUrls(channel, lines[i + 2]);
+            i += 2;
           }
         } else if (isLiveLink(line)) {
-          playListModel.playList!
-              .firstWhere((model) => model.group == tempGroupTitle)
-              .channel!
-              .firstWhere((element) => element.title == tempChannelName)
-              .urls!
-              .add(line);
+          final channel = channelMap['$tempGroupTitle\u0000$tempChannelName'];
+          channel?.urls?.add(line);
         } else if (line.startsWith('#UA-Hint')) {
           if (ua.isEmpty) {
-            playListModel.uaHint = line.split(' ').firstWhere((item) => item.contains('/'));
+            playListModel.uaHint = line.split(' ').firstWhere((item) => item.contains('/'), orElse: () => '');
           }
         }
       }
     } else {
-      String tempGroup = S.current.defaultText;
-      for (int i = 0; i < lines.length - 1; i++) {
-        final line = lines[i];
-        final lineList = line.split(',');
-        if (lineList.length >= 2) {
-          final groupTitle = lineList[0];
-          final channelLink = lineList[1];
-          if (isLiveLink(channelLink)) {
-            final playModel = playListModel.playList!.firstWhere(
-              (model) => model.group == tempGroup,
-              orElse: () {
-                final model = PlayModel(group: tempGroup, channel: []);
-                playListModel.playList!.add(model);
-                return model;
-              },
-            );
-            final channel = playModel.channel!.firstWhere(
-              (element) => element.title == groupTitle,
-              orElse: () {
-                final model = Channel(id: groupTitle, title: groupTitle, urls: []);
-                playModel.channel!.add(model);
-                return model;
-              },
-            );
-            if (channelLink.contains('#')) {
-              channel.urls!.addAll(channelLink.split('#'));
-            } else {
-              channel.urls!.add(channelLink);
-            }
-          } else {
-            tempGroup = groupTitle == '' ? '${S.current.defaultText}${i + 1}' : groupTitle;
-            int index = playListModel.playList!.indexWhere((e) => e.group == tempGroup);
-            if (index == -1) {
-              playListModel.playList!.add(PlayModel(group: tempGroup, channel: []));
-            }
-          }
+      var tempGroup = defaultGroup;
+      var tempGroupIsNotice = false;
+      for (var i = 0; i < lines.length - 1; i++) {
+        final lineList = lines[i].split(',');
+        if (lineList.length < 2) continue;
+        final groupTitle = lineList[0];
+        final channelLink = lineList[1];
+        if (isLiveLink(channelLink)) {
+          if (tempGroupIsNotice || isNoticeChannel(groupTitle)) continue;
+          addUrls(channelOf(tempGroup, groupTitle, id: groupTitle), channelLink);
+        } else {
+          tempGroup = groupTitle == '' ? '$defaultGroup${i + 1}' : groupTitle;
+          tempGroupIsNotice = isNoticeChannel(tempGroup);
+          if (!tempGroupIsNotice) groupOf(tempGroup);
         }
       }
     }
-
-    if (playListModel.playList!.isEmpty) {
-      EasyLoading.showError(S.current.parseError);
-    }
-    if (playListModel.uaHint!.isNotEmpty) EasyLoading.showToast('User-Agent=${playListModel.uaHint}');
+    // 过滤公告后可能留下空分组，一并去掉
+    playListModel.playList!.removeWhere((group) => group.channel == null || group.channel!.isEmpty);
     return playListModel;
   }
 
-  static Future<bool?> openAddSource(BuildContext context) async {
+  static Future<PlayChannelListModel> _parseM3u(String m3u, String ua) async {
+    final defaultGroup = S.current.defaultText;
+    // 大列表丢到 isolate 解析，界面不卡
+    final playListModel = m3u.length > 200000
+        ? await compute(_parsePlaylistIsolate, (m3u, ua, defaultGroup))
+        : parsePlaylist(m3u, ua, defaultGroup);
+    if (playListModel.playList!.isEmpty) {
+      AppToast.error(S.current.parseError);
+    }
+    if (playListModel.uaHint!.isNotEmpty) AppToast.show('User-Agent=${playListModel.uaHint}');
+    return playListModel;
+  }
+
+  /// 打开通用设置页（TV/桌面/平板直播入口与移动端、影视端同一页）；
+  /// [openSubscriptionManagement] 时打开即定位订阅管理项。
+  static Future<bool?> openAddSource(BuildContext context, {bool openSubscriptionManagement = false}) async {
     return Navigator.push<bool>(
       context,
       PageRouteBuilder(
+        settings: const RouteSettings(name: RouterKeys.setting),
         pageBuilder: (context, animation, secondaryAnimation) {
-          return const TvSettingPage();
+          return SettingPage(openSubscriptionManagement: openSubscriptionManagement);
         },
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           var begin = const Offset(0.0, -1.0);
@@ -287,4 +280,8 @@ class M3uUtil {
       ),
     );
   }
+}
+
+PlayChannelListModel _parsePlaylistIsolate((String, String, String) args) {
+  return M3uUtil.parsePlaylist(args.$1, args.$2, args.$3);
 }

@@ -1,12 +1,14 @@
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
+import 'package:easy_tv_live/widget/app_focusable.dart';
 import 'package:easy_tv_live/widget/date_position_widget.dart';
+import 'package:easy_tv_live/widget/live_glass.dart';
 import 'package:easy_tv_live/widget/video_hold_bg.dart';
 import 'package:easy_tv_live/widget/volume_brightness_widget.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
+import 'package:easy_tv_live/widget/app_loading.dart';
 import 'package:video_player/video_player.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -17,8 +19,12 @@ class TableVideoWidget extends StatefulWidget {
   final GestureTapCallback? changeChannelSources;
   final String? toastString;
   final bool isLandscape;
-  final bool isBuffering;
   final bool isPlaying;
+
+  /// 请求资源中（拉频道列表）/播放中缓冲：左上角小转圈。
+  /// 未出首帧不转圈，由雪花占位图表达加载。
+  final bool isRequesting;
+  final bool isBuffering;
   final double aspectRatio;
   final bool drawerIsOpen;
   final GestureTapCallback onChangeSubSource;
@@ -28,8 +34,9 @@ class TableVideoWidget extends StatefulWidget {
   const TableVideoWidget({
     super.key,
     required this.controller,
-    required this.isBuffering,
     required this.isPlaying,
+    this.isRequesting = false,
+    this.isBuffering = false,
     required this.aspectRatio,
     required this.drawerIsOpen,
     required this.onChangeSubSource,
@@ -45,7 +52,10 @@ class TableVideoWidget extends StatefulWidget {
   State<TableVideoWidget> createState() => _TableVideoWidgetState();
 }
 
-class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener {
+class _TableVideoWidgetState extends State<TableVideoWidget> {
+  Window? _window;
+  ListenerId? _windowListenerId;
+  bool _isFullScreen = false;
   bool _isShowMenuBar = true;
 
   bool _isShowOpView = true;
@@ -54,43 +64,37 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
   @override
   void initState() {
     super.initState();
-    if (!EnvUtil.isMobile) windowManager.addListener(this);
+    if (!EnvUtil.isMobile) {
+      _window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
+      _window?.aspectRatio = 16 / 9;
+      _isFullScreen = _window?.isFullScreen ?? false;
+      _windowListenerId = _window?.addListener((event) {
+        switch (event) {
+          case WindowResizedEvent(:final newSize):
+            final show = newSize.toSize().width >= 600;
+            if (show != _isShowOpView && mounted) {
+              setState(() => _isShowOpView = show);
+            }
+          case WindowEnteredFullScreenEvent():
+            if (mounted) setState(() => _isFullScreen = true);
+          case WindowExitedFullScreenEvent():
+            if (mounted) setState(() => _isFullScreen = false);
+          default:
+            break;
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
-    if (!EnvUtil.isMobile) windowManager.removeListener(this);
-    // _timer?.cancel();
+    if (_windowListenerId != null) {
+      _window?.removeListener(_windowListenerId!);
+    }
     super.dispose();
   }
 
-  // @override
-  // void onWindowEnterFullScreen() {
-  //   super.onWindowEnterFullScreen();
-  //   windowManager.setTitleBarStyle(TitleBarStyle.normal, windowButtonVisibility: true);
-  // }
-  //
-  // @override
-  // void onWindowLeaveFullScreen() {
-  //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
-  // }
-
-  @override
-  void onWindowResize() async {
-    final size = await windowManager.getSize();
-    await windowManager.setAspectRatio(16/9);
-    if (size.width < 600) {
-      if (!_isShowOpView) return;
-      _isShowOpView = false;
-      setState(() {});
-    } else {
-      if (_isShowOpView) return;
-      _isShowOpView = true;
-      setState(() {});
-    }
-  }
-
-  _pushSettingPage(BuildContext context) async {
+  Future<void> _pushSettingPage(BuildContext context) async {
     widget.controller?.pause();
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
@@ -101,14 +105,12 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
     }
   }
 
-  _pushChannelDrawer(BuildContext context) {
-    setState(() {
-      _isShowMenuBar = false;
-    });
+  void _pushChannelDrawer(BuildContext context) {
+    // 抽屉打开时底部按钮栏保持可见（设计图同屏展示），不隐藏菜单。
     Scaffold.of(context).openDrawer();
   }
 
-  _nextChannel() {
+  void _nextChannel() {
     setState(() {
       _isShowMenuBar = false;
     });
@@ -116,14 +118,14 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
     widget.onNextChannel();
   }
 
-  _previousChannel() {
+  void _previousChannel() {
     setState(() {
       _isShowMenuBar = false;
     });
     widget.onPreviousChannel();
   }
 
-  _toggleLine() {
+  void _toggleLine() {
     setState(() {
       _isShowMenuBar = false;
     });
@@ -152,9 +154,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
           onHover: (bool isHover) {
             // if (isHover) {
             //   _timer?.cancel();
-            //   windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true);
             //   _timer = Timer(const Duration(seconds: 8), () {
-            //     windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
             //   });
             // }
           },
@@ -169,21 +169,23 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
                         aspectRatio: widget.aspectRatio,
                         child: SizedBox(width: double.infinity, child: VideoPlayer(widget.controller!)),
                       ),
-                      if (!widget.isPlaying && !widget.drawerIsOpen)
+                      if (!widget.isPlaying && !widget.isBuffering && !widget.drawerIsOpen)
                         GestureDetector(
                           onTap: () {
                             widget.controller?.play();
                           },
                           child: const Icon(Icons.play_circle_outline, color: Colors.white, size: 50),
                         ),
-                      if (widget.isBuffering && !widget.drawerIsOpen) const SpinKitSpinningLines(color: Colors.white),
                     ],
                   )
-                : VideoHoldBg(toastString: widget.drawerIsOpen ? '' : widget.toastString),
+                : VideoHoldBg(toastString: widget.drawerIsOpen ? '' : widget.toastString, animateSnow: !widget.drawerIsOpen),
           ),
         ),
+        // 请求资源/播放中缓冲时左上角小转圈，结束即消失。
+        if ((widget.isRequesting || widget.isBuffering) && !widget.drawerIsOpen)
+          const Positioned(top: 20, left: 20, child: IgnorePointer(child: AppLoadingIndicator(size: 24))),
         if (_isShowOpView) ...[
-          if (widget.drawerIsOpen || (!widget.drawerIsOpen && _isShowMenuBar && widget.isLandscape)) const DatePositionWidget(),
+          if (widget.drawerIsOpen || (!widget.drawerIsOpen && _isShowMenuBar && widget.isLandscape)) const DatePositionWidget(glass: true),
           if (widget.isLandscape)
             Builder(
               builder: (BuildContext context) {
@@ -200,7 +202,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
                               child: InkWell(
                                 onTap: () => _pushSettingPage(context),
                                 child: Tooltip(
-                                  message: '进入设置',
+                                  message: S.current.openSettings,
                                   child: SizedBox(width: 80, height: MediaQuery.of(context).size.height),
                                 ),
                               ),
@@ -209,7 +211,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
                               child: InkWell(
                                 onTap: () => _pushChannelDrawer(context),
                                 child: Tooltip(
-                                  message: '打开频道列表',
+                                  message: S.current.openChannelList,
                                   child: SizedBox(width: 80, height: MediaQuery.of(context).size.height),
                                 ),
                               ),
@@ -228,19 +230,19 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
                           children: [
                             Expanded(
                               child: Tooltip(
-                                message: '上一个节目',
+                                message: S.current.previousProgram,
                                 child: InkWell(onTap: _previousChannel),
                               ),
                             ),
                             Expanded(
                               child: Tooltip(
-                                message: '切换线路',
+                                message: S.current.tipChangeLine,
                                 child: InkWell(onTap: _toggleLine),
                               ),
                             ),
                             Expanded(
                               child: Tooltip(
-                                message: '下一个节目',
+                                message: S.current.nextProgram,
                                 child: InkWell(onTap: _nextChannel),
                               ),
                             ),
@@ -252,102 +254,40 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
                 );
               },
             ),
-          if (widget.isLandscape && !widget.drawerIsOpen)
+          if (widget.isLandscape)
             AnimatedPositioned(
-              left: 0,
-              right: 0,
-              bottom: _isShowMenuBar || !widget.isPlaying ? 20 : -50,
-              duration: const Duration(milliseconds: 100),
-              child: Container(
-                height: 50,
-                padding: const EdgeInsets.symmetric(horizontal: 15),
+              right: 28,
+              bottom: _isShowMenuBar || !widget.isPlaying || widget.drawerIsOpen ? 28 : -90,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              child: LiveGlassPanel(
+                radius: 24,
+                padding: const EdgeInsets.all(8),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Spacer(),
-                    IconButton(
-                      tooltip: '进入设置',
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black87,
-                        side: const BorderSide(color: Colors.white),
-                      ),
-                      icon: const Icon(Icons.settings, color: Colors.white),
-                      onPressed: () async {
-                        widget.controller?.pause();
-                        await M3uUtil.openAddSource(context);
-                        final isChange = await M3uUtil.isChangeChannelLink();
-                        if (isChange) {
-                          widget.onChangeSubSource.call();
-                        } else {
-                          widget.controller?.play();
-                        }
-                      },
-                    ),
-                    const SizedBox(width: 12),
-                    IconButton(
-                      tooltip: S.current.tipChannelList,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black87,
-                        side: const BorderSide(color: Colors.white),
-                      ),
-                      icon: const Icon(Icons.list_alt, color: Colors.white),
-                      onPressed: () {
-                        setState(() {
-                          _isShowMenuBar = false;
-                        });
-                        Scaffold.of(context).openDrawer();
-                      },
-                    ),
-                    const SizedBox(width: 12),
-                    IconButton(
-                      tooltip: S.current.tipChangeLine,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black87,
-                        side: const BorderSide(color: Colors.white),
-                      ),
-                      icon: const Icon(Icons.legend_toggle, color: Colors.white),
-                      onPressed: () {
-                        setState(() {
-                          _isShowMenuBar = false;
-                        });
-                        widget.changeChannelSources?.call();
-                      },
-                    ),
-                    if (EnvUtil.isMobile) const SizedBox(width: 12),
+                    _LiveBarButton(icon: Icons.list_alt, label: S.current.tipChannelList, onTap: () => _pushChannelDrawer(context)),
+                    const SizedBox(width: 8),
+                    _LiveBarButton(icon: Icons.alt_route, label: S.current.vodLine, onTap: () => widget.changeChannelSources?.call()),
+                    const SizedBox(width: 8),
+                    _LiveBarButton(icon: Icons.settings_outlined, label: S.current.settings, onTap: () => _pushSettingPage(context)),
+                    const SizedBox(width: 8),
                     if (EnvUtil.isMobile)
-                      IconButton(
-                        tooltip: S.current.portrait,
-                        onPressed: () async {
+                      _LiveBarButton(
+                        icon: Icons.stay_current_portrait_outlined,
+                        label: S.current.portrait,
+                        onTap: () async {
                           SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
                         },
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black87,
-                          side: const BorderSide(color: Colors.white),
-                        ),
-                        icon: const Icon(Icons.screen_rotation, color: Colors.white),
-                      ),
-                    if (!EnvUtil.isMobile) const SizedBox(width: 12),
-                    if (!EnvUtil.isMobile)
-                      IconButton(
-                        tooltip: S.current.fullScreen,
-                        onPressed: () async {
-                          final isFullScreen = await windowManager.isFullScreen();
-                          LogUtil.v('isFullScreen:::::$isFullScreen');
-                          windowManager.setFullScreen(!isFullScreen);
+                      )
+                    else
+                      _LiveBarButton(
+                        icon: _isFullScreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                        label: _isFullScreen ? S.current.vodExitFullScreen : S.current.fullScreen,
+                        onTap: () {
+                          LogUtil.v('isFullScreen:::::$_isFullScreen');
+                          _window?.isFullScreen = !_isFullScreen;
                         },
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black87,
-                          side: const BorderSide(color: Colors.white),
-                        ),
-                        icon: FutureBuilder<bool>(
-                          future: windowManager.isFullScreen(),
-                          builder: (context, snapshot) {
-                            if (snapshot.hasData) {
-                              return Icon(snapshot.data! ? Icons.close_fullscreen : Icons.fit_screen_outlined, color: Colors.white);
-                            } else {
-                              return const Icon(Icons.fit_screen_outlined, color: Colors.white);
-                            }
-                          },
-                        ),
                       ),
                   ],
                 ),
@@ -368,6 +308,58 @@ class _TableVideoWidgetState extends State<TableVideoWidget> with WindowListener
             ),
         ],
       ],
+    );
+  }
+}
+
+/// 底部毛玻璃按钮栏的胶囊按钮：icon + 文字，深色淡底；桌面悬停只放大上移，无边框无微光。
+class _LiveBarButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  const _LiveBarButton({required this.icon, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: AppFocusable(
+        onSelect: onTap,
+        // 按钮栏按钮实际圆角 16（非全胶囊），焦点框同圆角。
+        focusRadius: 16,
+        builder: (context, state, child) {
+          final hovered = state.focused;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(0, hovered && !state.pressed && !EnvUtil.isTV() ? -2 : 0, 0)
+              ..scaleByDouble(
+                state.pressed ? 0.96 : (hovered && !EnvUtil.isTV() ? 1.04 : 1.0),
+                state.pressed ? 0.96 : (hovered && !EnvUtil.isTV() ? 1.04 : 1.0),
+                1,
+                1,
+              ),
+            transformAlignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: hovered ? 0.14 : 0.08),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: Colors.white, size: 20),
+                const SizedBox(width: 7),
+                Text(
+                  label,
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          );
+        },
+        child: const SizedBox.shrink(),
+      ),
     );
   }
 }

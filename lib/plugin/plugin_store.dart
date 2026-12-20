@@ -1,0 +1,714 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sp_util/sp_util.dart';
+
+import '../generated/l10n.dart';
+import '../util/http_error.dart';
+import '../util/http_util.dart';
+import '../util/log_util.dart';
+import 'plugin_host.dart';
+import 'plugin_models.dart';
+
+enum ActiveSubscriptionKind { live, vod }
+
+/// 当前首页激活订阅的单一事实源。
+///
+/// 直播订阅自身的 selected 只表示“切回直播时使用哪一条”，影视激活时
+/// 它仍可保留；界面上的“使用中”必须结合这里的 kind 判断，避免直播和
+/// 影视同时显示使用中。
+class ActiveSubscriptionState {
+  final ActiveSubscriptionKind kind;
+  final String vodUrl;
+
+  const ActiveSubscriptionState({required this.kind, this.vodUrl = ''});
+
+  factory ActiveSubscriptionState.fromStored(String? type, String? vodUrl) {
+    return ActiveSubscriptionState(kind: type == 'vod' ? ActiveSubscriptionKind.vod : ActiveSubscriptionKind.live, vodUrl: vodUrl ?? '');
+  }
+
+  bool get isVod => kind == ActiveSubscriptionKind.vod;
+
+  bool isLiveActive({required bool selected}) => kind == ActiveSubscriptionKind.live && selected;
+
+  bool isVodActive(String subscriptionUrl) => kind == ActiveSubscriptionKind.vod && vodUrl == subscriptionUrl;
+}
+
+/// 影视插件订阅的本地存储与下载：订阅列表、插件文件缓存、每订阅成人内容开关。
+class PluginStore {
+  PluginStore._();
+
+  static const _subscriptionsKey = 'vod_plugin_subscriptions';
+  static const _showMatureBySubscriptionKey = 'vod_show_mature_by_subscription';
+  static const _activeTypeKey = 'active_subscription_type'; // live / vod
+  static const _activeVodUrlKey = 'active_vod_subscription_url';
+  static const _sourceEnabledKey = 'vod_source_enabled';
+
+  /// 首页动态切换信号：激活直播/影视订阅时通知首页重建。
+  static final ValueNotifier<int> activeNotifier = ValueNotifier(0);
+
+  /// 影视订阅刷新代次：刷新当前激活订阅后递增，首页 key 带上它，
+  /// 强制影视首页连同各源会话一起重建，吃到刷新后的源列表与插件文件，
+  /// 而不是继续用缓存的旧会话。
+  static int subscriptionsRevision = 0;
+
+  /// 本次运行内 meta 补齐已失败过的源（订阅地址|源 id|插件地址）。
+  /// 失败不落 matureKnown，若不记一笔，每次点源设置/进影视首页都会
+  /// 把全部失败源重新下载一遍，看起来像每个源都在发请求；
+  /// 记下后本次运行不再重试，重启应用或点刷新（独立路径）才再试。
+  static final Set<String> _metaAttemptedThisSession = {};
+
+  static ActiveSubscriptionState get activeState => ActiveSubscriptionState.fromStored(
+    SpUtil.getString(_activeTypeKey, defValue: 'live'),
+    SpUtil.getString(_activeVodUrlKey, defValue: ''),
+  );
+
+  static bool get isVodActive => activeState.isVod;
+  static String get activeVodUrl => activeState.vodUrl;
+
+  static Future<void> activateLive() async {
+    await SpUtil.putString(_activeTypeKey, 'live');
+    activeNotifier.value++;
+  }
+
+  static Future<void> activateVod(String subscriptionUrl) async {
+    await SpUtil.putString(_activeTypeKey, 'vod');
+    await SpUtil.putString(_activeVodUrlKey, subscriptionUrl);
+    activeNotifier.value++;
+  }
+
+  /// 源开关：默认开启，用户关掉的源不出现在影视首页。
+  static Map<String, bool> _sourceEnabled() {
+    final raw = SpUtil.getString(_sourceEnabledKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      return (jsonDecode(raw) as Map).map((k, v) => MapEntry(k.toString(), v == true));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static bool isSourceEnabled(String subscriptionUrl, String sourceId) => _sourceEnabled()['$subscriptionUrl|$sourceId'] ?? true;
+
+  static Future<void> setSourceEnabled(String subscriptionUrl, String sourceId, bool enabled) async {
+    final map = _sourceEnabled();
+    map['$subscriptionUrl|$sourceId'] = enabled;
+    await SpUtil.putString(_sourceEnabledKey, jsonEncode(map));
+    activeNotifier.value++;
+  }
+
+  /// 每订阅独立的成人内容开关，默认关闭；旧全局开关不迁移继承，
+  /// 安全默认关闭，用户在各订阅源设置里逐个打开。
+  static Map<String, bool> _showMatureBySubscription() {
+    final raw = SpUtil.getString(_showMatureBySubscriptionKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      return (jsonDecode(raw) as Map).map((k, v) => MapEntry(k.toString(), v == true));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static bool showMatureFor(String subscriptionUrl) => _showMatureBySubscription()[subscriptionUrl] ?? false;
+
+  static Future<void> setShowMatureFor(String subscriptionUrl, bool value) async {
+    final map = _showMatureBySubscription();
+    map[subscriptionUrl] = value;
+    await SpUtil.putString(_showMatureBySubscriptionKey, jsonEncode(map));
+    activeNotifier.value++;
+  }
+
+  /// 该订阅是否存在成人内容：已确认成人源，或未确认源
+  /// （未确认可能含成人内容，开关关闭时隐藏，需显示开关供用户决定）。
+  static bool hasMatureContent(PluginSubscription subscription) => subscription.sources
+      .where((source) => !source.isResolver)
+      .any((source) => (source.mature && source.matureKnown) || !source.matureKnown);
+
+  static List<PluginSubscription> loadSubscriptions() {
+    final raw = SpUtil.getString(_subscriptionsKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return (jsonDecode(raw) as List).whereType<Map>().map((e) => PluginSubscription.fromJson(e.cast<String, dynamic>())).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> saveSubscriptions(List<PluginSubscription> subscriptions) async {
+    await SpUtil.putString(_subscriptionsKey, jsonEncode(subscriptions.map((e) => e.toJson()).toList()));
+  }
+
+  /// 可用源：指定订阅（默认当前激活的影视订阅）内，源开关开启，
+  /// 且成人源在成人开关关闭时隐藏（mature 未确认的也先隐藏，确认后再放行）。
+  static List<PluginSourceInfo> allSources({String? subscriptionUrl}) {
+    final url = subscriptionUrl ?? activeVodUrl;
+    final sources = <PluginSourceInfo>[];
+    for (final subscription in loadSubscriptions()) {
+      if (url.isNotEmpty && subscription.url != url) continue;
+      for (final source in subscription.sources) {
+        // 解析器不是影视源，不进源列表/首页。
+        if (source.isResolver) continue;
+        if (!isSourceEnabled(subscription.url, source.id)) continue;
+        if (!showMatureFor(subscription.url) && (source.mature || !source.matureKnown)) continue;
+        sources.add(source);
+      }
+    }
+    return sources;
+  }
+
+  /// 按源标识在全部订阅里找源（收藏/观看历史跨源打开详情用）。
+  ///
+  /// 优先顺序：指定订阅 > 当前激活订阅 > 其它订阅；同优先级里
+  /// 已开启且可见的源优先。返回源信息与其所在订阅、是否开启、
+  /// 是否可见（成人开关关闭时成人/未确认源不可见）；
+  /// 找不到（源已被删除）返回 null，调用方提示用户而不是崩溃。
+  static ({PluginSourceInfo info, String subscriptionUrl, bool enabled, bool visible})? lookupSource(
+    String sourceId, {
+    String? preferredSubscriptionUrl,
+  }) {
+    if (sourceId.isEmpty) return null;
+    final candidates = <({PluginSourceInfo info, String subscriptionUrl, bool enabled, bool visible, int rank})>[];
+    for (final subscription in loadSubscriptions()) {
+      for (final source in subscription.sources) {
+        if (source.isResolver) continue;
+        if (source.id != sourceId) continue;
+        final enabled = isSourceEnabled(subscription.url, source.id);
+        final visible = showMatureFor(subscription.url) || (!source.mature && source.matureKnown);
+        var rank = 2;
+        if (subscription.url == activeVodUrl) rank = 1;
+        if (preferredSubscriptionUrl != null && preferredSubscriptionUrl.isNotEmpty && subscription.url == preferredSubscriptionUrl) {
+          rank = 0;
+        }
+        candidates.add((info: source, subscriptionUrl: subscription.url, enabled: enabled, visible: visible, rank: rank));
+      }
+    }
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final byRank = a.rank.compareTo(b.rank);
+      if (byRank != 0) return byRank;
+      final aUsable = a.enabled && a.visible ? 0 : 1;
+      final bUsable = b.enabled && b.visible ? 0 : 1;
+      return aUsable.compareTo(bUsable);
+    });
+    final best = candidates.first;
+    return (info: best.info, subscriptionUrl: best.subscriptionUrl, enabled: best.enabled, visible: best.visible);
+  }
+
+  /// 全部已订阅插件中的解析器候选：流指定 resolverId 的排最前，
+  /// 其余按 matches 主机模式匹配度排序（精确 > *.子域 > *）。
+  /// 用户在源设置里关掉的解析器不参与。找不到返回空列表。
+  static List<PluginSourceInfo> resolverCandidates({String resolverId = '', required String pageUrl}) {
+    final host = Uri.tryParse(pageUrl)?.host.toLowerCase() ?? '';
+    final scored = <({PluginSourceInfo info, int score})>[];
+    for (final subscription in loadSubscriptions()) {
+      for (final source in subscription.sources) {
+        if (!source.isResolver) continue;
+        if (!isSourceEnabled(subscription.url, source.id)) continue;
+        if (resolverId.isNotEmpty && source.id == resolverId) {
+          scored.add((info: source, score: 100000));
+          continue;
+        }
+        var best = -1;
+        for (final pattern in source.matches) {
+          final score = _matchScore(pattern, host);
+          if (score > best) best = score;
+        }
+        if (best >= 0) scored.add((info: source, score: best));
+      }
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    // 同一解析器可能在多个订阅里重复出现，按 id+地址去重保序。
+    final seen = <String>{};
+    return [
+      for (final e in scored)
+        if (seen.add('${e.info.id}|${e.info.url}')) e.info,
+    ];
+  }
+
+  /// 主机模式匹配分：不匹配 -1；* 为 0；*.example.com 按后缀长度；
+  /// 精确主机最高。*.example.com 只匹配任意子域，不含 example.com 本身。
+  static int _matchScore(String rawPattern, String host) {
+    if (host.isEmpty) return -1;
+    var pattern = rawPattern.trim().toLowerCase();
+    pattern = pattern.replaceFirst(RegExp(r'^[a-z][a-z0-9+.-]*://'), '');
+    pattern = pattern.split('/').first.split(':').first;
+    if (pattern.isEmpty) return -1;
+    if (pattern == '*') return 0;
+    if (pattern.startsWith('*.')) {
+      final suffix = pattern.substring(1); // .example.com
+      return host.length > suffix.length && host.endsWith(suffix) ? 1000 + suffix.length : -1;
+    }
+    return host == pattern ? 10000 + pattern.length : -1;
+  }
+
+  /// 补齐源的 mature 标记：未确认的源下载插件读 meta 并缓存文件。
+  /// 旧订阅添加时没读 meta，成人源会以 mature=false 漏出，靠这里修正。
+  /// 多个源最多 4 并发下载：串行时每个源网络失败都要等一轮超时，
+  /// 添加订阅的 loading 会被拖很久，看起来像卡死不消失。
+  /// [subscriptionUrl] 给定时只补这一条订阅，不顺带下载其它订阅的源：
+  /// 点某条订阅的源设置，不该触发全部订阅的插件下载。
+  static Future<void> ensureSourceMeta({String? subscriptionUrl}) async {
+    final subscriptions = loadSubscriptions();
+    var changed = false;
+    final next = <PluginSubscription>[];
+    for (final subscription in subscriptions) {
+      if (subscriptionUrl != null && subscription.url != subscriptionUrl) {
+        next.add(subscription);
+        continue;
+      }
+      final sources = List<PluginSourceInfo?>.filled(subscription.sources.length, null);
+      final pending = <int>[];
+      for (var i = 0; i < subscription.sources.length; i++) {
+        final source = subscription.sources[i];
+        // 已确认源零请求；本次运行已失败过的源也不再重试。
+        // kind 未确认的旧数据也要补读一次 meta（有本地缓存时不发请求），
+        // 否则解析器会以默认 source 漏进源列表。
+        if ((source.matureKnown && source.kindKnown) ||
+            _metaAttemptedThisSession.contains('${subscription.url}|${source.id}|${source.url}')) {
+          sources[i] = source;
+        } else {
+          pending.add(i);
+        }
+      }
+      for (var start = 0; start < pending.length; start += 4) {
+        final batch = pending.skip(start).take(4);
+        await Future.wait([
+          for (final i in batch)
+            () async {
+              final source = subscription.sources[i];
+              try {
+                final content = source.localPath.isNotEmpty && await File(source.localPath).exists()
+                    ? await File(source.localPath).readAsString()
+                    : await _downloadText(source.url);
+                final meta = PluginRuntime.readMeta(content);
+                final localPath = source.localPath.isNotEmpty ? source.localPath : await _cachePluginFile(meta.id, content);
+                sources[i] = source.copyWith(
+                  localPath: localPath,
+                  mature: meta.mature,
+                  matureKnown: true,
+                  kind: meta.kind,
+                  matches: meta.matches,
+                  kindKnown: true,
+                  name: meta.name,
+                  // 保留订阅清单给的版本号：刷新时靠它判断源是否变化，
+                  // 被 meta 版本覆盖后两者对不上，全部源会被误判为已更新
+                  // 而重置未确认、重新下载。
+                  version: source.version.isNotEmpty ? source.version : meta.version,
+                );
+                changed = true;
+              } catch (e) {
+                LogUtil.v('影视源 meta 读取失败 ${source.id}: $e');
+                _metaAttemptedThisSession.add('${subscription.url}|${source.id}|${source.url}');
+                sources[i] = source;
+              }
+            }(),
+        ]);
+      }
+      next.add(
+        PluginSubscription(
+          url: subscription.url,
+          name: subscription.name,
+          addedAt: subscription.addedAt,
+          updatedAt: subscription.updatedAt,
+          sources: [for (final source in sources) source!],
+        ),
+      );
+    }
+    if (changed) await saveSubscriptions(next);
+  }
+
+  /// meta 补齐是尽力而为：订阅本身已保存成功，补齐失败不能让添加
+  /// 整体报错或 loading 卡住，未确认源后续打开源设置时还会再补。
+  static Future<void> _ensureSourceMetaBestEffort({String? subscriptionUrl}) async {
+    try {
+      await ensureSourceMeta(subscriptionUrl: subscriptionUrl);
+    } catch (e) {
+      LogUtil.v('影视源 meta 补齐失败: $e');
+    }
+  }
+
+  /// 自动识别订阅类型：内容是插件列表 JSON 或单个插件 JS 时按影视订阅添加，
+  /// 返回 true；否则返回 false，调用方按直播订阅处理。
+  static Future<bool> tryAddVodSubscription(String url) async {
+    final trimmed = url.trim();
+    if (!trimmed.startsWith('http')) return false;
+    if (loadSubscriptions().any((e) => e.url == trimmed)) return true;
+    final String content;
+    try {
+      content = await _downloadText(trimmed);
+    } on PluginCallException catch (e) {
+      // 404/410 是服务端明确答复资源不存在：直接报错，
+      // 不要吞掉再当直播订阅加进去。网络/超时/5xx 等可能只是暂时
+      // 不通，仍回落直播订阅的原有识别逻辑。
+      if (e.code == 'NOT_FOUND') rethrow;
+      return false;
+    } catch (_) {
+      return false;
+    }
+    final head = content.trimLeft();
+    final isManifest = head.startsWith('{') && _looksLikeManifest(head);
+    final isPlugin = head.contains('export const meta') || head.contains('export default');
+    if (!isManifest && !isPlugin) return false;
+    final subscription = await _parseSubscription(trimmed, content);
+    final existing = loadSubscriptions()..add(subscription);
+    await saveSubscriptions(existing);
+    await _ensureSourceMetaBestEffort(subscriptionUrl: trimmed);
+    return true;
+  }
+
+  static bool _looksLikeManifest(String content) {
+    try {
+      final decoded = jsonDecode(content);
+      return decoded is Map && decoded['plugins'] is List;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 添加订阅：地址可以是订阅列表 JSON，也可以是单个插件 .js。
+  /// 返回新增的订阅；已存在或失败抛 [PluginCallException]。
+  static Future<PluginSubscription> addSubscription(String url) async {
+    final trimmed = url.trim();
+    if (!trimmed.startsWith('http')) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.enterSubscriptionUrl);
+    }
+    final existing = loadSubscriptions();
+    if (existing.any((e) => e.url == trimmed)) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.subscriptionAlreadyAdded);
+    }
+    final content = await _downloadText(trimmed);
+    final subscription = await _parseSubscription(trimmed, content);
+    existing.add(subscription);
+    await saveSubscriptions(existing);
+    await _ensureSourceMetaBestEffort(subscriptionUrl: trimmed);
+    return loadSubscriptions().firstWhere((e) => e.url == trimmed, orElse: () => subscription);
+  }
+
+  /// 编辑影视订阅链接：影视源仅支持修改 tl（订阅名称），调用方已校验
+  /// 除 tl 外主体与参数不变。这里只更新地址与显示名，不重新拉取解析，
+  /// 源列表/开关/添加时间原样保留；激活中的同步切换激活地址。
+  static Future<void> editSubscriptionUrl(String oldUrl, String newUrl) async {
+    final trimmed = newUrl.trim();
+    if (!trimmed.startsWith('http')) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.enterSubscriptionUrl);
+    }
+    final subscriptions = loadSubscriptions();
+    final index = subscriptions.indexWhere((e) => e.url == oldUrl);
+    if (index < 0) throw PluginCallException('INVALID_ARGUMENT', S.current.tvParsePushError);
+    if (trimmed == oldUrl) return;
+    if (subscriptions.any((e) => e.url == trimmed)) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.subscriptionAlreadyAdded);
+    }
+    final old = subscriptions[index];
+    final tl = _tlOf(trimmed);
+    subscriptions[index] = PluginSubscription(
+      url: trimmed,
+      // tl 即订阅名称；清空 tl 时保留原名称，不重新拉取解析。
+      name: tl ?? old.name,
+      addedAt: old.addedAt,
+      updatedAt: old.updatedAt,
+      sources: old.sources,
+    );
+    await saveSubscriptions(subscriptions);
+    // 源开关 key 带订阅地址，迁移到新链接。
+    final enabled = _sourceEnabled();
+    final migrated = <String, bool>{};
+    enabled.forEach((key, value) {
+      migrated[key.startsWith('$oldUrl|') ? '$trimmed|${key.substring(oldUrl.length + 1)}' : key] = value;
+    });
+    await SpUtil.putString(_sourceEnabledKey, jsonEncode(migrated));
+    if (isVodActive && activeVodUrl == oldUrl) {
+      await SpUtil.putString(_activeVodUrlKey, trimmed);
+      subscriptionsRevision++;
+      activeNotifier.value++;
+    }
+  }
+
+  /// 链接里的 tl（订阅名称），没有返回 null。
+  static String? _tlOf(String url) {
+    final tl = Uri.tryParse(url.trim())?.queryParameters['tl']?.trim();
+    return tl == null || tl.isEmpty ? null : tl;
+  }
+
+  /// 删除一条影视订阅：所有订阅都可删（含使用中）。删使用中后的
+  /// 激活回落由调用方 SubscriptionAddUtil.reconcileActiveAfterDelete
+  /// 统一处理（同类优先），这里不擅自切直播。
+  static Future<void> removeSubscription(String url) async {
+    final subscriptions = loadSubscriptions()..removeWhere((e) => e.url == url);
+    await saveSubscriptions(subscriptions);
+  }
+
+  /// 刷新一条影视订阅：重新拉取订阅列表，源有增删改随之更新；
+  /// 版本变化（或列表没给版本号、无法判断）的源重新下载插件文件并
+  /// 回填 meta，版本未变的源保留本地缓存不重复下载。单个源下载失败
+  /// 时保留它的旧缓存与旧标记，不让一次刷新把可用源刷没；新源下载
+  /// 失败则保持未确认，之后进首页时还会重试补齐。
+  /// 列表本身拉取/解析失败抛 [PluginCallException]，旧订阅原样保留。
+  static Future<void> refreshSubscription(String url) async {
+    final subscriptions = loadSubscriptions();
+    final index = subscriptions.indexWhere((e) => e.url == url);
+    if (index < 0) return;
+    final old = subscriptions[index];
+    final content = await _downloadText(url);
+    final parsed = await _parseSubscription(url, content, keepLocalPaths: old.sources);
+    final sources = await _refreshChangedSources(url, parsed.sources, old.sources);
+    subscriptions[index] = PluginSubscription(
+      url: url,
+      name: parsed.name,
+      addedAt: old.addedAt,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      sources: sources,
+    );
+    await saveSubscriptions(subscriptions);
+    // 刷新的是当前激活订阅时通知首页重建（key 带代次，会话一并换新）；
+    // 非激活订阅只更新本地数据，不打扰当前首页。
+    if (isVodActive && activeVodUrl == url) {
+      subscriptionsRevision++;
+      activeNotifier.value++;
+    }
+  }
+
+  /// 给刷新后未确认（新增或版本变化）的源下载插件文件并回填 meta，
+  /// 最多 4 个并发；下载失败的源回退到旧缓存/旧标记（有的话）。
+  static Future<List<PluginSourceInfo>> _refreshChangedSources(
+    String url,
+    List<PluginSourceInfo> sources,
+    List<PluginSourceInfo> oldSources,
+  ) async {
+    final result = List<PluginSourceInfo>.of(sources);
+    final pending = [
+      for (var i = 0; i < sources.length; i++)
+        if (!sources[i].matureKnown) i,
+    ];
+    for (var start = 0; start < pending.length; start += 4) {
+      final batch = pending.skip(start).take(4);
+      await Future.wait([
+        for (final i in batch)
+          () async {
+            final source = sources[i];
+            try {
+              final content = await _downloadText(source.url);
+              final meta = PluginRuntime.readMeta(content);
+              final localPath = await _cachePluginFile(meta.id, content);
+              result[i] = source.copyWith(
+                localPath: localPath,
+                mature: meta.mature,
+                matureKnown: true,
+                kind: meta.kind,
+                matches: meta.matches,
+                kindKnown: true,
+                name: meta.name,
+                version: source.version.isNotEmpty ? source.version : meta.version,
+              );
+            } catch (e) {
+              LogUtil.v('影视源刷新下载失败 ${source.id}: $e');
+              _metaAttemptedThisSession.add('$url|${source.id}|${source.url}');
+              final old = oldSources.where((e) => e.id == source.id).firstOrNull;
+              if (old != null && old.localPath.isNotEmpty) {
+                result[i] = source.copyWith(
+                  localPath: old.localPath,
+                  mature: old.mature,
+                  matureKnown: old.matureKnown,
+                  kind: old.kind,
+                  matches: old.matches,
+                  kindKnown: old.kindKnown,
+                  version: old.version,
+                );
+              }
+            }
+          }(),
+      ]);
+    }
+    return result;
+  }
+
+  static Future<PluginSubscription> _parseSubscription(
+    String url,
+    String content, {
+    List<PluginSourceInfo> keepLocalPaths = const [],
+  }) async {
+    final trimmed = content.trimLeft();
+    // 单个插件文件：直接读 meta 作为一个源
+    if (!trimmed.startsWith('{')) {
+      final meta = PluginRuntime.readMeta(content);
+      final localPath = await _cachePluginFile(meta.id, content);
+      return PluginSubscription(
+        url: url,
+        name: _tlOf(url) ?? meta.name,
+        addedAt: DateTime.now().millisecondsSinceEpoch,
+        sources: [
+          PluginSourceInfo(
+            id: meta.id,
+            name: meta.name,
+            version: meta.version,
+            url: url,
+            description: meta.description,
+            localPath: localPath,
+            mature: meta.mature,
+            matureKnown: true,
+            kind: meta.kind,
+            matches: meta.matches,
+            kindKnown: true,
+          ),
+        ],
+      );
+    }
+    // 订阅列表 JSON
+    final decoded = jsonDecode(content);
+    if (decoded is! Map || decoded['plugins'] is! List) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.invalidPluginList);
+    }
+    final base = Uri.parse(url);
+    final sources = <PluginSourceInfo>[];
+    for (final entry in (decoded['plugins'] as List).whereType<Map>()) {
+      final map = entry.cast<String, dynamic>();
+      final pluginUrl = map['url']?.toString() ?? '';
+      if (pluginUrl.isEmpty) continue;
+      final id = map['id']?.toString() ?? '';
+      final version = map['version']?.toString() ?? '';
+      final resolvedUrl = base.resolve(pluginUrl).toString();
+      final old = keepLocalPaths.where((e) => e.id == id).firstOrNull;
+      // 刷新时只有版本与地址都没变的源才保留本地插件缓存与成人标记；
+      // 版本变化、换了地址、或列表没给版本号（无从判断是否更新）的源
+      // 视为待更新：清缓存并标未确认，由刷新流程重新下载回填。
+      final unchanged = old != null && version.isNotEmpty && old.version == version && old.url == resolvedUrl;
+      sources.add(
+        PluginSourceInfo(
+          id: id,
+          name: map['name']?.toString() ?? id,
+          version: version,
+          url: resolvedUrl,
+          description: map['description']?.toString() ?? '',
+          localPath: unchanged ? old.localPath : '',
+          mature: unchanged ? old.mature : false,
+          matureKnown: unchanged ? old.matureKnown : false,
+          // 清单声明了 kind/matches 就先采信；没声明的等 meta 补齐确认，
+          // 刷新未变化的源保留旧确认结果。
+          kind: map['kind']?.toString() ?? (unchanged ? old.kind : 'source'),
+          matches: map['matches'] is List
+              ? (map['matches'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+              : (unchanged ? old.matches : const []),
+          kindKnown: map['kind'] != null || (unchanged && old.kindKnown),
+        ),
+      );
+    }
+    if (sources.isEmpty) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
+    }
+    return PluginSubscription(
+      url: url,
+      name: _tlOf(url) ?? decoded['name']?.toString() ?? S.current.vodSubscription,
+      addedAt: DateTime.now().millisecondsSinceEpoch,
+      sources: sources,
+    );
+  }
+
+  /// 取得插件源码：优先本地缓存，没有则下载并缓存，同时回填 mature 标记。
+  static Future<String> loadPluginSource(PluginSourceInfo source) async {
+    if (source.localPath.isNotEmpty) {
+      final file = File(source.localPath);
+      if (await file.exists()) {
+        return file.readAsString();
+      }
+    }
+    final content = await _downloadText(source.url);
+    final meta = PluginRuntime.readMeta(content);
+    final localPath = await _cachePluginFile(meta.id, content);
+    await _updateSource(
+      source.copyWith(
+        localPath: localPath,
+        mature: meta.mature,
+        matureKnown: true,
+        kind: meta.kind,
+        matches: meta.matches,
+        kindKnown: true,
+        name: meta.name,
+        version: source.version.isNotEmpty ? source.version : meta.version,
+      ),
+    );
+    return content;
+  }
+
+  static Future<void> _updateSource(PluginSourceInfo updated) async {
+    final subscriptions = loadSubscriptions();
+    var changed = false;
+    final next = subscriptions.map((subscription) {
+      final sources = subscription.sources.map((source) {
+        if (source.id == updated.id && source.url == updated.url) {
+          changed = true;
+          return updated;
+        }
+        return source;
+      }).toList();
+      return PluginSubscription(
+        url: subscription.url,
+        name: subscription.name,
+        addedAt: subscription.addedAt,
+        updatedAt: subscription.updatedAt,
+        sources: sources,
+      );
+    }).toList();
+    if (changed) await saveSubscriptions(next);
+  }
+
+  static Future<String> _cachePluginFile(String id, String content) async {
+    final supportDir = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(supportDir.path, 'vod_plugins'));
+    await dir.create(recursive: true);
+    final safeId = id.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final file = File(p.join(dir.path, '$safeId.js'));
+    await file.writeAsString(content, flush: true);
+    return file.path;
+  }
+
+  /// 下载上限：manifest 与单个插件 JS 都远小于此，超限视为无效内容。
+  static const _maxDownloadLength = 4 * 1024 * 1024;
+
+  /// 内容形态校验：必须是插件列表 JSON 或插件 JS。
+  /// 代理线路返回的 HTML 错误页、纯文本报错（如 404: Not Found）过不了，
+  /// 判为下载失败，不会污染插件缓存与完整性校验。
+  @visibleForTesting
+  static bool isValidPluginContent(dynamic data) {
+    if (data is! String || data.isEmpty || data.length > _maxDownloadLength) return false;
+    final head = data.trimLeft().replaceFirst('\uFEFF', '').trimLeft();
+    if (head.startsWith('{')) return _looksLikeManifest(head);
+    return RegExp(r'export\s+(const|let|var)\s+meta\s*=|export\s+default\b').hasMatch(data);
+  }
+
+  /// 下载 manifest / 插件 JS。GitHub 地址按数据代理设置走一条线路
+  /// （默认关闭直连，用户手动选了代理才走代理，复用 HttpUtil + GithubProxy），
+  /// 非 GitHub 地址直连不受影响；两种都做内容形态校验。
+  static Future<String> _downloadText(String url) async {
+    final String? content;
+    try {
+      content = await HttpUtil().getRequestStrict<String>(
+        url,
+        validator: isValidPluginContent,
+        options: Options(
+          responseType: ResponseType.plain,
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 30),
+          headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'},
+        ),
+      );
+    } on DioException catch (e) {
+      // 按状态码/类型定性：404/410 资源不存在或已失效、403 无权限、
+      // 5xx 服务异常、超时/连接失败才是网络错误，不再一律报网络。
+      final classified = dioErrorClassification(e);
+      LogUtil.v('影视订阅下载失败 $url status=${e.response?.statusCode} type=${e.type}');
+      throw PluginCallException(classified.code, classified.message);
+    } catch (e) {
+      LogUtil.v('影视订阅下载失败 $url $e');
+      throw PluginCallException('NETWORK', S.current.downloadFailedCheckNetwork);
+    }
+    if (content == null) {
+      LogUtil.v('影视订阅下载失败 $url');
+      throw PluginCallException('UPSTREAM_CHANGED', S.current.vodErrorParseFailed);
+    }
+    return content.startsWith('\uFEFF') ? content.substring(1) : content;
+  }
+}

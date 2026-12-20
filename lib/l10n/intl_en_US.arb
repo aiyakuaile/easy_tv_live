@@ -1,88 +1,517 @@
 {
   "appName": "EasyTV",
-  "loading": "Loading",
-  "lineToast": "Line {line} playing: {channel}",
+  "loading": "Loading…",
+  "lineToast": "Line {line}: {channel}",
   "@lineToast": {
     "placeholders": {
       "line": {},
       "channel": {}
     }
   },
-  "playError": "{channel}: cannot be played, please switch to another channel",
-  "switchLine": "Switching to line {line} ...",
+  "playError": "Can't play {channel}. Try another.",
+  "@playError": {
+    "placeholders": {
+      "channel": {}
+    }
+  },
+  "switchLine": "Line {line}…",
   "@switchLine": {
     "placeholders": {
       "line": {}
     }
   },
-  "playReconnect": "An error occurred, trying to reconnect...",
+  "playReconnect": "Reconnecting…",
   "lineIndex": "Line {index}",
   "@lineIndex": {
     "placeholders": {
       "index": {}
     }
   },
-  "tipChannelList": "Channel List",
-  "tipChangeLine": "Switch Line",
-  "portrait": "Portrait Mode",
-  "landscape": "Landscape Mode",
-  "fullScreen": "Full Screen Toggle",
+  "tipChannelList": "Channels",
+  "tipChangeLine": "Lines",
+  "selectLine": "Lines",
+  "nowPlaying": "Now Playing",
+  "portrait": "Portrait",
+  "landscape": "Landscape",
+  "fullScreen": "Fullscreen",
   "settings": "Settings",
-  "homePage": "Home Page",
-  "releaseHistory": "Release History",
-  "checkUpdate": "Check for Updates",
-  "newVersion": "New Version v{version}",
+  "homePage": "Home",
+  "checkUpdate": "Check Updates",
+  "newVersion": "v{version} available",
   "@newVersion": {
     "placeholders": {
       "version": {}
     }
   },
-  "update": "Update Now",
-  "latestVersion": "You are on the latest version",
-  "findNewVersion": "New version found",
-  "updateContent": "Update Content",
-  "dialogTitle": "Friendly Reminder",
-  "dataSourceContent": "Are you sure you want to add this data source?",
+  "update": "Update",
+  "latestVersion": "Up to date",
+  "findNewVersion": "Update ready",
+  "updateContent": "What's New",
+  "dialogTitle": "Notice",
+  "dataSourceContent": "Add this?",
   "dialogCancel": "Cancel",
   "dialogConfirm": "Confirm",
-  "subscribe": "IPTV Subscription",
-  "createTime": "Creation Time",
-  "dialogDeleteContent": "Are you sure you want to delete this subscription?",
+  "subscribe": "Subscriptions",
+  "createTime": "Created",
+  "updateTime": "Updated",
+  "dialogDeleteContent": "Delete this subscription?",
   "delete": "Delete",
-  "setDefault": "Set as Default",
+  "setDefault": "Set Default",
   "inUse": "In Use",
-  "tvParseParma": "Parameter Error",
-  "tvParseSuccess": "Push Successful",
-  "tvParsePushError": "Please push the correct link",
-  "tvScanTip": "Scan to add subscription source",
-  "pushAddress": "Push Address: {address}",
-  "@pushAddress": {
-    "placeholders": {
-      "address": {}
-    }
-  },
-  "tvPushContent": "On the scan result page, enter the new subscription source and click the push button to add successfully",
-  "pasterContent": "After copying the subscription source, return to this page to automatically add the subscription source",
-  "addDataSource": "Add Subscription Source",
-  "addFiledHintText": "Please enter or paste the .m3u or .txt format subscription link",
-  "addRepeat": "This subscription source has been added",
-  "addNoHttpLink": "Please enter an http/https link",
-  "netTimeOut": "Connection timed out",
-  "netSendTimeout": "Request timed out",
-  "netReceiveTimeout": "Response timed out",
-  "netBadResponse": "Abnormal response {code}",
-  "@netBadResponse": {
-    "placeholders": {
-      "code": {}
-    }
-  },
-  "netCancel": "Request Cancelled",
-  "parseError": "Error parsing data source",
+  "tvParseSuccess": "Pushed",
+  "tvParsePushError": "Push a valid link",
+  "pasterContent": "Copy a link, come back, and we'll add it",
+  "addDataSource": "Add",
+  "noSubscriptionTitle": "No subscriptions",
+  "noSubscriptionDesc": "No built-in sources. Add your own to start watching.",
+  "addFiledHintText": "Paste a link",
+  "addRepeat": "Already added",
+  "addNoHttpLink": "Enter an http(s) link",
+  "netTimeOut": "Timed out",
+  "netSendTimeout": "Timed out",
+  "netReceiveTimeout": "Timed out",
+  "netCancel": "Canceled",
+  "parseError": "Couldn't parse it",
   "defaultText": "Default",
-  "getDefaultError": "Failed to get the default data source",
-  "okRefresh": "【OK key】 Refresh",
+  "getDefaultError": "Couldn't load default",
+  "okRefresh": "[OK] Refresh",
   "refresh": "Refresh",
-  "noEPG": "NO EPG DATA",
-  "noFile": "File Does Not Exist",
-  "edit": "Edit"
+  "noFile": "No file",
+  "editLinkBase": "Link Base",
+  "edit": "Edit",
+  "vodBack": "Back",
+  "vodRetry": "Retry",
+  "vodFavorited": "Favorited",
+  "vodFavorite": "Favorite",
+  "vodUnfavorite": "Unfavorite",
+  "vodFavoriteRemoved": "Unfavorited",
+  "vodNoPlayableEpisodes": "Nothing to play",
+  "vodPlayNow": "Play",
+  "vodEpisodes": "Episodes",
+  "vodSearch": "Search",
+  "vodSpeed": "Speed",
+  "vodDurationMinutes": "{minutes} min",
+  "@vodDurationMinutes": {
+    "placeholders": {
+      "minutes": {}
+    }
+  },
+  "vodContinuePlayingEpisode": "Continue {name}",
+  "@vodContinuePlayingEpisode": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "vodPlaybackLine": "Lines",
+  "vodMyFavorites": "Favorites",
+  "vodSourceLoadFailed": "Couldn't load source",
+  "vodCategories": "Categories",
+  "vodViewDetails": "Details",
+  "vodNoContent": "No content",
+  "vodClear": "Clear",
+  "vodLine": "Line",
+  "vodNextEpisode": "Next",
+  "vodDetailLoadFailed": "Couldn't load details",
+  "vodScore": "{score}",
+  "@vodScore": {
+    "placeholders": {
+      "score": {}
+    }
+  },
+  "vodContinuePlayingAt": "Continue · {time}",
+  "@vodContinuePlayingAt": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "vodContinuePlayingEpisodeAt": "Continue {name} · {time}",
+  "@vodContinuePlayingEpisodeAt": {
+    "placeholders": {
+      "name": {},
+      "time": {}
+    }
+  },
+  "vodSynopsis": "About",
+  "vodCollapse": "Less",
+  "vodExpandAll": "All",
+  "vodCastAndCrew": "Cast",
+  "vodLocateCurrentEpisode": "Current",
+  "vodDescending": "Newest first",
+  "vodAscending": "Oldest first",
+  "vodRelatedRecommendations": "Related",
+  "vodSpecials": "Specials",
+  "vodSeason": "Season {season}",
+  "@vodSeason": {
+    "placeholders": {
+      "season": {}
+    }
+  },
+  "vodLoadingDetails": "Loading…",
+  "vodSourceLoadFailedWithError": "Couldn't load source: {error}",
+  "@vodSourceLoadFailedWithError": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "vodNoEnabledSources": "No sources on\nTurn one on in Subscriptions, or enable adult sources",
+  "vodOpenSettings": "Settings",
+  "vodHome": "Home",
+  "vodLive": "Live",
+  "vodNoBrowsableContent": "Nothing here",
+  "vodPlaybackFailedWithError": "Playback failed: {error}",
+  "@vodPlaybackFailedWithError": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "vodSourceDeleted": "Source deleted",
+  "vodSourceDisabled": "Source off. Turn it on in Subscriptions.",
+  "vodSourceNotVisible": "Source hidden. Check adult setting.",
+  "vodLoadMoreFailed": "Couldn't load more",
+  "vodWatchHistory": "History",
+  "vodFinished": "Finished",
+  "vodWatchedUpTo": "At {time}",
+  "@vodWatchedUpTo": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "vodRemoveFavorite": "Unfavorite",
+  "vodDeleteRecord": "Delete",
+  "vodFavoriteRemovedToast": "Unfavorited",
+  "vodRecordDeleted": "Deleted",
+  "vodClearFavorites": "Clear Favorites",
+  "vodClearWatchHistory": "Clear History",
+  "vodClearFavoritesConfirm": "Clear favorites?",
+  "vodClearWatchHistoryConfirm": "Clear history?",
+  "vodFavoritesCleared": "Cleared",
+  "vodWatchHistoryCleared": "Cleared",
+  "vodNoFavoritesOrHistory": "Nothing here yet\nLong-press a poster to favorite it. Played titles show up here.",
+  "vodBrowseHome": "Home",
+  "vodNoCategories": "No categories",
+  "vodSearchHintEmpty": "Type a title",
+  "vodSearchHistory": "History",
+  "vodHotSearches": "Trending",
+  "vodSearchNoResults": "No hits for “{query}” ({count} sources)",
+  "@vodSearchNoResults": {
+    "placeholders": {
+      "query": {},
+      "count": {}
+    }
+  },
+  "vodSearchingSources": "Searching “{query}”… {done}/{total}",
+  "@vodSearchingSources": {
+    "placeholders": {
+      "query": {},
+      "done": {},
+      "total": {}
+    }
+  },
+  "vodSearchHint": "Search titles",
+  "vodSearchKeySpace": "Space",
+  "vodSearchPhoneInput": "Phone",
+  "vodSearchKeyInput": "Keypad",
+  "vodSearchPhoneRecommend": "Scan with your phone — easier",
+  "vodNoChannels": "No channels",
+  "vodSourceDisconnected": "Connection lost. Retry?",
+  "vodNetworkError": "Network error. Retry?",
+  "vodSourceTimeout": "Timed out. Retry later.",
+  "vodLoadFailedRetry": "Couldn't load. Retry?",
+  "vodLoadFailed": "Couldn't load",
+  "vodBackToTop": "Top",
+  "vodUnknownPlaybackError": "Playback error",
+  "vodEpisodeLocked": "Locked",
+  "vodBrightness": "Brightness {percent}%",
+  "@vodBrightness": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "vodVolume": "Volume {percent}%",
+  "@vodVolume": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "vodFastForwarding": "{speed}x",
+  "@vodFastForwarding": {
+    "placeholders": {
+      "speed": {}
+    }
+  },
+  "vodSeekSeconds": "{sign}{seconds}s · {time}",
+  "@vodSeekSeconds": {
+    "placeholders": {
+      "sign": {},
+      "seconds": {},
+      "time": {}
+    }
+  },
+  "vodEpisodeNotFound": "No episode {number}",
+  "@vodEpisodeNotFound": {
+    "placeholders": {
+      "number": {}
+    }
+  },
+  "vodEpisodeNumberLocked": "Episode {number} locked",
+  "@vodEpisodeNumberLocked": {
+    "placeholders": {
+      "number": {}
+    }
+  },
+  "vodEpisodeNumber": "Episode {label}",
+  "@vodEpisodeNumber": {
+    "placeholders": {
+      "label": {}
+    }
+  },
+  "vodAutoNextCancelled": "Auto-next off",
+  "vodPlaybackFailed": "Can't play",
+  "vodFinishedPlaying": "Finished",
+  "vodReplay": "Replay",
+  "vodPlayNextEpisode": "Next",
+  "vodNextEpisodeIn": "Next in {seconds}s",
+  "@vodNextEpisodeIn": {
+    "placeholders": {
+      "seconds": {}
+    }
+  },
+  "vodLiveNow": "Live",
+  "vodPause": "Pause",
+  "vodPlay": "Play",
+  "vodExitFullScreen": "Exit full",
+  "vodFullScreen": "Full",
+  "vodEpisodesCount": "{count} episodes",
+  "@vodEpisodesCount": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "vodNoLineToSwitch": "No other lines",
+  "vodNoChannelData": "No channels",
+  "vodGroupNoChannels": "Empty group",
+  "vodProgramGuide": "Guide",
+  "vodSwitchSource": "Sources",
+  "vodDownloading": "Downloading… {percent}%",
+  "@vodDownloading": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "setScan": "Scan",
+  "setFlashlight": "Flashlight",
+  "setScanHint": "Fit the QR code in the frame",
+  "setCameraUnavailable": "No camera\nCheck permission and retry",
+  "setDonateList": "Donors",
+  "setDonateWechatTip": "Scan with WeChat to support us!",
+  "setDonateThanks": "🌈Thanks to our supporters!",
+  "setDonateMissingTip": "Missing someone? Tell me on GitHub",
+  "setFontSettings": "Font",
+  "setFontSize": "Font Size",
+  "setDownloading": "Downloading",
+  "setUse": "Use",
+  "setAboutApp": "About",
+  "setScanToDonate": "Donate",
+  "setSubscriptionManagement": "Subscriptions",
+  "setTimeoutSwitchLine": "Auto-switch on timeout",
+  "setTimeoutSwitchLineSubtitle": "Try next line if it won't start in time",
+  "setAppearance": "Appearance",
+  "setFont": "Font",
+  "setFocusSound": "Focus Sound",
+  "setFocusSoundSubtitle": "Tick volume for remote moves",
+  "setFocusSoundOff": "Off",
+  "setFocusSoundLow": "Low",
+  "setFocusSoundMedium": "Medium",
+  "setFocusSoundHigh": "High",
+  "setPlaybackNetwork": "Playback",
+  "setPhoneAssistConnected": "Phone connected",
+  "setPhoneAssist": "Phone Assist",
+  "setPhoneAssistTip": "Set up this TV with your phone",
+  "setPhoneAssistDesc": "Scan with any phone to push links from the web. Scan with EasyTV to sync. Same Wi-Fi needed.",
+  "setPhoneAssistFillTip": "Scan to type on your phone. Same Wi-Fi needed.",
+  "setRemoteConfig": "Remote Config",
+  "setDataProxy": "Data Proxy",
+  "setDataProxySubtitle": "Off by default. Pick a route for GitHub.",
+  "setDirect": "Off",
+  "setUpdate": "Updates",
+  "setAutoUpdate": "Auto Update",
+  "setAutoUpdateSubtitle": "Download and install updates for you",
+  "setUpdateDoNotDisturb": "Quiet updates",
+  "setUpdateDoNotDisturbSubtitle": "No pop-ups while watching, just a note",
+  "setShowAdultSources": "Adult sources",
+  "setShowAdultSourcesSubtitle": "Hidden by default",
+  "setBack": "Back",
+  "setProxyTesting": "Testing…",
+  "setManualSelectRoute": "Pick a route",
+  "setThemeColor": "Theme Color",
+  "setThemeColorName": "Theme Color {name}",
+  "@setThemeColorName": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "setProcessingRemoteConfig": "Applying…",
+  "setApplyConfigSuccess": "Applied",
+  "setRemoteConfigActiveTip": "Remote config is on and overrides local settings.",
+  "setRemoteConfigAddressHint": "Remote config link",
+  "setRemoteConfigAddress": "Config link",
+  "setEnterAccessibleHttpLink": "Enter a working http link",
+  "setApplyRemoteConfig": "Apply",
+  "setDeleteRemoteConfig": "Delete",
+  "setRemoteConfigScanTip": "Scan to push the config link",
+  "setRemoteConfigDesc": "Load settings from a link. It overrides local settings.",
+  "setDeviceConnected": "Device connected",
+  "setConnectionFailed": "Connection failed",
+  "setConnectionDisconnected": "Disconnected",
+  "setAddLocal": "Add Local",
+  "setAddOnline": "Add Online",
+  "setDeviceConnectedSyncTip": "Connected. Ready to sync!",
+  "setSyncNow": "Sync Now",
+  "setSyncAllSettings": "Sync All Settings",
+  "setSyncSubscriptions": "Sync subscriptions",
+  "setSyncFontSettings": "Sync font",
+  "setSourcesEnabledCount": "{enabled}/{total} on",
+  "@setSourcesEnabledCount": {
+    "placeholders": {
+      "enabled": {},
+      "total": {}
+    }
+  },
+  "setSourceSettings": "Sources",
+  "setSwitchedToVodHome": "On VOD home",
+  "setSourceSettingsTitle": "{name} · Sources",
+  "@setSourceSettingsTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "setAdultHiddenTip": "Hidden while adult sources are off",
+  "setIdentifyingSubscription": "Checking…",
+  "setVodSubscriptionAdded": "Added",
+  "setRefreshingSubscription": "Refreshing…",
+  "setSubscriptionRefreshed": "Refreshed",
+  "setSubscriptionRefreshFailed": "Refresh failed. Check network.",
+  "setDataSync": "Data Sync",
+  "setSyncing": "Syncing…",
+  "setSyncSuccess": "Synced",
+  "setSyncFailed": "Sync failed",
+  "newVersionDownloading": "Downloading update…",
+  "lastProgram": "Last one",
+  "firstProgram": "First one",
+  "noMoreLines": "🤣No more lines!",
+  "openSettings": "Settings",
+  "openChannelList": "Channels",
+  "previousProgram": "Previous",
+  "nextProgram": "Next",
+  "firstChannel": "First channel",
+  "lastChannel": "Last channel",
+  "noProgramDataReselect": "No guide. Pick a channel again.",
+  "playbackSurfaceSemantic": "Video. Confirm for channels.",
+  "wechatRewardTitle": "Tip via WeChat!",
+  "rewardList": "Donors",
+  "subscriptionSource": "Subscription",
+  "addSourceHeading": "Add {source}",
+  "@addSourceHeading": {
+    "placeholders": {
+      "source": {}
+    }
+  },
+  "pushLinkHint": "Enter a working http link",
+  "pushNow": "Push",
+  "themeColorClassicRed": "Classic Red",
+  "themeColorSkyBlue": "Sky Blue",
+  "themeColorEmeraldGreen": "Emerald",
+  "themeColorVibrantOrange": "Orange",
+  "themeColorDreamPurple": "Purple",
+  "themeColorFreshTeal": "Teal",
+  "themeColorCherryPink": "Pink",
+  "newVersionUpdateHint": "Update available!",
+  "processing": "Processing…",
+  "syncSuccess": "Synced",
+  "remoteConfigParseError": "Bad remote config",
+  "directConnection": "Direct",
+  "unavailable": "Unavailable",
+  "invalidResponseContent": "Bad response",
+  "routeInvalidResponseContent": "{route} sent bad data",
+  "@routeInvalidResponseContent": {
+    "placeholders": {
+      "route": {}
+    }
+  },
+  "routeHtmlErrorPage": "Got an error page",
+  "downloadInterrupted": "Stopped at {received}/{total}",
+  "@downloadInterrupted": {
+    "placeholders": {
+      "received": {},
+      "total": {}
+    }
+  },
+  "pluginMissingMeta": "No plugin info",
+  "pluginMetaIncomplete": "Plugin info incomplete",
+  "pluginProtocolTooNew": "Plugin too new. Update the app.",
+  "pluginUnloaded": "Plugin off",
+  "sourceFeatureUnsupported": "Not supported here",
+  "pluginResponseTimeout": "Plugin timed out",
+  "pluginCallFailed": "Plugin failed",
+  "siteLineNotSet": "No line set",
+  "hostMethodUnsupported": "{method} not supported",
+  "@hostMethodUnsupported": {
+    "placeholders": {
+      "method": {}
+    }
+  },
+  "invalidRequestUrl": "Bad URL",
+  "onlyHttpRequestsAllowed": "http(s) only",
+  "responseTooLarge": "Response too big",
+  "responseNotValidJson": "Bad JSON",
+  "unsupportedDigestAlgorithm": "{algorithm} not supported",
+  "@unsupportedDigestAlgorithm": {
+    "placeholders": {
+      "algorithm": {}
+    }
+  },
+  "vodTypeMovie": "Movie",
+  "vodTypeSeries": "Series",
+  "vodTypeAnime": "Anime",
+  "vodTypeVariety": "Variety",
+  "vodTypeDocumentary": "Documentary",
+  "vodTypeShort": "Shorts",
+  "vodTypeLive": "Live",
+  "vodUpdatedToEpisode": "Up to ep. {count}",
+  "@vodUpdatedToEpisode": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "vodOngoing": "Ongoing",
+  "vodTotalEpisodes": "{count} episodes",
+  "@vodTotalEpisodes": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "vodSeriesFinished": "Finished",
+  "vodUpcoming": "Soon",
+  "playlist": "Playlist",
+  "director": "Director",
+  "actor": "Actor",
+  "enterSubscriptionUrl": "Enter an http(s) link",
+  "subscriptionAlreadyAdded": "Already added",
+  "invalidPluginList": "Not a plugin list",
+  "noAvailableSourceInSubscription": "No sources here",
+  "vodSubscription": "VOD",
+  "downloadFailedCheckNetwork": "Download failed. Check network/proxy.",
+  "vodErrorLoginRequired": "Needs sign-in or blocked",
+  "vodErrorRateLimited": "Too many requests. Wait a bit.",
+  "vodErrorParseFailed": "Couldn't read this source.",
+  "vodErrorUnsupported": "Not supported. Try another line/source.",
+  "vodErrorNoPlayable": "No playable link",
+  "vodErrorResolverNeeded": "Needs a resolver plugin.",
+  "setResolverPlugin": "Resolver",
+  "vodErrorInvalidSubscription": "Bad subscription link.",
+  "vodErrorResourceNotFound": "Gone. Try another source.",
+  "vodErrorSourceUnavailable": "Source down. Retry or switch.",
+  "vodErrorServer": "Source error. Retry later.",
+  "vodErrorPlaybackRetry": "Can't play. Try another line.",
+  "pressBackAgainToExit": "Back again to exit"
 }
