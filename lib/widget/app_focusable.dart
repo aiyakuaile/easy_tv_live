@@ -2,6 +2,7 @@ import 'package:dpad/dpad.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../util/env_util.dart';
+import '../util/focus_scroll_util.dart';
 
 /// 全仓统一的可交互外壳：焦点语言只给安卓 TV。
 ///
@@ -42,6 +43,10 @@ class AppFocusable extends StatefulWidget {
   final Duration? scrollDuration;
   final Curve? scrollCurve;
   final DpadRevealAlignment? scrollAlignment;
+
+  /// Tab/胶囊横滑行：焦点落入时横向居中揭示（纵向祖先仍最小
+  /// 露出），后面的 Tab 提前可见。默认 false 走 nearest。
+  final bool centerHorizontalOnFocus;
   final bool excludeChildFocus;
   final bool tapToSelect;
 
@@ -86,6 +91,7 @@ class AppFocusable extends StatefulWidget {
     this.scrollDuration,
     this.scrollCurve,
     this.scrollAlignment,
+    this.centerHorizontalOnFocus = false,
     this.excludeChildFocus = true,
     this.tapToSelect = true,
     this.focusScale = true,
@@ -174,13 +180,15 @@ class _AppFocusableState extends State<AppFocusable> {
         if (!mine) return;
       }
       final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-      DpadScroll.ensureVisible(
-        node,
-        padding: padding,
-        duration: reduceMotion ? Duration.zero : duration,
-        curve: curve,
-        alignment: alignment,
-      );
+      final effectiveDuration = reduceMotion ? Duration.zero : duration;
+      if (widget.centerHorizontalOnFocus) {
+        // 横滑 Tab 行居中揭示：不能走 DpadScroll 的 nearest
+        // （只最小露出，Tab 贴边、后面的看不见），也不能走它的
+        // center（纵向祖先也居中会跳页），按轴分开算。
+        FocusScrollUtil.revealCenterHorizontal(node, padding: padding, duration: effectiveDuration, curve: curve);
+      } else {
+        DpadScroll.ensureVisible(node, padding: padding, duration: effectiveDuration, curve: curve, alignment: alignment);
+      }
     });
   }
 

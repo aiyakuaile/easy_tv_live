@@ -334,6 +334,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodOngoing": MessageLookupByLibrary.simpleMessage("Ongoing"),
     "vodOpenSettings": MessageLookupByLibrary.simpleMessage("Settings"),
     "vodPause": MessageLookupByLibrary.simpleMessage("Pause"),
+    "vodPictureScale": MessageLookupByLibrary.simpleMessage("Scale"),
     "vodPlay": MessageLookupByLibrary.simpleMessage("Play"),
     "vodPlayNextEpisode": MessageLookupByLibrary.simpleMessage("Next"),
     "vodPlayNow": MessageLookupByLibrary.simpleMessage("Play"),

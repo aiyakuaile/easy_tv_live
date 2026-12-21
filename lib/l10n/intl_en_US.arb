@@ -90,6 +90,7 @@
   "vodEpisodes": "Episodes",
   "vodSearch": "Search",
   "vodSpeed": "Speed",
+  "vodPictureScale": "Scale",
   "vodDurationMinutes": "{minutes} min",
   "@vodDurationMinutes": {
     "placeholders": {

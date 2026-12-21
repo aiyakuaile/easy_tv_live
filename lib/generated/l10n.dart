@@ -372,6 +372,11 @@ class S {
     return Intl.message('倍速', name: 'vodSpeed', desc: '', args: []);
   }
 
+  /// `画面缩放`
+  String get vodPictureScale {
+    return Intl.message('画面缩放', name: 'vodPictureScale', desc: '', args: []);
+  }
+
   /// `{minutes} 分钟`
   String vodDurationMinutes(Object minutes) {
     return Intl.message('${minutes} 分钟', name: 'vodDurationMinutes', desc: '', args: [minutes]);

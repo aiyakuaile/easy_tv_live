@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screen_brightness/screen_brightness.dart';
+import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -177,6 +178,25 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   static const List<double> _speedOptions = [1.0, 1.5, 2.0];
   double _speed = 1.0;
 
+  /// 桌面端画面缩放档位（影视专属，直播/TV/手机不出现）：
+  /// 窗口保持全屏，只缩画面层、周围黑边，控制层保持全窗。
+  /// 档位持久化记忆，默认 100%。
+  static const String _pictureScaleKey = 'vodDesktopPictureScale';
+  static const List<double> _pictureScaleOptions = [1.0, 0.8, 0.5];
+  double _pictureScale = 1.0;
+
+  String get _pictureScaleLabel => '${(_pictureScale * 100).round()}%';
+
+  /// 循环切换画面缩放：100% → 80% → 50% → 100%。
+  void _cyclePictureScale() {
+    if (!_isDesktop || widget.isLive) return;
+    final index = _pictureScaleOptions.indexWhere((scale) => (scale - _pictureScale).abs() < 0.001);
+    final next = _pictureScaleOptions[(index + 1) % _pictureScaleOptions.length];
+    setState(() => _pictureScale = next);
+    SpUtil.putDouble(_pictureScaleKey, next);
+    _pokeControls();
+  }
+
   /// 待定位位置：续播起始、切线路/切内核重试时保留的进度。
   /// 不能 seek 一次就消费掉：HLS（尤其经代理剔广告段后）初始化
   /// 完成时 duration 可能还没就绪、seek 也可能被内核吞掉或随后
@@ -307,6 +327,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     super.initState();
     widget.session?.retain();
     _index = widget.initialIndex.clamp(0, widget.episodes.length - 1);
+    // 桌面画面缩放恢复上次档位（非法值回 100%）；非桌面恒 100%。
+    if (_isDesktop && !widget.isLive) {
+      final saved = SpUtil.getDouble(_pictureScaleKey, defValue: 1.0) ?? 1.0;
+      _pictureScale = _pictureScaleOptions.firstWhere((scale) => (scale - saved).abs() < 0.001, orElse: () => 1.0);
+    }
     _setPendingSeek(widget.startPosition);
     // 遥控长按连发计数：硬件键盘回调先于焦点分发，
     // 方向键处理时步进已按连发次数更新。只计数、不消费事件。
@@ -1317,6 +1342,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       return true;
     }
     if (_panelOpen) return false;
+    // Z 循环画面缩放（桌面影视专属，与现有快捷键不冲突）。
+    if (key == LogicalKeyboardKey.keyZ && !widget.isLive) {
+      if (event is KeyDownEvent) _cyclePictureScale();
+      return true;
+    }
     if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.enter) {
       if (event is KeyDownEvent && _error == null && !_ended) _togglePlay();
       return true;
@@ -1462,8 +1492,18 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         // 舞台底色纯黑：加载/出错/黑边时不带主题色。
         const Positioned.fill(child: ColoredBox(color: Colors.black)),
         if (controller != null && value != null && value.isInitialized)
+          // 桌面画面缩放只缩画面层：宽高同比例内缩居中、周围黑边，
+          // 控制层/手势层在上层保持全窗。非桌面恒 100%，与原来一致。
+          // Tween 首帧 begin=end，恢复记忆档位时不播动画，切换才平滑过渡。
           Center(
-            child: AspectRatio(aspectRatio: value.aspectRatio == 0 ? 16 / 9 : value.aspectRatio, child: VideoPlayer(controller)),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: _isDesktop && !widget.isLive ? _pictureScale : 1.0),
+              duration: VodMotion.duration(context, const Duration(milliseconds: 200)),
+              curve: VodMotion.curve,
+              // Transform 只做视觉缩放、不改布局约束，画面宽高比不被拉变形。
+              builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
+              child: AspectRatio(aspectRatio: value.aspectRatio == 0 ? 16 / 9 : value.aspectRatio, child: VideoPlayer(controller)),
+            ),
           ),
         // 雪花占位只在首帧未出时显示（与直播一致）：吉祥物电视图 +
         // 动态雪花，不再放中心大 loading。播放中缓冲保留已有画面，
@@ -2399,6 +2439,22 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     );
   }
 
+  /// 画面缩放按钮（桌面影视专属）：胶囊直接显示当前百分比，
+  /// 点击循环 100% → 80% → 50%；hover 走统一按钮的微放大+淡填充，无白边。
+  Widget _pictureScaleButton(VodForm form) {
+    return _controlButton(
+      id: 'pictureScale',
+      form: form,
+      row: _bottomFocusOrder,
+      isTop: false,
+      icon: Icons.aspect_ratio,
+      label: _pictureScaleLabel,
+      pill: true,
+      tooltip: '${S.current.vodPictureScale} (Z)',
+      onPressed: _cyclePictureScale,
+    );
+  }
+
   /// 下一集按钮是否显示：多集且后面还有可播集才显示，最后一集
   /// （含后面只剩锁定集）直接隐藏，不留禁用态占位。
   bool get _showNextEpisodeButton => !widget.isLive && widget.episodes.length > 1 && _nextEpisodeIndex != null;
@@ -3219,6 +3275,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                   if (!widget.isLive && widget.episodes.length > 1) ...[_episodesButton(form), SizedBox(width: gap)],
                   if (!widget.isLive) _speedButton(form),
                   if (_showNextEpisodeButton) ...[SizedBox(width: gap), _nextEpisodeButton(form)],
+                  // 画面缩放只给桌面影视：真 TV/手机横屏（isMobile）不出现，直播不加。
+                  if (_isDesktop && !widget.isLive) ...[SizedBox(width: gap), _pictureScaleButton(form)],
                   // 桌面与 TV 共用大屏形态（form.isTv），全屏按钮按平台
                   // 判断而非形态：手机横屏与桌面显示，真 TV 不显示。
                   if (_showFullscreenButton || _showDesktopFullscreenButton) ...[SizedBox(width: gap), _fullscreenControlButton(form)],

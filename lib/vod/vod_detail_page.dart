@@ -6,10 +6,11 @@ import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart';
 import '../util/env_util.dart';
+import '../util/focus_scroll_util.dart';
 import 'episode_groups.dart';
 import 'favorites.dart';
 import 'playback_history.dart';
-import 'vod_home_page.dart' show VodPosterCard, openVodDetail, showVodPosterMenu;
+import 'vod_home_page.dart' show VodPosterCard, showVodPosterMenu;
 import 'vod_layout.dart';
 import 'vod_player_page.dart';
 import '../widget/app_focusable.dart';
@@ -30,7 +31,19 @@ class VodDetailPage extends StatefulWidget {
 }
 
 class _VodDetailPageState extends State<VodDetailPage> {
+  /// 当前展示的作品：点相关推荐时在当前详情页内切换到新片，
+  /// 不再 push 新详情页——栈中始终只有一个详情页，返回直接
+  /// 回进入详情前的页面，不逐层回上一部片。
+  late VodItem _item;
   late Future<VodDetail> _future;
+
+  /// 加载代次：页内切换/重试后，旧请求的迟到结果直接丢弃，
+  /// 不覆盖新片的详情/收藏/续播状态。
+  int _loadGeneration = 0;
+
+  /// 页内切换后新详情播放钮抢焦（TV 落到默认位置）；
+  /// 首次进入仍靠 autofocus。
+  bool _grabPlayFocus = false;
   int _playlistIndex = 0;
 
   /// 当前集（最近播放/选中），选集网格里高亮。
@@ -76,36 +89,75 @@ class _VodDetailPageState extends State<VodDetailPage> {
     // 保活源会话：旋转时首页分页容器卸载会释放它的会话，
     // 详情/播放页还在用同一会话，不能被腰斩。
     widget.session.retain();
+    _item = widget.item;
     _loadDetail();
   }
 
   void _loadDetail() {
-    _isFavorite = VodFavorites.isFavorite(widget.session.info.id, widget.item.id);
-    _future = widget.session.detail(widget.item.id);
+    final generation = ++_loadGeneration;
+    final item = _item;
+    _isFavorite = VodFavorites.isFavorite(widget.session.info.id, item.id);
+    _future = widget.session.detail(item.id);
     // 详情回来后套用续播记录：定位到上次的线路与集。
     _future
         .then((detail) {
+          // 页内已切换到别的片/又重试：旧结果丢弃，不串片。
+          if (!mounted || generation != _loadGeneration) return;
           _cachedDetail = detail;
           _loadError = null;
           _isFavorite =
-              VodFavorites.isFavorite(widget.session.info.id, detail.id) || VodFavorites.isFavorite(widget.session.info.id, widget.item.id);
-          if (mounted) _applyHistory(detail);
+              VodFavorites.isFavorite(widget.session.info.id, detail.id) || VodFavorites.isFavorite(widget.session.info.id, item.id);
+          _applyHistory(detail);
         })
         .catchError((Object e) {
+          if (!mounted || generation != _loadGeneration) return;
           // 已有详情时失败只提示不白屏；首次失败由错误状态整页呈现。
-          if (mounted && _cachedDetail != null) setState(() => _loadError = e);
+          if (_cachedDetail != null) setState(() => _loadError = e);
         });
+  }
+
+  /// 相关推荐（点击/长按「查看详细」）：在当前详情页内切换到新片，
+  /// 不 push——栈中只有一个详情页，返回直接回进入详情前的页面。
+  /// 同源会话不变，retain/release 仍是 initState/dispose 一对，
+  /// 切换不增减引用、不泄漏。
+  void _switchToRelated(VodItem item) {
+    if (item.id == _item.id) return;
+    setState(() {
+      _item = item;
+      _playlistIndex = 0;
+      _currentEpisodeIndex = 0;
+      _history = null;
+      _userSelected = false;
+      _descriptionExpanded = false;
+      _cachedDetail = null;
+      _loadError = null;
+      _episodeDescending = false;
+      _selectedEpisodeGroup = null;
+      _scrollOffset = 0;
+      _grabPlayFocus = true;
+      _loadDetail();
+    });
+    // 回到顶部：内容已换成新片骨架、旧滚动位置作废；
+    // 骨架期滚动视图未挂载时新内容本身从顶部开始，
+    // 挂载中的则显式跳回 0（横竖屏两个控制器都校正）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final controller in [_portraitScroll, _largeScroll]) {
+        if (controller.hasClients && controller.offset != 0) controller.jumpTo(0);
+      }
+    });
   }
 
   /// 收藏/取消收藏，真实持久化（首页「我的收藏」即时刷新）。
   Future<void> _toggleFavorite(VodDetail detail) async {
+    final itemId = _item.id;
     // 取消收藏时把条目 id 下的旧记录一并清掉，避免 id 不一致留残留；
     // 只在条目 id 下有记录时直接移除，不再走 toggle（会误加一条）。
-    if (_isFavorite && detail.id != widget.item.id) {
+    if (_isFavorite && detail.id != _item.id) {
       final underDetailId = VodFavorites.isFavorite(widget.session.info.id, detail.id);
-      await VodFavorites.remove(widget.session.info.id, widget.item.id);
+      await VodFavorites.remove(widget.session.info.id, _item.id);
       if (!underDetailId) {
-        if (!mounted) return;
+        if (!mounted || _item.id != itemId) return;
         setState(() => _isFavorite = false);
         showVodToast(context, S.current.vodFavoriteRemoved);
         return;
@@ -113,7 +165,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     }
     final coverRef = detail.cover.isNotEmpty
         ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
-        : widget.item.coverRef;
+        : _item.coverRef;
     final effectiveCover = coverRef.url.isNotEmpty
         ? coverRef
         : VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform);
@@ -122,13 +174,14 @@ class _VodDetailPageState extends State<VodDetailPage> {
         sourceId: widget.session.info.id,
         sourceName: widget.session.name,
         mediaId: detail.id,
-        title: detail.title.isEmpty ? widget.item.title : detail.title,
+        title: detail.title.isEmpty ? _item.title : detail.title,
         cover: effectiveCover.url,
         coverHeaders: effectiveCover.headers,
         coverTransform: effectiveCover.transform,
       ),
     );
-    if (!mounted) return;
+    // 期间已页内切换到别的片：收藏已落盘，但不覆盖新片的按钮状态。
+    if (!mounted || _item.id != itemId) return;
     setState(() => _isFavorite = now);
     showVodToast(
       context,
@@ -140,8 +193,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
   /// 读取续播记录并定位当前集。集 id 对不上时按 id 在各线路里找，
   /// 找不到（源已换集单）则忽略记录，从第一集开始。
   void _applyHistory(VodDetail detail) {
-    final entry =
-        PlaybackHistory.forMedia(widget.session.info.id, detail.id) ?? PlaybackHistory.forMedia(widget.session.info.id, widget.item.id);
+    final entry = PlaybackHistory.forMedia(widget.session.info.id, detail.id) ?? PlaybackHistory.forMedia(widget.session.info.id, _item.id);
     if (!mounted) return;
     setState(() => _history = entry);
     // 已看完的作品从第一集重新开始，不定位到最后一集。
@@ -190,7 +242,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     final resume = _historyMatchesCurrent(detail) && _history!.isResumable ? Duration(seconds: _history!.positionSec) : null;
     final coverRef = detail.cover.isNotEmpty
         ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
-        : widget.item.coverRef;
+        : _item.coverRef;
     final effectiveCover = coverRef.url.isNotEmpty
         ? coverRef
         : VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform);
@@ -199,7 +251,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
         VodPageRoute(
           builder: (_) => VodPlayerPage(
             session: widget.session,
-            title: detail.title.isEmpty ? widget.item.title : detail.title,
+            title: detail.title.isEmpty ? _item.title : detail.title,
             episodes: playlist.episodes,
             initialIndex: episodeIndex,
             startPosition: resume,
@@ -208,7 +260,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
               sourceName: widget.session.name,
               mediaId: detail.id,
               playlistId: playlist.id,
-              title: detail.title.isEmpty ? widget.item.title : detail.title,
+              title: detail.title.isEmpty ? _item.title : detail.title,
               cover: effectiveCover.url,
               coverHeaders: effectiveCover.headers,
               coverTransform: effectiveCover.transform,
@@ -252,7 +304,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
           // 详情专属骨架（backdrop/标题/播放钮/简介/选集结构），不用列表骨架。
           child = KeyedSubtree(
             key: const ValueKey('detail-skeleton'),
-            child: _withPortraitBack(form, _VodDetailSkeleton(item: widget.item, form: form)),
+            child: _withPortraitBack(form, _VodDetailSkeleton(item: _item, form: form)),
           );
         } else if (snapshot.hasError && _cachedDetail == null) {
           child = KeyedSubtree(
@@ -317,7 +369,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
   Widget _buildPortrait(VodDetail detail) {
     final coverRef = detail.cover.isNotEmpty
         ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
-        : widget.item.coverRef;
+        : _item.coverRef;
     final backdropRef = detail.backdrop.isNotEmpty
         ? VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform)
         : coverRef;
@@ -328,7 +380,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     final headerHeight = (width * 0.82).clamp(300.0, 340.0);
     final collapseRange = (headerHeight - kToolbarHeight - topPadding).clamp(1.0, double.infinity);
     final collapse = _scrollOffset.isFinite ? (_scrollOffset / collapseRange).clamp(0.0, 1.0) : 0.0;
-    final title = detail.title.isEmpty ? widget.item.title : detail.title;
+    final title = detail.title.isEmpty ? _item.title : detail.title;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth == 0 && notification.metrics.pixels.isFinite && (notification.metrics.pixels - _scrollOffset).abs() > 1) {
@@ -484,7 +536,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          detail.title.isEmpty ? widget.item.title : detail.title,
+          detail.title.isEmpty ? _item.title : detail.title,
           style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, height: 1.2),
         ),
         if (detail.score > 0 || meta.isNotEmpty) ...[
@@ -522,7 +574,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
   Widget _buildLarge(VodDetail detail, VodForm form) {
     final coverRef = detail.cover.isNotEmpty
         ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
-        : widget.item.coverRef;
+        : _item.coverRef;
     final cover = coverRef.url;
     final backdropRef = detail.backdrop.isNotEmpty
         ? VodImageRef(url: detail.backdrop, headers: detail.backdropHeaders, transform: detail.backdropTransform)
@@ -679,6 +731,8 @@ class _VodDetailPageState extends State<VodDetailPage> {
                   // 焦点框由 AppFocusable 按实际宽度贴合（圆角 12）。
                   selected: !EnvUtil.isTV(),
                   autofocus: true,
+                  // 页内切换相关推荐后内容重挂载，TV 焦点落播放钮。
+                  grabFocus: _grabPlayFocus,
                   onTap: () => _play(detail, _currentEpisodeIndex),
                 ),
               ),
@@ -744,20 +798,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
     );
   }
 
-  /// 打开相关推荐的嵌套详情，返回时恢复本页滚动位置
-  /// （横竖屏各自的滚动控制器都记下，回来校正到原处不跳顶）。
-  Future<void> _openRelated(VodItem item) async {
-    final form = vodFormOf(context);
-    final controller = form.isPortrait ? _portraitScroll : _largeScroll;
-    final saved = controller.hasClients ? controller.offset : null;
-    await openVodDetail(context, widget.session, item);
-    if (!mounted || saved == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && controller.hasClients && (controller.offset - saved).abs() > 1) {
-        controller.jumpTo(saved.clamp(0.0, controller.position.maxScrollExtent));
-      }
-    });
-  }
+  // 相关推荐切换见 _switchToRelated：当前页内换片，不 push。
 
   /// 定位当前集：切回当前集所在分组，并把选集区滚进可视范围。
   void _locateCurrentEpisode(VodPlaylist playlist) {
@@ -829,7 +870,7 @@ class _VodDetailPageState extends State<VodDetailPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          detail.title.isEmpty ? widget.item.title : detail.title,
+          detail.title.isEmpty ? _item.title : detail.title,
           style: TextStyle(fontSize: form.isTv ? 38 : (form.isPortrait ? 22 : 28), fontWeight: FontWeight.w800, height: 1.2),
         ),
         const SizedBox(height: 10),
@@ -1023,8 +1064,14 @@ class _VodDetailPageState extends State<VodDetailPage> {
                   id: 'related-${widget.session.info.id}-${detail.related[index].id}',
                   child: VodPosterCard(
                     item: detail.related[index],
-                    onTap: () => _openRelated(detail.related[index]),
-                    onLongPress: () => showVodPosterMenu(context, session: widget.session, item: detail.related[index]),
+                    onTap: () => _switchToRelated(detail.related[index]),
+                    onLongPress: () => showVodPosterMenu(
+                      context,
+                      session: widget.session,
+                      item: detail.related[index],
+                      // 长按「查看详细」同样页内切换，不叠详情页。
+                      onOpenDetail: () => _switchToRelated(detail.related[index]),
+                    ),
                   ),
                 ),
               );
@@ -1105,10 +1152,21 @@ class _VodDetailPageState extends State<VodDetailPage> {
           separatorBuilder: (_, _) => const SizedBox(width: 10),
           itemBuilder: (context, i) {
             final groupIndex = groupOrder[i];
-            return VodChip(
-              title: ranges[groupIndex].label,
-              selected: groupIndex == selectedGroup,
-              onTap: () => setState(() => _selectedEpisodeGroup = groupIndex),
+            // Builder 取胶囊自身 context：点选后横向居中
+            // （桌面/竖屏），TV 焦点移动走 centerOnFocus
+            // 横向居中、纵向页面只最小露出不跳页。
+            return Builder(
+              builder: (chipContext) => VodChip(
+                title: ranges[groupIndex].label,
+                selected: groupIndex == selectedGroup,
+                centerOnFocus: true,
+                onTap: () {
+                  setState(() => _selectedEpisodeGroup = groupIndex);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (chipContext.mounted) FocusScrollUtil.centerHorizontalInRow(chipContext);
+                  });
+                },
+              ),
             );
           },
         ),

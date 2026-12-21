@@ -851,6 +851,11 @@ class VodChip extends StatelessWidget {
   /// 大屏遥控焦点变化回调（源 Tab 居中滚动用）；竖屏不触发。
   final ValueChanged<bool>? onFocusChange;
 
+  /// 横滑 Tab/胶囊行传 true：TV 焦点落入时自动横向居中滚动，
+  /// 后面的 Tab 提前露出来，不用手滑。竖屏触摸不占焦点，
+  /// 点选居中由行自己处理。
+  final bool centerOnFocus;
+
   /// TV 方向键拦截（返回 true 表示已处理）：标题行右侧按钮等
   /// 空间导航够不到的位置，靠显式落焦与相邻行互通。
   final bool Function(TraversalDirection direction)? onDirection;
@@ -888,6 +893,7 @@ class VodChip extends StatelessWidget {
     this.icon,
     this.onTap,
     this.onFocusChange,
+    this.centerOnFocus = false,
     this.onDirection,
     this.fontSize,
     this.hPadding,
@@ -965,6 +971,7 @@ class VodChip extends StatelessWidget {
       focusNode: focusNode,
       tapToSelect: false,
       onFocusChange: onFocusChange,
+      centerHorizontalOnFocus: centerOnFocus,
       onDirection: onDirection,
       onSelect: enabled ? onTap : null,
       builder: (context, state, child) => GestureDetector(onTap: enabled ? onTap : null, child: chip(state.focused, state.pressed)),

@@ -20,6 +20,7 @@ import '../setting/phone_assist_service.dart';
 import '../plugin/plugin_models.dart';
 import '../router_keys.dart';
 import '../util/env_util.dart';
+import '../util/focus_scroll_util.dart';
 import '../util/log_util.dart';
 import '../plugin/plugin_service.dart';
 import '../plugin/plugin_store.dart';
@@ -709,9 +710,10 @@ class _LargeSourceBarState extends State<_LargeSourceBar> {
               autofocus: index == widget.selectedIndex,
               entry: index == widget.selectedIndex,
               focusNode: _tabNode(index),
-              onFocusChange: (focused) {
-                if (focused) _center(index, animate: true);
-              },
+              // TV 焦点左右移动自动居中滚动（AppFocusable 横向
+              // 居中揭示）；不再用 onFocusChange 手动 _center，
+              // 它会被下一帧的焦点揭示动画覆盖、最终贴边。
+              centerOnFocus: true,
               onTap: () {
                 _center(index, animate: true);
                 if (index != widget.selectedIndex) widget.onSelectTab(index);
@@ -1724,20 +1726,29 @@ class _VodSourceViewState extends State<_VodSourceView> {
   }
 }
 
-bool _detailOpening = false;
+/// 最近一次详情跳转（源 + 条目 + 时刻）：只防同一张卡在入场过渡
+/// 期间被连点/遥控重复确认叠出两页。不能用「详情页开着就全程
+/// 占用」的布尔锁——push 的 Future 要等页面 pop 才完成，锁会
+/// 占满整个详情页生命周期。详情页内点相关推荐不走这里：
+/// 在当前详情页内切换新片（见 VodDetailPage._switchToRelated），
+/// 栈中始终只有一个详情页。
+String _lastDetailOpenKey = '';
+DateTime? _lastDetailOpenAt;
 
 Future<void> openVodDetail(BuildContext context, VodSourceSession session, VodItem item) async {
-  if (_detailOpening) return;
-  _detailOpening = true;
-  try {
-    await Navigator.of(context).push(
-      VodPageRoute(
-        builder: (_) => VodDetailPage(session: session, item: item),
-      ),
-    );
-  } finally {
-    _detailOpening = false;
-  }
+  final key = '${session.info.id}\n${item.id}';
+  final now = DateTime.now();
+  final lastAt = _lastDetailOpenAt;
+  // 同一条目 700ms 内重复触发视为连点（入场过渡 340ms，期间
+  // 下层卡片仍可能收到第二次点击/确认）；不同条目一律放行。
+  if (key == _lastDetailOpenKey && lastAt != null && now.difference(lastAt) < const Duration(milliseconds: 700)) return;
+  _lastDetailOpenKey = key;
+  _lastDetailOpenAt = now;
+  await Navigator.of(context).push(
+    VodPageRoute(
+      builder: (_) => VodDetailPage(session: session, item: item),
+    ),
+  );
 }
 
 /// 竖屏切源吸附物理：慢滑跟手（拖动本身不拦截），松手吸附更干脆——
@@ -1816,7 +1827,9 @@ bool _quickPlayOpening = false;
 /// 有续播记录回到上次线路/集/秒数，否则第一条有集的线路第一集。
 /// 拉取失败统一提示，不白屏、不叠页。
 Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, VodItem item) async {
-  if (_quickPlayOpening || _detailOpening) return;
+  // 只防快速播放自身连点叠页；详情页开着时从相关推荐长按
+  // 「立即播放」也要能播，不能被详情跳转挡住。
+  if (_quickPlayOpening) return;
   _quickPlayOpening = true;
   try {
     final VodDetail detail;
@@ -2001,6 +2014,10 @@ Future<void> showVodPosterMenu(
   /// 完整自定义动作（收藏/历史等跨源条目用，动作自带切源逻辑）；
   /// 传入后忽略默认的立即播放/详情/收藏三项。
   List<({IconData icon, String label, VoidCallback action})>? actionsOverride,
+
+  /// 「查看详细」的自定义打开方式：详情页相关推荐长按时传入
+  /// 页内切换，避免再 push 一个详情页；不传则正常 push。
+  VoidCallback? onOpenDetail,
 }) async {
   final form = vodFormOf(context);
   final favorite = session != null && VodFavorites.isFavorite(session.info.id, item.id);
@@ -2010,7 +2027,7 @@ Future<void> showVodPosterMenu(
       actionsOverride ??
       <({IconData icon, String label, VoidCallback action})>[
         (icon: Icons.play_arrow, label: S.current.vodPlayNow, action: () => playVodItemQuickly(context, session!, item)),
-        (icon: Icons.info_outline, label: S.current.vodViewDetails, action: () => openVodDetail(context, session!, item)),
+        (icon: Icons.info_outline, label: S.current.vodViewDetails, action: onOpenDetail ?? () => openVodDetail(context, session!, item)),
         (
           icon: favorite ? Icons.favorite : Icons.favorite_border,
           label: favorite ? S.current.vodUnfavorite : S.current.vodFavorite,
@@ -2432,6 +2449,11 @@ class _PosterGrid extends StatefulWidget {
 
   /// 加载更多失败（已有内容保留，底部提示可重试）。
   final Object? loadMoreError;
+
+  /// 网格所在窗格实际宽（分类页大屏左栏筛选时右侧窗格宽）；
+  /// null = 全宽旧行为。列数/卡宽按它反推，不再按整屏算，
+  /// 否则左栏占宽后列数偏多、卡被挤细。
+  final double? availableWidth;
   const _PosterGrid({
     required this.items,
     required this.session,
@@ -2439,6 +2461,7 @@ class _PosterGrid extends StatefulWidget {
     this.onLoadMore,
     this.loadingMore = false,
     this.loadMoreError,
+    this.availableWidth,
   });
 
   @override
@@ -2500,10 +2523,16 @@ class _PosterGridState extends State<_PosterGrid> {
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     final metrics = VodLandscapeMetrics.of(context);
-    // 列数按内容区实际宽反推（顶栏布局全宽），竖屏保持旧列数。
-    final avail = metrics.contentWidth;
-    final columns = form.isPortrait ? form.posterColumns(metrics.screen.width) : metrics.posterColumnsFor(avail);
+    // 列数按内容区实际宽反推（顶栏布局全宽；分类页左栏筛选时
+    // 按右侧窗格宽扣左右内边距），竖屏保持旧列数。
     final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
+    // 左栏窗格内左侧内边距收窄（左栏已有右内边距与分隔线），
+    // 右侧仍留页面边距；全宽时左右同为页面边距，旧行为不变。
+    final leftPad = widget.availableWidth == null ? pad : (metrics.compactHeight ? 14.0 : 20.0);
+    final avail = widget.availableWidth == null
+        ? metrics.contentWidth
+        : (widget.availableWidth! - leftPad - pad).clamp(160.0, double.infinity);
+    final columns = form.isPortrait ? form.posterColumns(metrics.screen.width) : metrics.posterColumnsFor(avail);
     // 竖屏网格与首页栏目行同款卡：海报 2:3 + 文字区 40，
     // 宽高比按实际卡宽推导（旧写死 0.60 与骨架/真实卡都对不上，
     // 加载完成跳动、海报比例被压）。
@@ -2522,7 +2551,7 @@ class _PosterGridState extends State<_PosterGrid> {
         controller: _scroll,
         // 惯性滚动 + 弹性回弹，不生硬停住。
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        padding: EdgeInsets.fromLTRB(pad, metrics.compactHeight ? 10 : 14, pad, 20),
+        padding: EdgeInsets.fromLTRB(leftPad, metrics.compactHeight ? 10 : 14, pad, 20),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           crossAxisSpacing: form.isPortrait ? 12 : metrics.gridSpacing,
@@ -3470,25 +3499,102 @@ class _HomeSectionsViewState extends State<_HomeSectionsView> {
 /// 右侧源名同处页眉一行（分类实际不多，一行放得下；溢出时
 /// 横滑、边缘渐隐不截断）；选中分类是页眉区域入口，内容区
 /// 走到顶上移落回它。
-class _CategoryFilterBar extends StatelessWidget {
+class _CategoryFilterBar extends StatefulWidget {
   final List<VodCategory> categories;
   final String? selectedId;
   final ValueChanged<VodCategory> onSelect;
 
-  /// 末个分类右移的落点（页眉右侧筛选按钮）：分类行是横滑列表，
-  /// 空间导航右移只会滚列表够不到按钮，显式接力。
+  /// 末个分类右移的落点（竖屏页眉右侧筛选下拉按钮）：分类行是
+  /// 横滑列表，空间导航右移只会滚列表够不到按钮，显式接力。
   final VoidCallback? onRightEdge;
-  const _CategoryFilterBar({required this.categories, required this.selectedId, required this.onSelect, this.onRightEdge});
+
+  /// 大屏/TV 分类下移的落点（左栏筛选入口）：不靠空间导航猜，
+  /// 页眉↓先落左栏，再右移进右侧海报，链路固定。
+  final VoidCallback? onDownEdge;
+  const _CategoryFilterBar({required this.categories, required this.selectedId, required this.onSelect, this.onRightEdge, this.onDownEdge});
+
+  @override
+  State<_CategoryFilterBar> createState() => _CategoryFilterBarState();
+}
+
+class _CategoryFilterBarState extends State<_CategoryFilterBar> {
+  final ScrollController _scroll = ScrollController();
+  double _viewportWidth = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 初始选中可能不在首屏（恢复上次分类）：直接定位居中，
+    // 不让用户手滑找。TV 焦点落入另有 centerOnFocus 居中。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerSelected(animate: false));
+  }
+
+  @override
+  void didUpdateWidget(_CategoryFilterBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 选中切换（点选/遥控确认/程序化切换）或分类列变化：
+    // 平滑滚到选中分类居中，各端一致。
+    if (oldWidget.selectedId != widget.selectedId || oldWidget.categories.length != widget.categories.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _centerSelected(animate: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 按量宽算选中分类居中偏移（懒列表远处分类还没构建，
+  /// 不能靠找已构建胶囊位置，与源 Tab 居中同一套算法）。
+  void _centerSelected({required bool animate}) {
+    if (!mounted || !_scroll.hasClients || _viewportWidth <= 0) return;
+    final index = widget.categories.indexWhere((c) => c.id == widget.selectedId);
+    if (index < 0) return;
+    final form = vodFormOf(context);
+    final metrics = VodLandscapeMetrics.of(context);
+    final fontSize = form.isPortrait ? 14.0 : metrics.chipFontSize;
+    final hPadding = form.isPortrait ? 14.0 : metrics.chipHPadding;
+    final widths = [
+      for (var i = 0; i < widget.categories.length; i++)
+        _measureTextWidth(
+              context,
+              widget.categories[i].label,
+              TextStyle(fontSize: fontSize, fontWeight: i == index ? FontWeight.w600 : FontWeight.normal),
+            ) +
+            hPadding * 2,
+    ];
+    final target = _centeredTabOffset(
+      widths: widths,
+      index: index,
+      viewportWidth: _viewportWidth,
+      leadingPadding: form.isPortrait ? 8 : 16,
+      spacing: form.isPortrait ? 8 : 10,
+      maxScrollExtent: _scroll.position.maxScrollExtent,
+    );
+    if (!target.isFinite) return;
+    if (animate) {
+      _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     final metrics = VodLandscapeMetrics.of(context);
+    final categories = widget.categories;
+    final selectedId = widget.selectedId;
+    final onSelect = widget.onSelect;
+    final onRightEdge = widget.onRightEdge;
+    final onDownEdge = widget.onDownEdge;
     if (categories.isEmpty) return SizedBox(height: form.isPortrait ? 46 : metrics.chipBarHeight);
     return SizedBox(
       height: form.isPortrait ? 46 : metrics.chipBarHeight,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          if (constraints.maxWidth.isFinite) _viewportWidth = constraints.maxWidth;
           // 渐隐区与列表左右内边距同宽：静止时首/末分类在渐隐区外
           // 不被淡化，横滑溢出时从边缘渐隐穿出；内边距同时给焦点
           // 放大+微光留缓冲，不被视口裁切。
@@ -3500,6 +3606,7 @@ class _CategoryFilterBar extends StatelessWidget {
             ).createShader(rect),
             blendMode: BlendMode.dstIn,
             child: ListView.separated(
+              controller: _scroll,
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
               padding: EdgeInsets.fromLTRB(
@@ -3521,24 +3628,32 @@ class _CategoryFilterBar extends StatelessWidget {
                   selected: selected,
                   autofocus: selected,
                   entry: selected,
-                  onDirection: index == categories.length - 1 && onRightEdge != null
+                  onDirection: (index == categories.length - 1 && onRightEdge != null) || onDownEdge != null
                       ? (direction) {
-                          if (direction != TraversalDirection.right) return false;
-                          onRightEdge!();
-                          return true;
+                          if (direction == TraversalDirection.right && index == categories.length - 1 && onRightEdge != null) {
+                            onRightEdge();
+                            return true;
+                          }
+                          if (direction == TraversalDirection.down && onDownEdge != null) {
+                            onDownEdge();
+                            return true;
+                          }
+                          return false;
                         }
                       : null,
-                  onFocusChange: (focused) {
-                    if (focused) {
-                      Scrollable.ensureVisible(
-                        context,
-                        alignment: 0.5,
-                        duration: const Duration(milliseconds: 250),
-                        curve: Curves.easeOutCubic,
-                      );
+                  // TV 焦点左右移动自动居中：旧写法 ensureVisible
+                  // 传的是 itemBuilder 的 context（指向整个列表
+                  // 而非胶囊），根本没滚；且会被焦点揭示的
+                  // nearest 动画覆盖。改走 centerOnFocus 横向
+                  // 居中揭示，点选居中走 didUpdateWidget。
+                  centerOnFocus: true,
+                  onTap: () {
+                    if (selected) {
+                      _centerSelected(animate: true);
+                    } else {
+                      onSelect(category);
                     }
                   },
-                  onTap: () => onSelect(category),
                 );
               },
             ),
@@ -3580,12 +3695,13 @@ class _VodCategoryPageState extends State<_VodCategoryPage> {
   String? _selectedId;
   ValueChanged<VodCategory>? _select;
 
-  /// 筛选面板状态（内容区持有、回同步页眉）：页眉右侧筛选按钮
-  /// 展开/收起，按钮只在当前分类有筛选/排序定义时出现。
+  /// 筛选状态（内容区持有、回同步页眉）：竖屏页眉右上筛选下拉
+  /// 按钮（只在当前分类有筛选/排序定义时出现）；大屏/TV 筛选在
+  /// 内容区左栏常驻，页眉不放按钮，分类下移直达左栏入口。
   bool _hasFilters = false;
-  bool _filtersExpanded = false;
   int _filterSelectedCount = 0;
-  VoidCallback? _toggleFilters;
+  VoidCallback? _openFilterDropdown;
+  VoidCallback? _focusFilterRail;
   final FocusNode _filterButtonNode = FocusNode();
 
   @override
@@ -3646,12 +3762,13 @@ class _VodCategoryPageState extends State<_VodCategoryPage> {
                             categories: _categories,
                             selectedId: _selectedId,
                             onSelect: _select ?? (_) {},
-                            onRightEdge: _hasFilters ? () => _filterButtonNode.requestFocus() : null,
+                            onRightEdge: form.isPortrait && _hasFilters ? () => _filterButtonNode.requestFocus() : null,
+                            onDownEdge: !form.isPortrait && _hasFilters ? _focusFilterRail : null,
                           ),
                         ),
                         if (!form.isPortrait)
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 200),
+                            constraints: const BoxConstraints(maxWidth: 280),
                             child: Text(
                               widget.session.name,
                               maxLines: 1,
@@ -3660,23 +3777,23 @@ class _VodCategoryPageState extends State<_VodCategoryPage> {
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white, height: 1),
                             ),
                           ),
-                        // 筛选按钮：展开/收起内容区筛选面板；已选数挂在
-                        // 文案后，收起时也看得出筛了几项。TV 焦点在页眉
-                        // 区域内（末分类右移接力），桌面 hover、竖屏触摸
-                        // 同 VodChip。无筛选定义的分类不显示。
-                        if (_hasFilters) ...[
-                          SizedBox(width: form.isPortrait ? 4 : 12),
+                        // 竖屏筛选下拉按钮：页眉右上角，点开锚定下拉
+                        // 弹层选筛选/排序；已选数挂在文案后。大屏/TV
+                        // 筛选在左栏常驻，这里不放按钮。无筛选定义的
+                        // 分类不显示。
+                        if (form.isPortrait && _hasFilters) ...[
+                          const SizedBox(width: 4),
                           VodChip(
                             title: _filterSelectedCount > 0
                                 ? '${S.current.vodCategories} · $_filterSelectedCount'
                                 : S.current.vodCategories,
                             icon: Icons.tune,
-                            fontSize: form.isPortrait ? 13 : metrics.chipFontSize - 1,
-                            hPadding: form.isPortrait ? 12 : metrics.chipHPadding - 2,
-                            vPadding: form.isPortrait ? 6 : null,
-                            selected: _filtersExpanded || _filterSelectedCount > 0,
+                            fontSize: 13,
+                            hPadding: 12,
+                            vPadding: 6,
+                            selected: _filterSelectedCount > 0,
                             focusNode: _filterButtonNode,
-                            onTap: _toggleFilters,
+                            onTap: _openFilterDropdown,
                           ),
                         ],
                       ],
@@ -3701,15 +3818,15 @@ class _VodCategoryPageState extends State<_VodCategoryPage> {
                           _select = onSelect;
                         });
                       },
-                      onFilterStateChanged: (hasFilters, expanded, selectedCount, toggle) {
-                        if (hasFilters == _hasFilters && expanded == _filtersExpanded && selectedCount == _filterSelectedCount) {
-                          return;
-                        }
+                      onFilterStateChanged: (hasFilters, selectedCount, openDropdown, focusRail) {
+                        // 回调本身也要更新（闭包随内容区状态走），
+                        // 不能因数值相同就跳过赋值。
+                        _openFilterDropdown = openDropdown;
+                        _focusFilterRail = focusRail;
+                        if (hasFilters == _hasFilters && selectedCount == _filterSelectedCount) return;
                         setState(() {
                           _hasFilters = hasFilters;
-                          _filtersExpanded = expanded;
                           _filterSelectedCount = selectedCount;
-                          _toggleFilters = toggle;
                         });
                       },
                     ),
@@ -3724,76 +3841,94 @@ class _VodCategoryPageState extends State<_VodCategoryPage> {
   }
 }
 
-/// 一行筛选/排序胶囊：左侧维度名 + 横滑胶囊（VodChip，
-/// 选中主题色填充，与分类胶囊统一）；边缘渐隐、焦点居中滚动。
-class _FilterOptionRow extends StatelessWidget {
+/// 一个筛选维度组：维度名一行 + 胶囊换行排列（VodChip，
+/// 选中主题色填充，与分类胶囊统一）。竖屏下拉弹层与大屏/TV
+/// 左栏共用同一组渲染，只差字号/内边距与焦点落点。
+class _FilterGroup extends StatelessWidget {
   final String label;
   final List<VodFilterOption> options;
   final Set<String> selectedIds;
   final ValueChanged<VodFilterOption> onTap;
-  const _FilterOptionRow({required this.label, required this.options, required this.selectedIds, required this.onTap});
+
+  /// 胶囊 key 前缀（维度 id / sort）：getFilters 异步替换定义时
+  /// 同 id 胶囊保持元素身份，TV 焦点不因重建丢失。
+  final String keyPrefix;
+
+  /// 左栏入口胶囊的焦点节点（清空钮下移/清空后落它）；非入口传 null。
+  final FocusNode? entryNode;
+  final String? entryOptionId;
+
+  /// 首行胶囊上移回栏头清空钮（左栏首组传）：清空可用时聚焦它
+  /// 并返回 true；无已选（清空禁用）返回 false，上移走空间导航
+  /// 直达页眉。非首组/竖屏下拉传 null。
+  final bool Function()? onUpToClear;
+  const _FilterGroup({
+    required this.label,
+    required this.options,
+    required this.selectedIds,
+    required this.onTap,
+    required this.keyPrefix,
+    this.entryNode,
+    this.entryOptionId,
+    this.onUpToClear,
+  });
 
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
     final metrics = VodLandscapeMetrics.of(context);
-    final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
-    return SizedBox(
-      height: form.isPortrait ? 42 : metrics.chipBarHeight - 4,
-      child: Row(
-        children: [
-          Padding(
-            padding: EdgeInsets.only(left: pad, right: form.isPortrait ? 8 : 12),
-            child: Text(
-              label,
-              maxLines: 1,
-              style: TextStyle(fontSize: form.isPortrait ? 13 : metrics.chipFontSize - 1, color: VodColors.textSecondary, height: 1),
-            ),
-          ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final fade = constraints.maxWidth > 0 ? (16 / constraints.maxWidth).clamp(0.0, 0.2) : 0.0;
-                return ShaderMask(
-                  shaderCallback: (rect) => LinearGradient(
-                    colors: const [Colors.white, Colors.white, Colors.transparent],
-                    stops: [0, 1 - fade, 1],
-                  ).createShader(rect),
-                  blendMode: BlendMode.dstIn,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                    padding: EdgeInsets.fromLTRB(4, form.isPortrait ? 4 : 5, 16, form.isPortrait ? 4 : 5),
-                    itemCount: options.length,
-                    separatorBuilder: (_, _) => SizedBox(width: form.isPortrait ? 8 : 10),
-                    itemBuilder: (context, index) {
-                      final option = options[index];
-                      return VodChip(
-                        title: option.label,
-                        fontSize: form.isPortrait ? 13 : metrics.chipFontSize - 1,
-                        hPadding: form.isPortrait ? 12 : metrics.chipHPadding - 2,
-                        vPadding: form.isPortrait ? 6 : null,
-                        selected: selectedIds.contains(option.id),
-                        onFocusChange: (focused) {
-                          if (focused) {
-                            Scrollable.ensureVisible(
-                              context,
-                              alignment: 0.5,
-                              duration: const Duration(milliseconds: 250),
-                              curve: Curves.easeOutCubic,
-                            );
+    final fontSize = form.isPortrait ? 13.0 : metrics.chipFontSize - 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.w600, color: VodColors.textSecondary, height: 1),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: form.isPortrait ? 8 : 10,
+          runSpacing: form.isPortrait ? 8 : 10,
+          children: [
+            for (final option in options)
+              // Builder 取胶囊自身 context：首组胶囊上移时按与入口
+              // 胶囊的纵坐标判定是否在首行（Wrap 换行行数不定，
+              // 不能只认入口一个）。首行上移先回清空钮，再上移
+              // 才回页眉，与下移链对称；非首行上移走空间导航。
+              Builder(
+                builder: (chipContext) => VodChip(
+                  key: ValueKey('filter-$keyPrefix-${option.id}'),
+                  title: option.label,
+                  fontSize: fontSize,
+                  hPadding: form.isPortrait ? 12 : metrics.chipHPadding - 4,
+                  vPadding: form.isPortrait ? 6 : 7,
+                  selected: selectedIds.contains(option.id),
+                  entry: entryNode != null && option.id == entryOptionId,
+                  focusNode: entryNode != null && option.id == entryOptionId ? entryNode : null,
+                  onDirection: entryNode != null && onUpToClear != null
+                      ? (direction) {
+                          if (direction != TraversalDirection.up) return false;
+                          final chipBox = chipContext.findRenderObject();
+                          final entryBox = entryNode!.context?.findRenderObject();
+                          if (chipBox is! RenderBox || entryBox is! RenderBox || !chipBox.hasSize || !entryBox.hasSize) {
+                            return false;
                           }
-                        },
-                        onTap: () => onTap(option),
-                      );
-                    },
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+                          final sameRow = (chipBox.localToGlobal(Offset.zero).dy - entryBox.localToGlobal(Offset.zero).dy).abs() < 4;
+                          return sameRow && onUpToClear!();
+                        }
+                      : null,
+                  // 左栏纵滚揭示走 AppFocusable 焦点揭示
+                  // （nearest + padding，不贴边被裁）；旧写法
+                  // ensureVisible 传的是分组 Column 的 context
+                  // 而非胶囊，且与焦点揭示动画互相覆盖，已删。
+                  onTap: () => onTap(option),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -3805,8 +3940,8 @@ class _CatalogView extends StatefulWidget {
   /// 与返回按钮同区，内容区上移落回选中 Tab。
   final void Function(List<VodCategory> categories, String? selectedId, ValueChanged<VodCategory> onSelect)? onCategoriesChanged;
 
-  /// 筛选面板状态回同步页眉筛选按钮（有无定义/展开/已选数/开关）。
-  final void Function(bool hasFilters, bool expanded, int selectedCount, VoidCallback toggle)? onFilterStateChanged;
+  /// 筛选状态回同步页眉（有无定义/已选数/竖屏开下拉/大屏落焦左栏）。
+  final void Function(bool hasFilters, int selectedCount, VoidCallback openDropdown, VoidCallback focusRail)? onFilterStateChanged;
   const _CatalogView({required this.session, this.onCategoriesChanged, this.onFilterStateChanged});
 
   @override
@@ -3829,15 +3964,31 @@ class _CatalogViewState extends State<_CatalogView> {
   List<VodCategory> _categories = const [];
 
   /// 当前分类的筛选/排序定义与选中态；切分类全部重置。
+  /// 默认全不选：插件给的 default/selected 之类默认选中一律忽略
+  /// （模型层不解析），只有用户点选才选中，查询不带空参数。
   List<VodFilter> _filters = const [];
   List<VodFilterOption> _sorts = const [];
   final Map<String, Set<String>> _selectedFilters = {};
   String? _selectedSort;
   int _filtersGeneration = 0;
 
-  /// 筛选面板默认收起（只留已选摘要），页眉筛选按钮展开；
-  /// 展开时面板在布局里占位推开海报，不悬浮不重叠。
-  bool _filtersExpanded = false;
+  /// 大屏/TV 左栏入口胶囊焦点节点：清空钮下移/清空后落它，
+  /// 无已选时页眉分类下移也直达它。
+  final FocusNode _filterRailEntryNode = FocusNode(debugLabel: 'vod-filter-rail-entry');
+
+  /// 左栏栏头清空钮焦点节点：有已选时页眉分类下移先落它，
+  /// 再下移进首个筛选项；无已选时禁用且不占焦点。
+  final FocusNode _filterClearNode = FocusNode(debugLabel: 'vod-filter-clear');
+
+  /// 竖屏下拉弹层是否开着，防连点叠开两层。
+  bool _filterDropdownOpen = false;
+
+  @override
+  void dispose() {
+    _filterRailEntryNode.dispose();
+    _filterClearNode.dispose();
+    super.dispose();
+  }
 
   bool get _hasFilters => _filters.isNotEmpty || _sorts.isNotEmpty;
 
@@ -3855,9 +4006,29 @@ class _CatalogViewState extends State<_CatalogView> {
     return labels.join(' · ');
   }
 
-  void _toggleFiltersExpanded() {
-    setState(() => _filtersExpanded = !_filtersExpanded);
-    _reportFilterState();
+  /// 页眉分类下移落焦左栏：有已选先落栏头清空钮（再下移进
+  /// 首个筛选项），无已选清空禁用不占焦点、直达首个筛选项。
+  /// 目标还没挂上（定义刚到/选项为空）时不吞焦点，留在页眉
+  /// 等下一次下移。
+  void _focusFilterRailEntry() {
+    if (_filterSelectedCount > 0 && _filterClearNode.context != null) {
+      _filterClearNode.requestFocus();
+    } else {
+      _focusFilterEntryChip();
+    }
+  }
+
+  /// 落焦左栏首个筛选项（清空钮下移/清空后/无已选下移）。
+  void _focusFilterEntryChip() {
+    if (_filterRailEntryNode.context != null) _filterRailEntryNode.requestFocus();
+  }
+
+  /// 首行筛选项上移回清空钮：可用时聚焦并返回 true；无已选
+  /// 返回 false，上移走空间导航直达页眉选中分类。
+  bool _focusFilterClear() {
+    if (_filterSelectedCount == 0 || _filterClearNode.context == null) return false;
+    _filterClearNode.requestFocus();
+    return true;
   }
 
   void _clearFilters() {
@@ -3867,12 +4038,19 @@ class _CatalogViewState extends State<_CatalogView> {
       _reloadFirst();
     });
     _reportFilterState();
+    // 左栏清空后清空钮禁用并退出焦点链，TV 焦点若在它上面会丢，
+    // 显式落到首个筛选项（此时已选为零，不再回清空钮）。
+    if (EnvUtil.isTV()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusFilterEntryChip();
+      });
+    }
   }
 
   void _reportFilterState() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        widget.onFilterStateChanged?.call(_hasFilters, _filtersExpanded, _filterSelectedCount, _toggleFiltersExpanded);
+        widget.onFilterStateChanged?.call(_hasFilters, _filterSelectedCount, _openPortraitFilterDropdown, _focusFilterRailEntry);
       }
     });
   }
@@ -4034,116 +4212,342 @@ class _CatalogViewState extends State<_CatalogView> {
     }
   }
 
-  /// 展开的筛选面板：维度行组占位推开海报（不悬浮），行数多时
-  /// 面板内纵滚、封顶半屏，海报区始终留得下。TV 焦点链
-  /// 页眉↓面板行组↓海报，行内左右、行间上下空间导航；
-  /// 桌面 hover、竖屏触摸同 VodChip。
-  Widget _buildFilterPanel(BuildContext context) {
+  /// 筛选维度组列表（左栏/竖屏下拉共用）：各维度 + 排序一组，
+  /// 组间分隔。左栏时首个有选项的胶囊挂入口焦点节点。
+  List<Widget> _filterGroups({required bool rail, VoidCallback? afterToggle}) {
+    // 入口胶囊：首个有选项的维度首项，没有则排序首项。
+    String? entryPrefix;
+    String? entryOptionId;
+    if (rail) {
+      for (final filter in _filters) {
+        if (filter.options.isNotEmpty) {
+          entryPrefix = filter.id;
+          entryOptionId = filter.options.first.id;
+          break;
+        }
+      }
+      if (entryPrefix == null && _sorts.isNotEmpty) {
+        entryPrefix = 'sort';
+        entryOptionId = _sorts.first.id;
+      }
+    }
+    void toggleFilter(VodFilter filter, VodFilterOption option) {
+      _toggleFilter(filter, option);
+      afterToggle?.call();
+    }
+
+    void toggleSort(VodFilterOption option) {
+      _toggleSort(option);
+      afterToggle?.call();
+    }
+
+    final groups = <Widget>[
+      for (final filter in _filters)
+        if (filter.options.isNotEmpty)
+          _FilterGroup(
+            label: filter.label,
+            options: filter.options,
+            selectedIds: _selectedFilters[filter.id] ?? const {},
+            keyPrefix: filter.id,
+            entryNode: entryPrefix == filter.id ? _filterRailEntryNode : null,
+            entryOptionId: entryPrefix == filter.id ? entryOptionId : null,
+            onUpToClear: entryPrefix == filter.id ? _focusFilterClear : null,
+            onTap: (option) => toggleFilter(filter, option),
+          ),
+      if (_sorts.isNotEmpty)
+        _FilterGroup(
+          label: S.current.vodSort,
+          options: _sorts,
+          selectedIds: _selectedSort == null ? const {} : {_selectedSort!},
+          keyPrefix: 'sort',
+          entryNode: entryPrefix == 'sort' ? _filterRailEntryNode : null,
+          entryOptionId: entryPrefix == 'sort' ? entryOptionId : null,
+          onUpToClear: entryPrefix == 'sort' ? _focusFilterClear : null,
+          onTap: toggleSort,
+        ),
+    ];
+    return [
+      for (var i = 0; i < groups.length; i++) ...[
+        if (i > 0) ...[
+          const SizedBox(height: 18),
+          Divider(height: 1, color: VodColors.divider.withValues(alpha: 0.6)),
+          const SizedBox(height: 18),
+        ],
+        groups[i],
+      ],
+    ];
+  }
+
+  /// 大屏/TV 左栏筛选：常驻左侧竖排各维度+排序，右侧是结果。
+  /// 栏头（筛选标题+已选数、已选摘要、清空）固定在左栏顶部，
+  /// 不随选项纵滚，当前选择始终可见；只有维度组区滚动。
+  /// 清空后栏头不消失，TV 焦点不因清空钮卸载而丢失。
+  /// 焦点链：页眉分类↓清空钮（有已选时）↓首个筛选项，栏内
+  /// 上下/左右空间导航，首行上移先回清空钮、再上移回页眉选中
+  /// 分类（无已选时清空不占焦点，下移直达筛选项、首行上移
+  /// 直达页眉）；右移到行尾继续右移跨进右侧海报，海报首列
+  /// 左移回左栏。
+  Widget _buildFilterRail(BuildContext context) {
     final form = vodFormOf(context);
     final metrics = VodLandscapeMetrics.of(context);
-    final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
+    final screenWidth = metrics.screen.width;
+    // 栏宽随屏宽走并钳制：手机横屏不挤海报，TV/桌面留足换行宽。
+    final railWidth = form.isTv ? (screenWidth * 0.19).clamp(260.0, 340.0) : (screenWidth * 0.27).clamp(200.0, 244.0);
     return Container(
+      width: railWidth,
       decoration: BoxDecoration(
-        color: VodColors.surface.withValues(alpha: 0.35),
-        border: Border(bottom: BorderSide(color: VodColors.divider.withValues(alpha: 0.35))),
+        color: VodColors.surface.withValues(alpha: 0.28),
+        border: Border(right: BorderSide(color: VodColors.divider.withValues(alpha: 0.5))),
       ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.48),
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final filter in _filters)
-                _FilterOptionRow(
-                  label: filter.label,
-                  options: filter.options,
-                  selectedIds: _selectedFilters[filter.id] ?? const {},
-                  onTap: (option) => _toggleFilter(filter, option),
-                ),
-              if (_sorts.isNotEmpty)
-                _FilterOptionRow(
-                  label: S.current.vodSort,
-                  options: _sorts,
-                  selectedIds: _selectedSort == null ? const {} : {_selectedSort!},
-                  onTap: _toggleSort,
-                ),
-              // 摘要+清空行常驻面板底部：清空后行不消失，
-              // TV 焦点不因清空钮卸载而丢失。
-              Padding(
-                padding: EdgeInsets.fromLTRB(pad, 4, pad, 2),
-                child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 固定栏头：滚动区之外，选项滚多远当前选择都看得见。
+          Padding(
+            padding: EdgeInsets.fromLTRB(metrics.pagePadding, 16, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
+                    Icon(Icons.tune, size: 18, color: VodColors.accent),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _filterSummary,
+                        _filterSelectedCount > 0 ? '${S.current.vodCategories} · $_filterSelectedCount' : S.current.vodCategories,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: form.isPortrait ? 13 : metrics.chipFontSize - 1,
-                          color: VodColors.textSecondary,
-                          height: 1,
-                        ),
+                        style: TextStyle(fontSize: metrics.chipFontSize, fontWeight: FontWeight.w700, color: Colors.white, height: 1),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    VodChip(
-                      title: S.current.vodClear,
-                      icon: Icons.close,
-                      enabled: _filterSelectedCount > 0,
-                      fontSize: form.isPortrait ? 13 : metrics.chipFontSize - 1,
-                      hPadding: form.isPortrait ? 12 : metrics.chipHPadding - 2,
-                      vPadding: form.isPortrait ? 6 : null,
-                      onTap: _clearFilters,
+                    // 无已选时清空禁用且不占焦点：下移直达筛选项、
+                    // 首行上移直达页眉，不多一停。有已选时是左栏
+                    // 焦点链首站：页眉下移先落它，下移进首个筛选
+                    // 项，上移走空间导航回页眉选中分类。
+                    ExcludeFocus(
+                      excluding: _filterSelectedCount == 0,
+                      child: VodChip(
+                        title: S.current.vodClear,
+                        icon: Icons.close,
+                        enabled: _filterSelectedCount > 0,
+                        fontSize: metrics.chipFontSize - 2,
+                        hPadding: 12,
+                        vPadding: 6,
+                        focusNode: _filterClearNode,
+                        onDirection: (direction) {
+                          if (direction != TraversalDirection.down) return false;
+                          if (_filterRailEntryNode.context == null) return false;
+                          _focusFilterEntryChip();
+                          return true;
+                        },
+                        onTap: _clearFilters,
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ],
+                if (_filterSelectedCount > 0) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _filterSummary,
+                    style: TextStyle(fontSize: metrics.chipFontSize - 2, color: VodColors.textSecondary, height: 1.35),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
+          Expanded(
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(metrics.pagePadding, 10, 18, 24),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _filterGroups(rail: true)),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  /// 收起时的已选摘要条：只展示不占焦点（TV 用页眉筛选按钮展开，
-  /// 焦点链页眉↓海报不被摘要条截走）；桌面/竖屏点摘要条展开。
-  Widget _buildFilterSummary(BuildContext context) {
-    final form = vodFormOf(context);
-    final metrics = VodLandscapeMetrics.of(context);
-    final pad = form.isPortrait ? form.pagePadding : metrics.pagePadding;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _toggleFiltersExpanded,
-      child: Container(
-        height: form.isPortrait ? 38 : 42,
-        padding: EdgeInsets.symmetric(horizontal: pad),
-        decoration: BoxDecoration(
-          color: VodColors.surface.withValues(alpha: 0.25),
-          border: Border(bottom: BorderSide(color: VodColors.divider.withValues(alpha: 0.35))),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.tune, size: form.isPortrait ? 15 : 17, color: VodColors.accent),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _filterSummary,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: form.isPortrait ? 13 : metrics.chipFontSize - 1, color: Colors.white, height: 1),
+  /// 竖屏筛选下拉：页眉右上按钮锚定的下拉弹层（右上对齐、
+  /// 页眉下沿展开），维度组纵滚；点选即刷新背后结果、弹层
+  /// 不关可连选多项，点外侧/返回/关闭钮收起。栏头显示已选
+  /// 摘要与清空。
+  Future<void> _openPortraitFilterDropdown() async {
+    if (_filterDropdownOpen || !_hasFilters) return;
+    _filterDropdownOpen = true;
+    try {
+      await showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: S.current.vodCategories,
+        // 遮罩调淡：下拉是毛玻璃，背后内容要透得出来才有玻璃感。
+        barrierColor: Colors.black.withValues(alpha: 0.32),
+        transitionDuration: VodMotion.duration(context, VodMotion.normal),
+        transitionBuilder: (context, animation, _, child) {
+          final curved = CurvedAnimation(parent: animation, curve: VodMotion.curve, reverseCurve: Curves.easeInCubic);
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(begin: const Offset(0, -0.04), end: Offset.zero).animate(curved),
+              child: child,
+            ),
+          );
+        },
+        pageBuilder: (dialogContext, _, _) {
+          final size = MediaQuery.sizeOf(dialogContext);
+          return SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                // 页眉高 46，下拉贴其下沿右对齐展开。
+                padding: const EdgeInsets.fromLTRB(12, 52, 12, 12),
+                child: Material(
+                  color: Colors.transparent,
+                  // 毛玻璃：半透明底 + 背景模糊（与直播玻璃面板
+                  // 同一套 LiveGlassPanel），底色比原实底 surface
+                  // 抬亮一档、alpha 0.62 保文字可读，细描边界定边缘。
+                  child: SizedBox(
+                    width: (size.width - 24).clamp(0.0, 360.0),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: size.height * 0.74),
+                      child: LiveGlassPanel(
+                        radius: 20,
+                        alpha: 0.62,
+                        tint: const Color(0xFF232A33),
+                        blurSigma: 18,
+                        borderColor: Colors.white.withValues(alpha: 0.08),
+                        shadowAlpha: 0.35,
+                        child: StatefulBuilder(
+                          builder: (context, setDialogState) {
+                            void refresh() {
+                              if (context.mounted) setDialogState(() {});
+                            }
+
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(18, 16, 10, 0),
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.tune, size: 17, color: VodColors.accent),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _filterSelectedCount > 0
+                                              ? '${S.current.vodCategories} · $_filterSelectedCount'
+                                              : S.current.vodCategories,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white, height: 1),
+                                        ),
+                                      ),
+                                      VodChip(
+                                        title: S.current.vodClear,
+                                        icon: Icons.close,
+                                        enabled: _filterSelectedCount > 0,
+                                        fontSize: 12,
+                                        hPadding: 10,
+                                        vPadding: 5,
+                                        onTap: () {
+                                          _clearFilters();
+                                          refresh();
+                                        },
+                                      ),
+                                      const SizedBox(width: 4),
+                                      InkWell(
+                                        onTap: () => Navigator.of(dialogContext).maybePop(),
+                                        borderRadius: BorderRadius.circular(999),
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(7),
+                                          child: Icon(Icons.keyboard_arrow_up, size: 20, color: VodColors.textSecondary),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (_filterSelectedCount > 0)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+                                    child: Text(
+                                      _filterSummary,
+                                      style: const TextStyle(fontSize: 12.5, color: VodColors.textSecondary, height: 1.35),
+                                    ),
+                                  ),
+                                Flexible(
+                                  child: SingleChildScrollView(
+                                    physics: const BouncingScrollPhysics(),
+                                    padding: EdgeInsets.fromLTRB(18, _filterSelectedCount > 0 ? 8 : 20, 18, 18),
+                                    child: _hasFilters
+                                        ? Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: _filterGroups(rail: false, afterToggle: refresh),
+                                          )
+                                        : Text(
+                                            S.current.vodNoContent,
+                                            style: const TextStyle(fontSize: 13, color: VodColors.textSecondary),
+                                          ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-            Icon(Icons.keyboard_arrow_down, size: form.isPortrait ? 18 : 20, color: VodColors.textSecondary),
-          ],
-        ),
-      ),
+          );
+        },
+      );
+    } finally {
+      _filterDropdownOpen = false;
+    }
+  }
+
+  /// 右侧/全宽结果区：海报网格硬裁（Clip.none+缓存海报不越界
+  /// 叠到页眉/左栏上）；[paneWidth] 为左栏布局时右侧窗格宽，
+  /// 网格列数按它反推。
+  Widget _buildResults(BuildContext context, {double? paneWidth}) {
+    return ClipRect(
+      child: _items.isNotEmpty
+          ? _PosterGrid(
+              items: _items,
+              session: widget.session,
+              onRefresh: _refresh,
+              onLoadMore: _next == null ? null : _loadMore,
+              loadingMore: _loadingMore,
+              loadMoreError: _loadMoreError,
+              availableWidth: paneWidth,
+            )
+          : _AsyncBody<void>(
+              future: _loadFuture,
+              onRetry: _refresh,
+              builder: (_) => _items.isEmpty
+                  ? VodEmptyState(
+                      icon: Icons.inbox_outlined,
+                      message: S.current.vodNoContent,
+                      actionLabel: S.current.refresh,
+                      onAction: _refresh,
+                    )
+                  : _PosterGrid(
+                      items: _items,
+                      session: widget.session,
+                      onRefresh: _refresh,
+                      onLoadMore: _next == null ? null : _loadMore,
+                      loadingMore: _loadingMore,
+                      loadMoreError: _loadMoreError,
+                      availableWidth: paneWidth,
+                    ),
+            ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final form = vodFormOf(context);
     return _AsyncBody<List<VodCategory>>(
       future: _categoriesFuture,
       onRetry: () => setState(() {
@@ -4151,57 +4555,31 @@ class _CatalogViewState extends State<_CatalogView> {
       }),
       builder: (categories) {
         if (categories.isEmpty) return VodEmptyState(icon: Icons.grid_view_outlined, message: S.current.vodNoCategories);
+        // 大屏/TV 两栏：左筛选栏常驻、右结果；竖屏结果全宽，
+        // 筛选走页眉右上下拉。无筛选定义的分类不显示左栏，
+        // 右侧全宽与改前一致。
+        if (!form.isPortrait && _hasFilters) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildFilterRail(context),
+              Expanded(
+                child: Column(
+                  children: [
+                    if (_loadError != null && _items.isNotEmpty) VodInlineError(error: _loadError!, onRetry: _refresh),
+                    Expanded(
+                      child: LayoutBuilder(builder: (context, constraints) => _buildResults(context, paneWidth: constraints.maxWidth)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
         return Column(
           children: [
-            // 可折叠筛选面板：展开占位推开海报、收起只留已选摘要，
-            // AnimatedSize 平滑过渡；无筛选定义的分类整段不占位。
-            if (_hasFilters)
-              AnimatedSize(
-                duration: VodMotion.duration(context, VodMotion.normal),
-                curve: VodMotion.curve,
-                alignment: Alignment.topCenter,
-                child: _filtersExpanded
-                    ? _buildFilterPanel(context)
-                    : _filterSelectedCount > 0
-                    ? _buildFilterSummary(context)
-                    : const SizedBox(width: double.infinity, height: 0),
-              ),
             if (_loadError != null && _items.isNotEmpty) VodInlineError(error: _loadError!, onRetry: _refresh),
-            Expanded(
-              // 网格 Clip.none + 两行缓存会把视口外海报画到面板上
-              // （旧版重叠根源），在网格区边界硬裁，焦点微光在
-              // 网格内边距内不受影响。
-              child: ClipRect(
-                child: _items.isNotEmpty
-                    ? _PosterGrid(
-                        items: _items,
-                        session: widget.session,
-                        onRefresh: _refresh,
-                        onLoadMore: _next == null ? null : _loadMore,
-                        loadingMore: _loadingMore,
-                        loadMoreError: _loadMoreError,
-                      )
-                    : _AsyncBody<void>(
-                        future: _loadFuture,
-                        onRetry: _refresh,
-                        builder: (_) => _items.isEmpty
-                            ? VodEmptyState(
-                                icon: Icons.inbox_outlined,
-                                message: S.current.vodNoContent,
-                                actionLabel: S.current.refresh,
-                                onAction: _refresh,
-                              )
-                            : _PosterGrid(
-                                items: _items,
-                                session: widget.session,
-                                onRefresh: _refresh,
-                                onLoadMore: _next == null ? null : _loadMore,
-                                loadingMore: _loadingMore,
-                                loadMoreError: _loadMoreError,
-                              ),
-                      ),
-              ),
-            ),
+            Expanded(child: _buildResults(context)),
           ],
         );
       },
@@ -5108,8 +5486,12 @@ class _VodSearchPageState extends State<_VodSearchPage> {
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               itemCount: _suggestions.length,
               separatorBuilder: (_, _) => const SizedBox(width: 12),
-              itemBuilder: (context, index) =>
-                  VodChip(title: _suggestions[index], icon: Icons.search, onTap: () => _tvPickWord(_suggestions[index])),
+              itemBuilder: (context, index) => VodChip(
+                title: _suggestions[index],
+                icon: Icons.search,
+                centerOnFocus: true,
+                onTap: () => _tvPickWord(_suggestions[index]),
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -5260,8 +5642,12 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                               padding: EdgeInsets.fromLTRB(pad, 0, pad, 8),
                               itemCount: _suggestions.length,
                               separatorBuilder: (_, _) => const SizedBox(width: 10),
-                              itemBuilder: (context, index) =>
-                                  VodChip(title: _suggestions[index], icon: Icons.search, onTap: () => _submit(_suggestions[index])),
+                              itemBuilder: (context, index) => VodChip(
+                                title: _suggestions[index],
+                                icon: Icons.search,
+                                centerOnFocus: true,
+                                onTap: () => _submit(_suggestions[index]),
+                              ),
                             ),
                           ),
                       ],
@@ -5535,15 +5921,25 @@ class _LiveViewState extends State<_LiveView> {
                   separatorBuilder: (_, _) => const SizedBox(width: 10),
                   itemBuilder: (context, index) {
                     final group = groups[index];
-                    return VodChip(
-                      title: group.label,
-                      fontSize: VodLandscapeMetrics.of(context).chipFontSize,
-                      hPadding: VodLandscapeMetrics.of(context).chipHPadding,
-                      selected: group.id == _group?.id,
-                      onTap: () => setState(() {
-                        _group = group;
-                        _channelsFuture = widget.session.liveChannels(groupId: group.id);
-                      }),
+                    // Builder 取胶囊自身 context：点选后居中滚动
+                    // （桌面/竖屏），TV 焦点移动走 centerOnFocus。
+                    return Builder(
+                      builder: (chipContext) => VodChip(
+                        title: group.label,
+                        fontSize: VodLandscapeMetrics.of(context).chipFontSize,
+                        hPadding: VodLandscapeMetrics.of(context).chipHPadding,
+                        selected: group.id == _group?.id,
+                        centerOnFocus: true,
+                        onTap: () {
+                          setState(() {
+                            _group = group;
+                            _channelsFuture = widget.session.liveChannels(groupId: group.id);
+                          });
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (chipContext.mounted) FocusScrollUtil.centerHorizontalInRow(chipContext);
+                          });
+                        },
+                      ),
                     );
                   },
                 ),

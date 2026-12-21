@@ -90,6 +90,7 @@
   "vodEpisodes": "选集",
   "vodSearch": "搜索",
   "vodSpeed": "倍速",
+  "vodPictureScale": "画面缩放",
   "vodDurationMinutes": "{minutes} 分钟",
   "@vodDurationMinutes": {
     "placeholders": {

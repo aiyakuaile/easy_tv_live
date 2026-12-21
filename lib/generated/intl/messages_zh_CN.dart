@@ -330,6 +330,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodOngoing": MessageLookupByLibrary.simpleMessage("连载中"),
     "vodOpenSettings": MessageLookupByLibrary.simpleMessage("打开设置"),
     "vodPause": MessageLookupByLibrary.simpleMessage("暂停"),
+    "vodPictureScale": MessageLookupByLibrary.simpleMessage("画面缩放"),
     "vodPlay": MessageLookupByLibrary.simpleMessage("播放"),
     "vodPlayNextEpisode": MessageLookupByLibrary.simpleMessage("播放下一集"),
     "vodPlayNow": MessageLookupByLibrary.simpleMessage("立即播放"),
