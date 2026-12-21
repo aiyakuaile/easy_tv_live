@@ -13,7 +13,11 @@ import 'app_focusable.dart';
 class UpdateDownloadBtn extends StatefulWidget {
   final String apkUrl;
 
-  const UpdateDownloadBtn({super.key, this.apkUrl = ''});
+  /// 弹窗内与次按钮并排时由外部给定宽高；不传走默认尺寸。
+  final double? width;
+  final double height;
+
+  const UpdateDownloadBtn({super.key, this.apkUrl = '', this.width, this.height = 44});
 
   @override
   State<UpdateDownloadBtn> createState() => _UpdateDownloadBtnState();
@@ -22,7 +26,7 @@ class UpdateDownloadBtn extends StatefulWidget {
 class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
   // TV 表示遥控聚焦，桌面表示鼠标悬停；默认亮起作主按钮。
   bool _isFocusDownload = true;
-  double btnWidth = EnvUtil.isTV() ? 400 : 260;
+  double get btnWidth => widget.width ?? (EnvUtil.isTV() ? 400 : 260);
 
   @override
   Widget build(BuildContext context) {
@@ -30,9 +34,9 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
       builder: (BuildContext context, DownloadProvider provider, Widget? child) {
         return provider.isDownloading
             ? ClipRRect(
-                borderRadius: BorderRadius.circular(44),
+                borderRadius: BorderRadius.circular(999),
                 child: SizedBox(
-                  height: 44,
+                  height: widget.height,
                   width: btnWidth,
                   child: Stack(
                     clipBehavior: Clip.hardEdge,
@@ -41,7 +45,7 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
                       Positioned.fill(
                         child: AppLoadingBar(
                           value: provider.progress,
-                          height: 44,
+                          height: widget.height,
                           trackColor: AppTheme.accent.withValues(alpha: 0.2),
                           borderRadius: 0,
                         ),
@@ -77,10 +81,11 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
           },
           child: ElevatedButton(
             style: ElevatedButton.styleFrom(
-              fixedSize: Size(btnWidth, 44),
+              fixedSize: Size(btnWidth, widget.height),
               backgroundColor: _isFocusDownload ? AppTheme.bright : AppTheme.bright.withValues(alpha: 0.3),
               elevation: _isFocusDownload ? 10 : 0,
               overlayColor: Colors.transparent,
+              shape: const StadiumBorder(),
             ),
             autofocus: EnvUtil.isTV(),
             onFocusChange: (bool isFocus) {
@@ -96,7 +101,12 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
                 Navigator.of(context).pop(true);
               }
             },
-            child: Text(S.current.update, style: const TextStyle(color: Colors.white)),
+            child: Text(
+              S.current.update,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+            ),
           ),
         ),
       ),
