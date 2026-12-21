@@ -159,7 +159,16 @@ class VodSourceSession {
         final map = raw.cast<String, dynamic>();
         final id = map['id']?.toString() ?? '';
         final label = (map['label'] ?? map['title'] ?? id).toString();
-        if (id.isNotEmpty) result.add(VodCategory(id: id, label: label));
+        if (id.isNotEmpty) {
+          result.add(
+            VodCategory(
+              id: id,
+              label: label,
+              filters: VodFilter.listFromValue(map['filters']),
+              sorts: VodFilterOption.listFromValue(map['sorts']),
+            ),
+          );
+        }
         if (map['children'] is List) addAll(map['children'] as List);
       }
     }
@@ -168,8 +177,42 @@ class VodSourceSession {
     return result;
   }
 
-  Future<VodPage<VodItem>> catalogList(String categoryId, {String? cursor}) async {
-    final value = await _withRuntime((rt) => rt.call('catalog', 'list', {'categoryId': categoryId, 'cursor': ?cursor}));
+  /// 分类筛选定义：优先 catalog.getFilters（可选方法），
+  /// 不支持/失败/无返回时回退分类上静态挂的 filters/sorts。
+  Future<VodCatalogFilters> catalogFilters(VodCategory category) async {
+    final fallback = VodCatalogFilters(filters: category.filters, sorts: category.sorts);
+    try {
+      final value = await _withRuntime(
+        (rt) => rt.call('catalog', 'getFilters', {'categoryId': category.id}, timeout: const Duration(seconds: 10)),
+      );
+      if (value == null) return fallback;
+      // getFilters 有明确返回（哪怕为空）就以它为准，不再叠加静态。
+      if (value is Map && (value.containsKey('filters') || value.containsKey('sorts'))) {
+        return VodCatalogFilters.fromValue(value);
+      }
+      if (value is List) return VodCatalogFilters.fromValue(value);
+      return fallback;
+    } on PluginCallException catch (e) {
+      if (e.code != 'UNSUPPORTED') LogUtil.v('getFilters 失败，回退静态筛选: ${e.code} ${e.message}');
+      return fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  Future<VodPage<VodItem>> catalogList(String categoryId, {String? cursor, Map<String, List<String>>? filters, String? sort}) async {
+    final cleanFilters = <String, List<String>>{
+      for (final entry in (filters ?? const <String, List<String>>{}).entries)
+        if (entry.key.isNotEmpty && entry.value.isNotEmpty) entry.key: entry.value,
+    };
+    final value = await _withRuntime(
+      (rt) => rt.call('catalog', 'list', {
+        'categoryId': categoryId,
+        'cursor': ?cursor,
+        if (cleanFilters.isNotEmpty) 'filters': cleanFilters,
+        if (sort != null && sort.isNotEmpty) 'sort': sort,
+      }),
+    );
     return _itemPage(value);
   }
 

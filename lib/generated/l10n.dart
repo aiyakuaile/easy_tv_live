@@ -397,9 +397,14 @@ class S {
     return Intl.message('源加载失败', name: 'vodSourceLoadFailed', desc: '', args: []);
   }
 
-  /// `分类`
+  /// `筛选`
   String get vodCategories {
-    return Intl.message('分类', name: 'vodCategories', desc: '', args: []);
+    return Intl.message('筛选', name: 'vodCategories', desc: '', args: []);
+  }
+
+  /// `排序`
+  String get vodSort {
+    return Intl.message('排序', name: 'vodSort', desc: '', args: []);
   }
 
   /// `查看详情`
@@ -1084,6 +1089,12 @@ class S {
   String get setDataProxySubtitle {
     return Intl.message('默认关闭，手动选择线路后用于 GitHub 资源访问', name: 'setDataProxySubtitle', desc: '', args: []);
   }
+
+  /// `系统代理`
+
+  /// `未检测到`
+
+  /// `未启用`
 
   /// `关闭（直连）`
   String get setDirect {

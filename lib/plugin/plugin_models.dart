@@ -412,11 +412,76 @@ class VodSection {
   const VodSection({required this.id, required this.title, required this.items});
 }
 
+/// 筛选项（年份/地区/类型等由插件定义，宿主只渲染）。
+class VodFilterOption {
+  final String id;
+  final String label;
+  const VodFilterOption({required this.id, required this.label});
+
+  factory VodFilterOption.fromJson(Map<String, dynamic> json) =>
+      VodFilterOption(id: json['id']?.toString() ?? '', label: (json['label'] ?? json['title'] ?? json['id'] ?? '').toString());
+
+  static List<VodFilterOption> listFromValue(dynamic value) {
+    if (value is! List) return const [];
+    return value
+        .whereType<Map>()
+        .map((e) => VodFilterOption.fromJson(e.cast<String, dynamic>()))
+        .where((e) => e.id.isNotEmpty && e.label.isNotEmpty)
+        .toList();
+  }
+}
+
+/// 一个筛选维度：默认单选，[multiple] 时可多选。
+class VodFilter {
+  final String id;
+  final String label;
+  final List<VodFilterOption> options;
+  final bool multiple;
+  const VodFilter({required this.id, required this.label, required this.options, this.multiple = false});
+
+  factory VodFilter.fromJson(Map<String, dynamic> json) => VodFilter(
+    id: json['id']?.toString() ?? '',
+    label: (json['label'] ?? json['title'] ?? json['id'] ?? '').toString(),
+    options: VodFilterOption.listFromValue(json['options']),
+    multiple: json['multiple'] == true,
+  );
+
+  static List<VodFilter> listFromValue(dynamic value) {
+    if (value is! List) return const [];
+    return value
+        .whereType<Map>()
+        .map((e) => VodFilter.fromJson(e.cast<String, dynamic>()))
+        .where((e) => e.id.isNotEmpty && e.options.isNotEmpty)
+        .toList();
+  }
+}
+
+/// 分类筛选+排序定义（getFilters 返回或静态挂在分类上）。
+class VodCatalogFilters {
+  final List<VodFilter> filters;
+  final List<VodFilterOption> sorts;
+  const VodCatalogFilters({this.filters = const [], this.sorts = const []});
+
+  bool get isEmpty => filters.isEmpty && sorts.isEmpty;
+
+  factory VodCatalogFilters.fromValue(dynamic value) {
+    if (value is List) return VodCatalogFilters(filters: VodFilter.listFromValue(value));
+    if (value is! Map) return const VodCatalogFilters();
+    final map = value.cast<String, dynamic>();
+    return VodCatalogFilters(filters: VodFilter.listFromValue(map['filters']), sorts: VodFilterOption.listFromValue(map['sorts']));
+  }
+}
+
 /// 分类。
 class VodCategory {
   final String id;
   final String label;
-  const VodCategory({required this.id, required this.label});
+
+  /// 静态筛选/排序（插件在 getCategories 里直接给出时）；
+  /// catalog.getFilters 有返回时以它为准。
+  final List<VodFilter> filters;
+  final List<VodFilterOption> sorts;
+  const VodCategory({required this.id, required this.label, this.filters = const [], this.sorts = const []});
 }
 
 /// 一集。
