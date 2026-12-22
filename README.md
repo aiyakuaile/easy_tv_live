@@ -17,21 +17,20 @@
 
 #### 功能
 
-- [x] 全平台支持的IPTV播放器
+- [x] 全平台支持的IPTV/影视播放器
 - [x] 增加对.m3u文件的解析支持
 - [x] 增加对.txt文件的解析支持
+- [x] 增加对Hghub-plugin的影视订阅协议支持
 - [x] 支持切换字体和字体大小
 - [x] 相同频道自动合并，自动分组
 - [x] 支持数字换台
-- [x] 支持[Basic认证](https://github.com/aiyakuaile/easy_tv_live?tab=readme-ov-file#User-Agent)请求订阅源(v2.9.1新增)
-- [x] 支持添加本地文件为订阅源(v2.9.5新增)
-- [x] 远程配置数据源(v2.9.6新增)
-- [x] 支持自定义[User-Agent](https://github.com/aiyakuaile/easy_tv_live?tab=readme-ov-file#User-Agent)(v2.9.7新增)
+- [x] 支持[Basic认证](https://github.com/aiyakuaile/easy_tv_live?tab=readme-ov-file#User-Agent)
+- [x] 支持添加本地文件为订阅源
+- [x] 远程配置数据源
+- [x] 支持自定义[User-Agent](https://github.com/aiyakuaile/easy_tv_live?tab=readme-ov-file#User-Agent)
 - [x] 影视点播：插件订阅、分类/搜索/收藏/历史、选集/倍速/线路(v3.0新增)
-- [x] 手机协助：TV扫码用手机推送、添加订阅、远程配置和搜索输入(v3.0新增)
-- [x] 主题色切换、TV焦点音效(v3.0新增)
 
-### TV版交互
+### IPTV交互
 
 ⬆️上键：切换频道
 
@@ -45,6 +44,9 @@
 
 ### 非TV版交互
 ![image_4](https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/img_4.png)
+
+### 影视交互
+遵守主流的影视App的交互方式，请自行探索体验，同时为TV深度定制，TV观影新体验。
 
 ### 远程配置功能
 >支持远程配置的字段，您可以前往[极简TV远程配置项](https://aiyakuaile.github.io/tv-setting)页面进行设置。
@@ -120,21 +122,17 @@ https://username:password@xxxxxxxxx.m3u
 </a>
 
 ## Star History
-<picture>
-  <source
-    media="(prefers-color-scheme: dark)"
-    srcset="
-      https://api.star-history.com/svg?repos=aiyakuaile/easy_tv_live&type=Date&theme=dark
-    "
-  />
-  <source
-    media="(prefers-color-scheme: light)"
-    srcset="
-      https://api.star-history.com/svg?repos=aiyakuaile/easy_tv_live&type=Date
-    "
-  />
-  <img
-    alt="Star History Chart"
-    src="https://api.star-history.com/svg?repos=aiyakuaile/easy_tv_live&type=Date"
-  />
-</picture>
+<a href="https://trendshift.io/repositories/14718?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-14718" target="_blank" rel="noopener noreferrer">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/14718/daily?language=Dart&amp;theme=dark"/>
+    <img src="https://trendshift.io/api/badge/trendshift/repositories/14718/daily?language=Dart" alt="aiyakuaile%2Feasy_tv_live | Trendshift" width="250" height="55"/>
+  </picture>
+</a>
+
+<a href="https://www.star-history.com/?repos=aiyakuaile%2Feasy_tv_live&type=date&legend=top-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=aiyakuaile/easy_tv_live&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=aiyakuaile/easy_tv_live&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=aiyakuaile/easy_tv_live&type=date&legend=top-left" />
+ </picture>
+</a>
