@@ -317,6 +317,8 @@
   "setSubscriptionManagement": "订阅管理",
   "setTimeoutSwitchLine": "超时自动切换线路",
   "setTimeoutSwitchLineSubtitle": "超过多少秒未播放则自动切换下一个线路",
+  "setAdSliceFilter": "广告切片过滤",
+  "setAdSliceFilterSubtitle": "剔除影视清单中插入的广告片段",
   "setAppearance": "外观",
   "setFont": "字体",
   "setFocusSound": "焦点音效",
@@ -502,6 +504,13 @@
   "invalidPluginList": "订阅内容不是有效的插件列表",
   "noAvailableSourceInSubscription": "订阅里没有可用源",
   "vodSubscription": "影视订阅",
+  "vodLatestUpdates": "最新更新",
+  "cmsSkippedSources": "已跳过 {count} 个不支持的源",
+  "@cmsSkippedSources": {
+    "placeholders": {
+      "count": {}
+    }
+  },
   "downloadFailedCheckNetwork": "下载失败，请检查网络或数据代理设置",
   "vodErrorLoginRequired": "该源需要登录或暂无访问权限",
   "vodErrorRateLimited": "请求过于频繁，请稍后再试",

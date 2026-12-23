@@ -56,6 +56,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m49(count) => "更新至 ${count} 集";
   static String m51(percent) => "音量 ${percent}%";
   static String m52(time) => "看到 ${time}";
+  static String m53(count) => "已跳过 ${count} 个不支持的源";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -145,6 +146,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "setAboutApp": MessageLookupByLibrary.simpleMessage("关于应用"),
     "setAddLocal": MessageLookupByLibrary.simpleMessage("本地添加"),
     "setAddOnline": MessageLookupByLibrary.simpleMessage("网络添加"),
+    "setAdSliceFilter": MessageLookupByLibrary.simpleMessage("广告切片过滤"),
+    "setAdSliceFilterSubtitle": MessageLookupByLibrary.simpleMessage("剔除影视清单中插入的广告片段"),
     "setAdultHiddenTip": MessageLookupByLibrary.simpleMessage("成人内容开关关闭时不显示"),
     "setAppearance": MessageLookupByLibrary.simpleMessage("外观"),
     "setApplyConfigSuccess": MessageLookupByLibrary.simpleMessage("应用配置成功"),
@@ -367,6 +370,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodSpecials": MessageLookupByLibrary.simpleMessage("特别篇"),
     "vodSpeed": MessageLookupByLibrary.simpleMessage("倍速"),
     "vodSubscription": MessageLookupByLibrary.simpleMessage("影视订阅"),
+    "vodLatestUpdates": MessageLookupByLibrary.simpleMessage("最新更新"),
+    "cmsSkippedSources": m53,
     "vodSwitchSource": MessageLookupByLibrary.simpleMessage("切换源"),
     "vodSynopsis": MessageLookupByLibrary.simpleMessage("简介"),
     "vodTotalEpisodes": m48,

@@ -35,15 +35,17 @@ class SubscriptionAddUtil {
     final res = url.trim();
     LogUtil.v('添加网络订阅源::::：$res');
     // 添加前无任何订阅时，这是第一个订阅：自动设为使用中
-    // 并切到对应首页，不用再手动启用；已有订阅时新增不抢激活。
+    // 并切到对应首页，不用再手动启用。后加的订阅不抢激活、
+    // 不切首页，由用户在订阅管理手动启用切换。
     final isFirst = !hasAnySubscription;
     try {
       if (res.startsWith('http')) {
         AppLoading.show(status: S.current.setIdentifyingSubscription);
-        final isVod = await PluginStore.tryAddVodSubscription(res);
-        if (isVod) {
+        final skipped = await PluginStore.tryAddVodSubscription(res);
+        if (skipped >= 0) {
           if (isFirst) await PluginStore.activateVod(res);
-          AppToast.success(S.current.setVodSubscriptionAdded);
+          final parts = [S.current.setVodSubscriptionAdded, if (skipped > 0) S.current.cmsSkippedSources(skipped)];
+          AppToast.success(parts.join('，'));
           return true;
         }
       }

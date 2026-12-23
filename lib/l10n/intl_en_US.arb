@@ -317,6 +317,8 @@
   "setSubscriptionManagement": "Subscriptions",
   "setTimeoutSwitchLine": "Auto-switch on timeout",
   "setTimeoutSwitchLineSubtitle": "Try next line if it won't start in time",
+  "setAdSliceFilter": "Ad Segment Filter",
+  "setAdSliceFilterSubtitle": "Remove ad segments spliced into streams",
   "setAppearance": "Appearance",
   "setFont": "Font",
   "setFocusSound": "Focus Sound",
@@ -502,6 +504,13 @@
   "invalidPluginList": "Not a plugin list",
   "noAvailableSourceInSubscription": "No sources here",
   "vodSubscription": "VOD",
+  "vodLatestUpdates": "Latest",
+  "cmsSkippedSources": "Skipped {count} unsupported sources",
+  "@cmsSkippedSources": {
+    "placeholders": {
+      "count": {}
+    }
+  },
   "downloadFailedCheckNetwork": "Download failed. Check network/proxy.",
   "vodErrorLoginRequired": "Needs sign-in or blocked",
   "vodErrorRateLimited": "Too many requests. Wait a bit.",

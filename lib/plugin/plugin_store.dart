@@ -12,6 +12,7 @@ import '../util/http_error.dart';
 import '../util/http_util.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart';
+import '../vod/cms_collection/cms_collection.dart';
 import 'plugin_models.dart';
 
 enum ActiveSubscriptionKind { live, vod }
@@ -267,7 +268,8 @@ class PluginStore {
         // 已确认源零请求；本次运行已失败过的源也不再重试。
         // kind 未确认的旧数据也要补读一次 meta（有本地缓存时不发请求），
         // 否则解析器会以默认 source 漏进源列表。
-        if ((source.matureKnown && source.kindKnown) ||
+        if (source.isCms ||
+            (source.matureKnown && source.kindKnown) ||
             _metaAttemptedThisSession.contains('${subscription.url}|${source.id}|${source.url}')) {
           sources[i] = source;
         } else {
@@ -331,33 +333,56 @@ class PluginStore {
     }
   }
 
-  /// 自动识别订阅类型：内容是插件列表 JSON 或单个插件 JS 时按影视订阅添加，
-  /// 返回 true；否则返回 false，调用方按直播订阅处理。
-  static Future<bool> tryAddVodSubscription(String url) async {
+  /// 自动识别订阅类型：插件列表 JSON、单个插件 JS、采集源清单
+  /// （源列表/站点清单/裸数组）或单个采集接口地址按影视订阅添加。
+  /// 返回跳过的不支持条目数（>=0 表示已添加，界面据此提示）；
+  /// 不是影视订阅返回 -1，调用方按直播订阅处理。
+  static Future<int> tryAddVodSubscription(String url) async {
     final trimmed = url.trim();
-    if (!trimmed.startsWith('http')) return false;
-    if (loadSubscriptions().any((e) => e.url == trimmed)) return true;
+    if (!trimmed.startsWith('http')) return -1;
+    if (loadSubscriptions().any((e) => e.url == trimmed)) return 0;
+    // 单个采集接口地址直接成订阅，不用下载清单。
+    if (isCmsApiUrl(trimmed)) {
+      final subscription = _subscriptionFromCms(trimmed, singleCmsSubscription(trimmed, name: _tlOf(trimmed) ?? ''));
+      await saveSubscriptions(loadSubscriptions()..add(subscription));
+      return 0;
+    }
+    // .json 地址是订阅清单形态（插件列表/采集源清单），不是直播
+    // 播放列表：下载失败必须明确报错，绝不能回落直播添加路径——
+    // 否则清单会被当直播订阅加进去，首个订阅时还会激活直播首页，
+    // 添加影视订阅反而把首页切成直播。直播地址（m3u/txt/无扩展名）
+    // 下载失败仍回落直播原有逻辑，不影响直播添加。
+    final looksLikeJsonManifest = (Uri.tryParse(trimmed)?.path.toLowerCase() ?? '').endsWith('.json');
     final String content;
     try {
-      content = await _downloadText(trimmed);
+      content = await _downloadRawText(trimmed);
     } on PluginCallException catch (e) {
       // 404/410 是服务端明确答复资源不存在：直接报错，
-      // 不要吞掉再当直播订阅加进去。网络/超时/5xx 等可能只是暂时
-      // 不通，仍回落直播订阅的原有识别逻辑。
-      if (e.code == 'NOT_FOUND') rethrow;
-      return false;
+      // 不要吞掉再当直播订阅加进去。
+      if (e.code == 'NOT_FOUND' || looksLikeJsonManifest) rethrow;
+      return -1;
     } catch (_) {
-      return false;
+      if (looksLikeJsonManifest) {
+        throw PluginCallException('NETWORK', S.current.downloadFailedCheckNetwork);
+      }
+      return -1;
     }
     final head = content.trimLeft();
     final isManifest = head.startsWith('{') && _looksLikeManifest(head);
     final isPlugin = head.contains('export const meta') || head.contains('export default');
-    if (!isManifest && !isPlugin) return false;
-    final subscription = await _parseSubscription(trimmed, content);
-    final existing = loadSubscriptions()..add(subscription);
-    await saveSubscriptions(existing);
+    final isCmsList = !isManifest && !isPlugin && parseCmsSubscription(content, baseUrl: trimmed) != null;
+    if (!isManifest && !isPlugin && !isCmsList) {
+      // 内容是带 sources/sites/plugins 键的 JSON 对象却解析不出可用源：
+      // 是影视清单形态但内容损坏/无可用源，明确报错，不误当直播添加。
+      if (head.startsWith('{') && RegExp(r'"(sources|sites|plugins)"\s*:').hasMatch(head)) {
+        throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
+      }
+      return -1;
+    }
+    final parsed = await _parseSubscription(trimmed, content);
+    await saveSubscriptions(loadSubscriptions()..add(parsed.subscription));
     await _ensureSourceMetaBestEffort(subscriptionUrl: trimmed);
-    return true;
+    return parsed.skipped;
   }
 
   static bool _looksLikeManifest(String content) {
@@ -380,8 +405,14 @@ class PluginStore {
     if (existing.any((e) => e.url == trimmed)) {
       throw PluginCallException('INVALID_ARGUMENT', S.current.subscriptionAlreadyAdded);
     }
-    final content = await _downloadText(trimmed);
-    final subscription = await _parseSubscription(trimmed, content);
+    if (isCmsApiUrl(trimmed)) {
+      final subscription = _subscriptionFromCms(trimmed, singleCmsSubscription(trimmed, name: _tlOf(trimmed) ?? ''));
+      existing.add(subscription);
+      await saveSubscriptions(existing);
+      return subscription;
+    }
+    final content = await _downloadRawText(trimmed);
+    final subscription = (await _parseSubscription(trimmed, content)).subscription;
     existing.add(subscription);
     await saveSubscriptions(existing);
     await _ensureSourceMetaBestEffort(subscriptionUrl: trimmed);
@@ -448,13 +479,26 @@ class PluginStore {
   /// 时保留它的旧缓存与旧标记，不让一次刷新把可用源刷没；新源下载
   /// 失败则保持未确认，之后进首页时还会重试补齐。
   /// 列表本身拉取/解析失败抛 [PluginCallException]，旧订阅原样保留。
-  static Future<void> refreshSubscription(String url) async {
+  static Future<int> refreshSubscription(String url) async {
     final subscriptions = loadSubscriptions();
     final index = subscriptions.indexWhere((e) => e.url == url);
-    if (index < 0) return;
+    if (index < 0) return 0;
     final old = subscriptions[index];
-    final content = await _downloadText(url);
-    final parsed = await _parseSubscription(url, content, keepLocalPaths: old.sources);
+    // 单个采集接口订阅没有清单可拉，刷新只更新时间、源配置原样保留。
+    if (isCmsApiUrl(url) && old.sources.every((e) => e.isCms)) {
+      subscriptions[index] = PluginSubscription(
+        url: url,
+        name: old.name,
+        addedAt: old.addedAt,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        sources: old.sources,
+      );
+      await saveSubscriptions(subscriptions);
+      return 0;
+    }
+    final content = await _downloadRawText(url);
+    final result = await _parseSubscription(url, content, keepLocalPaths: old.sources);
+    final parsed = result.subscription;
     final sources = await _refreshChangedSources(url, parsed.sources, old.sources);
     subscriptions[index] = PluginSubscription(
       url: url,
@@ -470,6 +514,7 @@ class PluginStore {
       subscriptionsRevision++;
       activeNotifier.value++;
     }
+    return result.skipped;
   }
 
   /// 给刷新后未确认（新增或版本变化）的源下载插件文件并回填 meta，
@@ -482,7 +527,7 @@ class PluginStore {
     final result = List<PluginSourceInfo>.of(sources);
     final pending = [
       for (var i = 0; i < sources.length; i++)
-        if (!sources[i].matureKnown) i,
+        if (!sources[i].isCms && !sources[i].matureKnown) i,
     ];
     for (var start = 0; start < pending.length; start += 4) {
       final batch = pending.skip(start).take(4);
@@ -526,35 +571,53 @@ class PluginStore {
     return result;
   }
 
-  static Future<PluginSubscription> _parseSubscription(
+  /// 解析订阅内容：插件列表/单个插件走原有协议，采集源清单走
+  /// 统一封装；两者互不干扰。返回订阅与跳过的不支持条目数。
+  static Future<({PluginSubscription subscription, int skipped})> _parseSubscription(
     String url,
     String content, {
     List<PluginSourceInfo> keepLocalPaths = const [],
   }) async {
     final trimmed = content.trimLeft();
+    // 采集源清单（源列表/站点清单/裸数组）：直播字段一律忽略。
+    final cms = parseCmsSubscription(content, baseUrl: url);
+    if (cms != null) {
+      if (cms.sources.isEmpty) {
+        throw PluginCallException(
+          'INVALID_ARGUMENT',
+          cms.skipped > 0
+              ? '${S.current.noAvailableSourceInSubscription}，${S.current.cmsSkippedSources(cms.skipped)}'
+              : S.current.noAvailableSourceInSubscription,
+        );
+      }
+      return (subscription: _subscriptionFromCms(url, cms), skipped: cms.skipped);
+    }
     // 单个插件文件：直接读 meta 作为一个源
     if (!trimmed.startsWith('{')) {
       final meta = PluginRuntime.readMeta(content);
       final localPath = await _cachePluginFile(meta.id, content);
-      return PluginSubscription(
-        url: url,
-        name: _tlOf(url) ?? meta.name,
-        addedAt: DateTime.now().millisecondsSinceEpoch,
-        sources: [
-          PluginSourceInfo(
-            id: meta.id,
-            name: meta.name,
-            version: meta.version,
-            url: url,
-            description: meta.description,
-            localPath: localPath,
-            mature: meta.mature,
-            matureKnown: true,
-            kind: meta.kind,
-            matches: meta.matches,
-            kindKnown: true,
-          ),
-        ],
+      return (
+        skipped: 0,
+        subscription: PluginSubscription(
+          url: url,
+          name: _tlOf(url) ?? meta.name,
+          addedAt: DateTime.now().millisecondsSinceEpoch,
+          sources: [
+            PluginSourceInfo(
+              id: meta.id,
+              name: meta.name,
+              version: meta.version,
+              url: url,
+              description: meta.description,
+              localPath: localPath,
+              mature: meta.mature,
+              matureKnown: true,
+              kind: meta.kind,
+              matches: meta.matches,
+              kindKnown: true,
+            ),
+          ],
+        ),
       );
     }
     // 订阅列表 JSON
@@ -599,16 +662,48 @@ class PluginStore {
     if (sources.isEmpty) {
       throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
     }
+    return (
+      skipped: 0,
+      subscription: PluginSubscription(
+        url: url,
+        name: _tlOf(url) ?? decoded['name']?.toString() ?? S.current.vodSubscription,
+        addedAt: DateTime.now().millisecondsSinceEpoch,
+        sources: sources,
+      ),
+    );
+  }
+
+  /// 采集源清单转订阅：源 id 用接口地址稳定哈希（刷新保留开关），
+  /// 成人标记导入即确认，kind 固定 source 且已确认，不走 meta 补齐。
+  static PluginSubscription _subscriptionFromCms(String url, CmsSubscriptionParse cms) {
     return PluginSubscription(
       url: url,
-      name: _tlOf(url) ?? decoded['name']?.toString() ?? S.current.vodSubscription,
+      name: _tlOf(url) ?? (cms.name.isNotEmpty ? cms.name : S.current.vodSubscription),
       addedAt: DateTime.now().millisecondsSinceEpoch,
-      sources: sources,
+      sources: [
+        for (final source in cms.sources)
+          PluginSourceInfo(
+            id: source.stableId,
+            name: source.name,
+            url: source.apiUrl,
+            description: Uri.tryParse(source.apiUrl)?.host ?? '',
+            mature: source.isAdult,
+            matureKnown: true,
+            kind: 'source',
+            kindKnown: true,
+            engine: 'cms',
+            detailUrl: source.detailUrl,
+            apiFormat: source.format == CmsApiFormat.xml ? 'xml' : 'json',
+          ),
+      ],
     );
   }
 
   /// 取得插件源码：优先本地缓存，没有则下载并缓存，同时回填 mature 标记。
   static Future<String> loadPluginSource(PluginSourceInfo source) async {
+    if (source.isCms) {
+      throw PluginCallException('UNSUPPORTED', S.current.vodErrorUnsupported);
+    }
     if (source.localPath.isNotEmpty) {
       final file = File(source.localPath);
       if (await file.exists()) {
@@ -682,12 +777,19 @@ class PluginStore {
   /// 下载 manifest / 插件 JS。GitHub 地址按数据代理设置走一条线路
   /// （默认关闭直连，用户手动选了代理才走代理，复用 HttpUtil + GithubProxy），
   /// 非 GitHub 地址直连不受影响；两种都做内容形态校验。
-  static Future<String> _downloadText(String url) async {
+  static Future<String> _downloadText(String url) => _download(url, validator: isValidPluginContent);
+
+  /// 下载订阅清单原文（插件列表/采集源清单形态各异，只做大小上限，
+  /// 形态判定交给解析层；HTML 错误页仍由 HttpUtil 拦截）。
+  static Future<String> _downloadRawText(String url) =>
+      _download(url, validator: (data) => data is String && data.isNotEmpty && data.length <= _maxDownloadLength);
+
+  static Future<String> _download(String url, {required bool Function(dynamic) validator}) async {
     final String? content;
     try {
       content = await HttpUtil().getRequestStrict<String>(
         url,
-        validator: isValidPluginContent,
+        validator: validator,
         options: Options(
           responseType: ResponseType.plain,
           sendTimeout: const Duration(seconds: 15),

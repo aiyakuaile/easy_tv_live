@@ -1006,6 +1006,16 @@ class S {
     return Intl.message('超过多少秒未播放则自动切换下一个线路', name: 'setTimeoutSwitchLineSubtitle', desc: '', args: []);
   }
 
+  /// `广告切片过滤`
+  String get setAdSliceFilter {
+    return Intl.message('广告切片过滤', name: 'setAdSliceFilter', desc: '', args: []);
+  }
+
+  /// `剔除影视清单中插入的广告片段`
+  String get setAdSliceFilterSubtitle {
+    return Intl.message('剔除影视清单中插入的广告片段', name: 'setAdSliceFilterSubtitle', desc: '', args: []);
+  }
+
   /// `外观`
   String get setAppearance {
     return Intl.message('外观', name: 'setAppearance', desc: '', args: []);
@@ -1678,6 +1688,14 @@ class S {
   /// `影视订阅`
   String get vodSubscription {
     return Intl.message('影视订阅', name: 'vodSubscription', desc: '', args: []);
+  }
+
+  String get vodLatestUpdates {
+    return Intl.message('最新更新', name: 'vodLatestUpdates', desc: '', args: []);
+  }
+
+  String cmsSkippedSources(Object count) {
+    return Intl.message('已跳过 $count 个不支持的源', name: 'cmsSkippedSources', desc: '', args: [count]);
   }
 
   /// `下载失败，请检查网络或数据代理设置`

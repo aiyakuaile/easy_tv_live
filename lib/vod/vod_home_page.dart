@@ -15,7 +15,6 @@ import '../generated/l10n.dart';
 
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 
-import '../setting/phone_assist_button.dart';
 import '../setting/phone_assist_service.dart';
 import '../plugin/plugin_models.dart';
 import '../router_keys.dart';
@@ -5554,7 +5553,10 @@ class _VodSearchPageState extends State<_VodSearchPage> {
   @override
   Widget build(BuildContext context) {
     final form = vodFormOf(context);
-    if (form.isTv) return _buildTvSearch(form);
+    // TV 专属搜索（左卡片+遥控键盘）只给真 Android TV：
+    // 桌面端 vodFormOf 也归 tv 大屏形态，必须用 EnvUtil.isTV() 判，
+    // 否则 Windows 会误入 TV 搜索。桌面走下方大屏搜索（鼠标/键盘输入）。
+    if (EnvUtil.isTV()) return _buildTvSearch(form);
     final pad = form.isPortrait ? form.pagePadding : VodLandscapeMetrics.of(context).pagePadding;
     return Scaffold(
       backgroundColor: form.isPortrait ? _PortraitColors.background : VodColors.background,
@@ -5592,7 +5594,9 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                               Expanded(
                                 child: TextField(
                                   controller: _controller,
-                                  autofocus: form.isPortrait,
+                                  // 竖屏与桌面（物理键盘）进页直接可打字；
+                                  // 手机横屏保持原样不自动弹键盘。
+                                  autofocus: form.isPortrait || !EnvUtil.isMobile,
                                   style: TextStyle(fontSize: form.isTv ? 19 : 16),
                                   decoration: InputDecoration(
                                     hintText: S.current.vodSearchHint,
@@ -5613,11 +5617,11 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                                     fillColor: VodColors.surface.withValues(alpha: 0.55),
                                     contentPadding: EdgeInsets.symmetric(vertical: form.isTv ? 18 : 14),
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
-                                    // TV 焦点框由 dpad 飞移高亮统一画，输入框自身不再
-                                    // 画一层红边，避免双层框；非 TV 保留主题色边框。
+                                    // 本分支只剩非真 TV（竖/横屏/桌面），
+                                    // 聚焦保留主题色边框，桌面打字时看得清焦点。
                                     focusedBorder: OutlineInputBorder(
                                       borderRadius: BorderRadius.circular(999),
-                                      borderSide: form.isTv ? BorderSide.none : BorderSide(color: VodColors.accent, width: 1.5),
+                                      borderSide: BorderSide(color: VodColors.accent, width: 1.5),
                                     ),
                                   ),
                                   textInputAction: TextInputAction.search,
@@ -5657,21 +5661,8 @@ class _VodSearchPageState extends State<_VodSearchPage> {
                   Expanded(child: ClipRect(child: _hasSearched ? _buildResults(form) : _buildGuide(form))),
                 ],
               ),
-              // 手机协助只是辅助入口：小图标圆钮放右下角，不挤搜索栏。
-              if (form.isTv)
-                Positioned(
-                  right: pad,
-                  bottom: 24,
-                  child: PhoneAssistButton(
-                    compact: true,
-                    tab: PhoneAssistTab.search,
-                    onFill: (text) {
-                      _controller.text = text;
-                      setState(() {});
-                      _submit(text);
-                    },
-                  ),
-                ),
+              // 手机协助是 TV 专属（真 TV 走 _buildTvSearch 内置二维码），
+              // 本分支（竖/横屏/桌面）不放入口。
             ],
           ),
         ),

@@ -1,6 +1,8 @@
 import '../generated/l10n.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart' show PluginCallException, PluginRuntime;
+import '../vod/cms_collection/cms_client.dart';
+import '../vod/cms_collection/cms_collection.dart';
 import 'plugin_models.dart';
 import 'plugin_store.dart';
 
@@ -65,39 +67,60 @@ Future<T> callWithRevive<T>({
 /// 在用同一会话就是这类路径）。
 class VodSourceSession {
   final PluginSourceInfo info;
-  PluginRuntime _runtime;
+
+  /// 插件源的 JS 运行时；采集接口源为 null，走原生封装客户端。
+  PluginRuntime? _runtime;
+  final CmsCollectionClient? _cms;
   final SessionRefCount _refCount = SessionRefCount();
   Future<PluginRuntime>? _reopening;
 
-  VodSourceSession(this.info, this._runtime);
+  VodSourceSession._(this.info, this._runtime, this._cms);
 
   static Future<VodSourceSession> open(PluginSourceInfo info) async {
+    if (info.isCms) {
+      // 采集源不下载插件、不起 JS 运行时，原生封装直接驱动。
+      return VodSourceSession._(
+        info,
+        null,
+        CmsCollectionClient(
+          CmsSourceConfig(
+            name: info.name,
+            apiUrl: info.url,
+            detailUrl: info.detailUrl,
+            isAdult: info.mature,
+            format: info.apiFormat == 'xml' ? CmsApiFormat.xml : CmsApiFormat.json,
+          ),
+        ),
+      );
+    }
     final source = await PluginStore.loadPluginSource(info);
     final runtime = await PluginRuntime.load(source);
-    return VodSourceSession(info, runtime);
+    return VodSourceSession._(info, runtime, null);
   }
 
-  /// 当前运行时（可能已释放待重建，仅供读 meta/能力）。
-  PluginRuntime get runtime => _runtime;
+  bool get _isCms => _cms != null;
 
-  String get name => _runtime.meta.name.isNotEmpty ? _runtime.meta.name : info.name;
-  bool get hasHome => _runtime.hasCapability('home');
-  bool get hasCatalog => _runtime.hasCapability('catalog');
-  bool get hasSearch => _runtime.hasCapability('search');
-  bool get hasMedia => _runtime.hasCapability('media');
-  bool get hasLive => _runtime.hasCapability('live');
+  /// 当前运行时（插件源，可能已释放待重建，仅供读 meta/能力）。
+  PluginRuntime? get runtime => _runtime;
+
+  String get name => _isCms ? info.name : (_runtime!.meta.name.isNotEmpty ? _runtime!.meta.name : info.name);
+  bool get hasHome => _isCms || _runtime!.hasCapability('home');
+  bool get hasCatalog => _isCms || _runtime!.hasCapability('catalog');
+  bool get hasSearch => _isCms || _runtime!.hasCapability('search');
+  bool get hasMedia => _isCms || _runtime!.hasCapability('media');
+  bool get hasLive => !_isCms && _runtime!.hasCapability('live');
 
   /// 借用保活：详情/播放/搜索页打开时调用，关闭时 [release]。
   void retain() => _refCount.retain();
 
   void release() {
-    if (_refCount.release()) _runtime.dispose();
+    if (_refCount.release()) _runtime?.dispose();
   }
 
   /// 打开者释放自己那份引用（幂等）。还有借用方时运行时不死；
   /// 全部释放后运行时销毁，但会话对象仍可被再次调用复活。
   void dispose() {
-    if (_refCount.disposeOwner()) _runtime.dispose();
+    if (_refCount.disposeOwner()) _runtime?.dispose();
   }
 
   /// 重建运行时（并发调用共用同一次重建）。
@@ -119,17 +142,18 @@ class VodSourceSession {
   /// 所有插件调用的统一入口：运行时已卸载时自动重建并重试一次。
   Future<T> _withRuntime<T>(Future<T> Function(PluginRuntime runtime) action) {
     return callWithRevive(
-      isDisposed: () => _runtime.isDisposed,
+      isDisposed: () => _runtime!.isDisposed,
       reopen: () async {
         // 调用中被释放的旧运行时先确保标记卸载，再重建新的。
-        _runtime.dispose();
+        _runtime?.dispose();
         await _reopen();
       },
-      call: () => action(_runtime),
+      call: () => action(_runtime!),
     );
   }
 
   Future<List<VodSection>> homeSections() async {
+    if (_isCms) return _cms!.homeSections();
     final value = await _withRuntime((rt) => rt.call('home', 'getSections', {}));
     final items = _pageItems(value);
     return items
@@ -141,7 +165,7 @@ class VodSourceSession {
             title: map['title']?.toString() ?? '',
             items: ((map['items'] as List?) ?? const [])
                 .whereType<Map>()
-                .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
+                .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime!.meta.defaultHeaders))
                 .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
                 .toList(),
           );
@@ -151,6 +175,7 @@ class VodSourceSession {
   }
 
   Future<List<VodCategory>> categories() async {
+    if (_isCms) return _cms!.categories();
     final value = await _withRuntime((rt) => rt.call('catalog', 'getCategories', {}));
     final list = value is List ? value : _pageItems(value);
     final result = <VodCategory>[];
@@ -180,6 +205,8 @@ class VodSourceSession {
   /// 分类筛选定义：优先 catalog.getFilters（可选方法），
   /// 不支持/失败/无返回时回退分类上静态挂的 filters/sorts。
   Future<VodCatalogFilters> catalogFilters(VodCategory category) async {
+    // 采集接口没有筛选/排序定义，筛选栏自然不显示。
+    if (_isCms) return const VodCatalogFilters();
     final fallback = VodCatalogFilters(filters: category.filters, sorts: category.sorts);
     try {
       final value = await _withRuntime(
@@ -201,6 +228,7 @@ class VodSourceSession {
   }
 
   Future<VodPage<VodItem>> catalogList(String categoryId, {String? cursor, Map<String, List<String>>? filters, String? sort}) async {
+    if (_isCms) return _cms!.catalogList(categoryId, cursor: cursor);
     final cleanFilters = <String, List<String>>{
       for (final entry in (filters ?? const <String, List<String>>{}).entries)
         if (entry.key.isNotEmpty && entry.value.isNotEmpty) entry.key: entry.value,
@@ -217,6 +245,7 @@ class VodSourceSession {
   }
 
   Future<VodPage<VodItem>> search(String query, {String? cursor}) async {
+    if (_isCms) return _cms!.search(query, cursor: cursor);
     final value = await _withRuntime((rt) => rt.call('search', 'search', {'query': query, 'cursor': ?cursor}));
     return _itemPage(value);
   }
@@ -225,6 +254,7 @@ class VodSourceSession {
   /// getHotKeywords / hotKeywords / getHotWords 任一方法时才有数据；
   /// 源没提供返回空列表，界面不显示假数据。
   Future<List<String>> hotKeywords() async {
+    if (_isCms) return const [];
     for (final method in const ['getHotKeywords', 'hotKeywords', 'getHotWords']) {
       try {
         final value = await _withRuntime((rt) => rt.call('search', method, {}, timeout: const Duration(seconds: 10)));
@@ -243,6 +273,7 @@ class VodSourceSession {
   /// 源不支持返回 null（界面就此停用联想，不再反复探测），
   /// 源支持但无结果返回空列表。
   Future<List<String>?> suggest(String query) async {
+    if (_isCms) return null;
     for (final method in const ['suggest', 'getSuggestions']) {
       try {
         final value = await _withRuntime((rt) => rt.call('search', method, {'query': query}, timeout: const Duration(seconds: 8)));
@@ -273,6 +304,7 @@ class VodSourceSession {
   }
 
   Future<VodDetail> detail(String id) async {
+    if (_isCms) return _cms!.detail(id);
     final value = await _withRuntime((rt) => rt.call('media', 'getDetail', {'id': id}));
     final map = (value as Map).cast<String, dynamic>();
     final playlists = <VodPlaylist>[];
@@ -299,7 +331,7 @@ class VodSourceSession {
     // 演职：优先 people 数组；插件只给导演/演员字符串时拆开补上
     final people = ((map['people'] as List?) ?? const [])
         .whereType<Map>()
-        .map((e) => VodPerson.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
+        .map((e) => VodPerson.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime!.meta.defaultHeaders))
         .where((e) => e.name.isNotEmpty)
         .toList();
     if (people.isEmpty) {
@@ -320,7 +352,7 @@ class VodSourceSession {
       final label = season['label']?.toString() ?? '';
       if (number != null && label.isNotEmpty) seasonLabels[number] = label;
     }
-    final mergedItem = item.withDefaultImageHeaders(_runtime.meta.defaultHeaders);
+    final mergedItem = item.withDefaultImageHeaders(_runtime!.meta.defaultHeaders);
     return VodDetail(
       id: map['id']?.toString() ?? id,
       title: item.title,
@@ -343,7 +375,7 @@ class VodSourceSession {
       people: people,
       related: ((map['related'] as List?) ?? const [])
           .whereType<Map>()
-          .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
+          .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime!.meta.defaultHeaders))
           .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
           .toList(),
       seasonLabels: seasonLabels,
@@ -352,6 +384,10 @@ class VodSourceSession {
   }
 
   Future<VodPlayback> resolvePlayback({required String mediaId, required String episodeId, String? playlistId, String? serverId}) async {
+    if (_isCms) {
+      // 采集源中转页线路同样经解析器机制转直链，与插件源一致。
+      return _resolvePageStreams(await _cms!.resolvePlayback(mediaId: mediaId, episodeId: episodeId));
+    }
     final value = await _withRuntime(
       (rt) => rt.call('media', 'resolvePlayback', {
         'mediaId': mediaId,
@@ -380,7 +416,7 @@ class VodSourceSession {
         .whereType<Map>()
         .map((raw) {
           final map = raw.cast<String, dynamic>();
-          final logoRef = VodImageRef.fromValue(map['logo']).withDefaultHeaders(_runtime.meta.defaultHeaders);
+          final logoRef = VodImageRef.fromValue(map['logo']).withDefaultHeaders(_runtime!.meta.defaultHeaders);
           return VodLiveChannel(
             id: map['id']?.toString() ?? '',
             name: (map['name'] ?? map['title'] ?? '').toString(),
@@ -461,7 +497,7 @@ class VodSourceSession {
     throw PluginCallException('RESOLVER_REQUIRED', S.current.vodErrorResolverNeeded);
   }
 
-  VodPlayback _playback(dynamic value) => _playbackOf(value, _runtime.meta.defaultHeaders);
+  VodPlayback _playback(dynamic value) => _playbackOf(value, _runtime!.meta.defaultHeaders);
 
   VodPlayback _playbackOf(dynamic value, Map<String, String> defaultHeaders) {
     final map = (value as Map).cast<String, dynamic>();
@@ -486,7 +522,7 @@ class VodSourceSession {
   VodPage<VodItem> _itemPage(dynamic value) {
     final items = _pageItems(value)
         .whereType<Map>()
-        .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime.meta.defaultHeaders))
+        .map((e) => VodItem.fromJson(e.cast<String, dynamic>()).withDefaultImageHeaders(_runtime!.meta.defaultHeaders))
         .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
         .toList();
     return VodPage(items, _pageNext(value));

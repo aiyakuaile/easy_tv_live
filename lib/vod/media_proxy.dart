@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../util/ad_slice_filter_util.dart';
 import '../util/log_util.dart';
+import 'hls_ad_filter.dart';
 
 /// 本地媒体代理：播放器只连 127.0.0.1，代理带齐防盗链请求头去取上游。
 ///
@@ -10,6 +12,7 @@ import '../util/log_util.dart';
 /// 原生内核对分片的请求头支持不可靠、fvp 也可能忽略，结果是上游返回
 /// 403/HTML 页面，播放器报 invalid or unsupported media。
 /// 代理统一带 headers 请求上游，并把 HLS 清单里的子资源地址改写为代理地址。
+/// 改写前按设置剔除清单里的广告分片段（见 hls_ad_filter.dart）。
 class MediaProxy {
   HttpServer? _server;
   final Map<String, _ProxyTarget> _targets = {};
@@ -141,7 +144,18 @@ class MediaProxy {
           await request.response.close();
           return;
         }
-        final rewritten = rewritePlaylist(body, finalUrl, (absolute) => register(absolute, target.headers));
+        // 广告切片过滤必须在地址改写之前：广告 URL 特征只在原始
+        // 地址上完整，改写成 127.0.0.1 代理地址后就没了。代理层
+        // 一处生效，原生内核与 fvp 都受益。
+        var playlistBody = body;
+        if (AdSliceFilterUtil.enabled) {
+          final filtered = stripHlsAdSegmentGroups(body);
+          if (filtered.removedGroups > 0) {
+            LogUtil.v('广告切片过滤: 剔除 ${filtered.removedGroups} 组 ${filtered.removedSegments} 片 $finalUrl');
+            playlistBody = filtered.playlist;
+          }
+        }
+        final rewritten = rewritePlaylist(playlistBody, finalUrl, (absolute) => register(absolute, target.headers));
         request.response.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
         request.response.write(rewritten);
         await request.response.close();

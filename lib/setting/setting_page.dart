@@ -13,6 +13,7 @@ import 'package:easy_tv_live/setting/phone_assist_page.dart';
 import 'package:easy_tv_live/setting/setting_remote.dart';
 import 'package:easy_tv_live/setting/setting_font_page.dart';
 import 'package:easy_tv_live/setting/subscribe_page.dart';
+import 'package:easy_tv_live/util/ad_slice_filter_util.dart';
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/focus_sound_util.dart';
 import 'package:easy_tv_live/util/github_proxy.dart';
@@ -493,6 +494,17 @@ class _SettingPageState extends State<SettingPage> {
               ],
               onChanged: (value) => context.read<ThemeProvider>().setTimeoutSwitchLine(value),
             ),
+          ),
+          // 广告切片过滤全端同一行：整行点击/确认切换，开关不单独
+          // 占焦点；切换后对新播放生效。
+          _SettingRow(
+            icon: Icons.content_cut_outlined,
+            title: S.current.setAdSliceFilter,
+            subtitle: S.current.setAdSliceFilterSubtitle,
+            trailing: _SettingSwitch(value: AdSliceFilterUtil.enabled),
+            onTap: () {
+              setState(() => AdSliceFilterUtil.setEnabled(!AdSliceFilterUtil.enabled));
+            },
           ),
           // 双栏时远程配置在左栏滚动列表、右栏内嵌；单列保留此行 push。
           if (!twoPane)

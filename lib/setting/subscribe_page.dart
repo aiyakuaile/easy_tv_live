@@ -377,16 +377,38 @@ class _SubScribePageState extends State<SubScribePage> {
     return ((availableWidth + 16) ~/ 248).clamp(1, 2);
   }
 
+  /// 订阅管理列表展示顺序：直播与影视混排，按添加时间正序
+  /// （先添加的在前）。无添加时间的老数据按最旧处理、彼此保持
+  /// 原相对顺序（seq 兜底，Dart sort 不稳定也不能乱跳）。
+  /// 只影响本页展示：存储顺序、源 tab 顺序与激活逻辑都不动。
+  List<({SubScribeModel? live, PluginSubscription? vod})> get _sortedEntries {
+    final entries = <({SubScribeModel? live, PluginSubscription? vod, int addedMs, int seq})>[];
+    var seq = 0;
+    for (final model in _m3uList) {
+      final ms = DateTime.tryParse((model.time ?? '').replaceAll('/', '-'))?.millisecondsSinceEpoch ?? 0;
+      entries.add((live: model, vod: null, addedMs: ms, seq: seq++));
+    }
+    for (final sub in _vodSubscriptions) {
+      entries.add((live: null, vod: sub, addedMs: sub.addedAt, seq: seq++));
+    }
+    entries.sort((a, b) {
+      final byTime = a.addedMs.compareTo(b.addedMs);
+      return byTime != 0 ? byTime : a.seq.compareTo(b.seq);
+    });
+    return [for (final e in entries) (live: e.live, vod: e.vod)];
+  }
+
   /// 订阅条目列表：竖屏一行一条；横屏按可用宽度 1/2 列（多列时
   /// 等宽、同行等高，卡片紧凑排版）。遥控焦点按几何位置在列间
   /// 左右/上下移动，卡片内按钮即焦点落点，与单列时一致。
   Widget _buildSubscriptionList({required int columns, double rightPadding = 0}) {
-    final itemCount = _m3uList.length + _vodSubscriptions.length;
+    final entries = _sortedEntries;
+    final itemCount = entries.length;
     if (columns <= 1) {
       return ListView.separated(
         padding: widget.embedded ? EdgeInsets.only(right: rightPadding) : const EdgeInsets.fromLTRB(16, 16, 16, 16),
         controller: _scrollController,
-        itemBuilder: (context, index) => _buildSubscriptionItem(index, compact: false),
+        itemBuilder: (context, index) => _buildSubscriptionItem(entries[index], compact: false),
         separatorBuilder: (context, index) => const SizedBox(height: 16),
         itemCount: itemCount,
       );
@@ -403,7 +425,7 @@ class _SubScribePageState extends State<SubScribePage> {
                 if (column > 0) const SizedBox(width: 16),
                 Expanded(
                   child: row * columns + column < itemCount
-                      ? _buildSubscriptionItem(row * columns + column, compact: true)
+                      ? _buildSubscriptionItem(entries[row * columns + column], compact: true)
                       : const SizedBox.shrink(),
                 ),
               ],
@@ -416,17 +438,17 @@ class _SubScribePageState extends State<SubScribePage> {
     );
   }
 
-  Widget _buildSubscriptionItem(int index, {required bool compact}) {
-    if (index >= _m3uList.length) {
-      return _buildVodCard(_vodSubscriptions[index - _m3uList.length], compact: compact);
+  Widget _buildSubscriptionItem(({SubScribeModel? live, PluginSubscription? vod}) entry, {required bool compact}) {
+    if (entry.vod != null) {
+      return _buildVodCard(entry.vod!, compact: compact);
     }
-    final model = _m3uList[index];
+    final model = entry.live!;
     return FocusCard(
       model: model,
       compact: compact,
       active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
       onDelete: () async {
-        _m3uList.removeAt(index);
+        _m3uList.remove(model);
         await M3uUtil.saveLocalData(_m3uList);
         await SubscriptionAddUtil.reconcileActiveAfterDelete();
         await _getData();
@@ -457,10 +479,12 @@ class _SubScribePageState extends State<SubScribePage> {
     setState(() => _refreshingUrls.add(subscription.url));
     AppLoading.show(status: S.current.setRefreshingSubscription);
     try {
-      await PluginStore.refreshSubscription(subscription.url);
+      final skipped = await PluginStore.refreshSubscription(subscription.url);
       if (!mounted) return;
       await _getData();
-      AppToast.success(S.current.setSubscriptionRefreshed);
+      AppToast.success(
+        skipped > 0 ? '${S.current.setSubscriptionRefreshed}，${S.current.cmsSkippedSources(skipped)}' : S.current.setSubscriptionRefreshed,
+      );
     } catch (e) {
       LogUtil.v('影视订阅刷新失败: $e');
       if (!mounted) return;

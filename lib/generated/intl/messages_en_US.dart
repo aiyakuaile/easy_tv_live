@@ -56,6 +56,7 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m49(count) => "Up to ep. ${count}";
   static String m51(percent) => "Volume ${percent}%";
   static String m52(time) => "At ${time}";
+  static String m53(count) => "Skipped ${count} unsupported sources";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -145,6 +146,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "setAboutApp": MessageLookupByLibrary.simpleMessage("About"),
     "setAddLocal": MessageLookupByLibrary.simpleMessage("Add Local"),
     "setAddOnline": MessageLookupByLibrary.simpleMessage("Add Online"),
+    "setAdSliceFilter": MessageLookupByLibrary.simpleMessage("Ad Segment Filter"),
+    "setAdSliceFilterSubtitle": MessageLookupByLibrary.simpleMessage("Remove ad segments spliced into streams"),
     "setAdultHiddenTip": MessageLookupByLibrary.simpleMessage("Hidden while adult sources are off"),
     "setAppearance": MessageLookupByLibrary.simpleMessage("Appearance"),
     "setApplyConfigSuccess": MessageLookupByLibrary.simpleMessage("Applied"),
@@ -371,6 +374,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodSpecials": MessageLookupByLibrary.simpleMessage("Specials"),
     "vodSpeed": MessageLookupByLibrary.simpleMessage("Speed"),
     "vodSubscription": MessageLookupByLibrary.simpleMessage("VOD"),
+    "vodLatestUpdates": MessageLookupByLibrary.simpleMessage("Latest"),
+    "cmsSkippedSources": m53,
     "vodSwitchSource": MessageLookupByLibrary.simpleMessage("Sources"),
     "vodSynopsis": MessageLookupByLibrary.simpleMessage("About"),
     "vodTotalEpisodes": m48,

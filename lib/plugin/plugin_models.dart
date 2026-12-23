@@ -75,7 +75,19 @@ class PluginSourceInfo {
   /// meta 补齐会重读一次，避免解析器以默认 source 漏进源列表。
   final bool kindKnown;
 
+  /// 源引擎：plugin 插件源（默认，旧数据）/ cms 采集接口源。
+  /// 采集源的 [url] 是接口地址而非插件文件，由原生封装驱动，
+  /// 不下载插件、不读 meta，mature/kind 导入时即确认。
+  final String engine;
+
+  /// 采集源的站点根地址（详情页兜底用），插件源为空。
+  final String detailUrl;
+
+  /// 采集源清单声明的接口形态：json / xml（响应仍按内容自检）。
+  final String apiFormat;
+
   bool get isResolver => kind == 'resolver';
+  bool get isCms => engine == 'cms';
 
   const PluginSourceInfo({
     required this.id,
@@ -89,6 +101,9 @@ class PluginSourceInfo {
     this.kind = 'source',
     this.matches = const [],
     this.kindKnown = false,
+    this.engine = 'plugin',
+    this.detailUrl = '',
+    this.apiFormat = 'json',
   });
 
   PluginSourceInfo copyWith({
@@ -101,6 +116,9 @@ class PluginSourceInfo {
     String? kind,
     List<String>? matches,
     bool? kindKnown,
+    String? engine,
+    String? detailUrl,
+    String? apiFormat,
   }) => PluginSourceInfo(
     id: id,
     name: name ?? this.name,
@@ -113,6 +131,9 @@ class PluginSourceInfo {
     kind: kind ?? this.kind,
     matches: matches ?? this.matches,
     kindKnown: kindKnown ?? this.kindKnown,
+    engine: engine ?? this.engine,
+    detailUrl: detailUrl ?? this.detailUrl,
+    apiFormat: apiFormat ?? this.apiFormat,
   );
 
   Map<String, dynamic> toJson() => {
@@ -127,6 +148,9 @@ class PluginSourceInfo {
     'kind': kind,
     'matches': matches,
     'kindKnown': kindKnown,
+    'engine': engine,
+    'detailUrl': detailUrl,
+    'apiFormat': apiFormat,
   };
 
   factory PluginSourceInfo.fromJson(Map<String, dynamic> json) => PluginSourceInfo(
@@ -141,6 +165,9 @@ class PluginSourceInfo {
     kind: json['kind']?.toString() ?? 'source',
     matches: _stringList(json['matches']),
     kindKnown: json['kindKnown'] == true,
+    engine: json['engine']?.toString() ?? 'plugin',
+    detailUrl: json['detailUrl']?.toString() ?? '',
+    apiFormat: json['apiFormat']?.toString() ?? 'json',
   );
 }
 
