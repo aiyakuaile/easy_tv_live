@@ -43,6 +43,9 @@ class CmsSourceConfig {
   /// 启用开关/成人开关/收藏/历史靠它对齐。
   String get stableId => 'cms_${crypto_pkg.sha1.convert(utf8.encode(apiUrl.trim())).toString().substring(0, 16)}';
 
+  CmsSourceConfig withName(String name) =>
+      CmsSourceConfig(name: name, apiUrl: apiUrl, detailUrl: detailUrl, isAdult: isAdult, format: format);
+
   /// 站点根地址：优先清单给的 detail，否则取接口地址的 origin。
   String get siteRoot {
     if (detailUrl.trim().isNotEmpty) return detailUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -63,10 +66,23 @@ class CmsSubscriptionParse {
 }
 
 /// 地址本身就是单个采集接口（路径命中采集接口约定）。
+///
+/// 入口文件不止 `api.php` 一种：不少站点改名成 `xxxapi.php`
+/// （如 `xinlangapi.php/provide/vod`）。按路径段匹配——某段以
+/// `api.php` 结尾、紧跟 `provide/vod` 两段才算命中，普通链接里
+/// 偶然出现这些词不会误伤。
 bool isCmsApiUrl(String url) {
   final uri = Uri.tryParse(url.trim());
-  if (uri == null || !uri.hasScheme) return false;
-  return uri.path.toLowerCase().contains('api.php/provide/vod');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
+  final segments = uri.pathSegments.map((e) => e.toLowerCase()).toList();
+  final entryPattern = RegExp(r'^[a-z0-9_.-]*api\.php$');
+  for (var i = 0; i + 2 < segments.length; i++) {
+    if (!entryPattern.hasMatch(segments[i])) continue;
+    if (segments[i + 1] != 'provide') continue;
+    final vod = segments[i + 2];
+    if (vod == 'vod' || vod.startsWith('vod.')) return true;
+  }
+  return false;
 }
 
 /// 解析订阅清单内容。识别不了返回 null（调用方走其他订阅类型）；
@@ -108,7 +124,9 @@ CmsSubscriptionParse? parseCmsSubscription(String content, {required String base
   final map = decoded.cast<String, dynamic>();
   // 插件清单走原有协议，这里不接管。
   if (map['plugins'] is List) return null;
-  final name = (map['name'] ?? '').toString().trim();
+  // 清单名有的写 name、有的写 title，都认；都没有时上层用域名兜底，
+  // 不能写死通用名，否则添加多个订阅卡片全长一个样分不清。
+  final name = (map['name'] ?? map['title'] ?? '').toString().trim();
   if (map['sources'] is List) {
     final result = _parseSourceEntries(map['sources'] as List, resolve);
     return CmsSubscriptionParse(name: name, sources: result.sources, skipped: result.skipped);
@@ -126,12 +144,15 @@ CmsSubscriptionParse? parseCmsSubscription(String content, {required String base
 }
 
 /// 单个采集接口地址直接成订阅（单仓一源）。
+/// 没给名称时订阅名与源名都用站点域名：接口本身不返回站名，
+/// 写死通用名会让多个单源订阅在列表里全长一个样。
 CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
   final apiUrl = url.trim();
   final host = Uri.tryParse(apiUrl)?.host ?? '';
+  final effective = name.trim().isNotEmpty ? name.trim() : host;
   return CmsSubscriptionParse(
-    name: name,
-    sources: [CmsSourceConfig(name: name.isNotEmpty ? name : host, apiUrl: apiUrl)],
+    name: effective,
+    sources: [CmsSourceConfig(name: effective, apiUrl: apiUrl)],
   );
 }
 
@@ -173,7 +194,7 @@ CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
     );
     if (sources.length >= 100) break;
   }
-  return (sources: sources, skipped: skipped);
+  return (sources: _dedupeSourceNames(sources), skipped: skipped);
 }
 
 ({List<CmsSourceConfig> sources, int skipped}) _parseSiteEntries(List<dynamic> entries, String Function(String) resolve) {
@@ -210,12 +231,41 @@ CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
     );
     if (sources.length >= 100) break;
   }
-  return (sources: sources, skipped: skipped);
+  return (sources: _dedupeSourceNames(sources), skipped: skipped);
 }
 
 String _entryName(Map<String, dynamic> map, String apiUrl) {
-  final name = (map['name'] ?? map['title'] ?? '').toString().trim();
+  // 站点清单条目有的只有 key 没有 name；都没有才用域名。
+  final name = (map['name'] ?? map['title'] ?? map['key'] ?? '').toString().trim();
   return name.isNotEmpty ? name : (Uri.tryParse(apiUrl)?.host ?? apiUrl);
+}
+
+/// 同一清单里源名重复时加区分：优先补域名（能看出是哪个站），
+/// 域名也相同再加序号。源 tab/源设置靠名字区分，重名没法选。
+List<CmsSourceConfig> _dedupeSourceNames(List<CmsSourceConfig> sources) {
+  final counts = <String, int>{};
+  for (final source in sources) {
+    counts[source.name] = (counts[source.name] ?? 0) + 1;
+  }
+  if (counts.values.every((count) => count == 1)) return sources;
+  final used = <String>{};
+  return [
+    for (final source in sources)
+      () {
+        if (counts[source.name] == 1) {
+          used.add(source.name);
+          return source;
+        }
+        final host = Uri.tryParse(source.apiUrl)?.host ?? '';
+        var candidate = host.isNotEmpty && host != source.name ? '${source.name} · $host' : source.name;
+        var suffix = 2;
+        final base = candidate;
+        while (!used.add(candidate)) {
+          candidate = '$base ${suffix++}';
+        }
+        return candidate == source.name ? source : source.withName(candidate);
+      }(),
+  ];
 }
 
 bool _isHttpUrl(String url) {

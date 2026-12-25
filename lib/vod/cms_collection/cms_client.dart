@@ -7,6 +7,7 @@
 /// 插件协议本身一行不改，两种源在会话层汇合。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -14,6 +15,7 @@ import 'package:dio/dio.dart';
 import '../../generated/l10n.dart';
 import '../../plugin/plugin_host.dart' show PluginCallException;
 import '../../plugin/plugin_models.dart';
+import '../../util/github_proxy.dart';
 import '../../util/http_error.dart';
 import '../../util/log_util.dart';
 import 'cms_collection.dart';
@@ -28,6 +30,18 @@ class CmsCollectionClient {
 
   CmsCollectionClient(this.config);
 
+  /// 本次运行内已确认直连不通、改走代理的采集接口 host。
+  /// 首页多栏目并行发多个同 host 请求时，避免每个都先等一遍
+  /// 直连连接超时再逐个切代理；记住后后续请求直接走代理。
+  /// 代理也失败时清除记忆，下次请求重新直连试。
+  /// 跨 client 实例共享（同一 host 可能被多个订阅引用）。
+  static final Set<String> _proxyHosts = {};
+
+  /// 同 host 首批并发请求的直连探活门控：第一个请求负责探活，
+  /// 其余等它的判定结果（true=直连可达，false=已切代理），
+  /// 不再各自等一遍直连超时。
+  static final Map<String, Completer<bool>> _directProbes = {};
+
   static const _userAgent = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Safari/537.36';
 
   Map<String, String> get _siteHeaders => {
@@ -37,17 +51,97 @@ class CmsCollectionClient {
     if (config.siteRoot.isNotEmpty) 'Referer': '${config.siteRoot}/',
   };
 
-  /// 首页：最新更新一栏。
-  Future<List<VodSection>> homeSections() async {
-    final page = await _fetch({'ac': 'videolist', 'pg': '1'});
-    final items = page.videos.map(_itemOf).toList();
-    if (items.isEmpty) return const [];
-    return [VodSection(id: 'latest', title: S.current.vodLatestUpdates, items: items)];
+  /// 分类表缓存：分类基本不变，首页拼栏目与分类页共用一份，
+  /// 不重复拉 ac=list。失败不缓存，下次重试。
+  Future<List<VodCategory>>? _categoriesFuture;
+
+  /// 首页请求去重：切源/重建并发触发时共用同一次拉取。
+  Future<List<VodSection>>? _homeFuture;
+
+  /// 首页多栏目：最新更新 + 代表性分类各一栏横滑行，
+  /// 栏目名即分类名。
+  /// 全部并行拉取，单栏失败只丢该栏；全失败才抛错走错误页。
+  Future<List<VodSection>> homeSections() {
+    return _homeFuture ??= _loadHomeSections().whenComplete(() => _homeFuture = null);
+  }
+
+  Future<List<VodSection>> _loadHomeSections() async {
+    // 最新更新与分类表并行；分类表失败只影响分类栏目，
+    // 最新更新照常出（反之亦然），不互相拖垮。
+    final latestFuture = _fetch({'ac': 'videolist', 'pg': '1'});
+    final categoriesFuture = categories().then<List<VodCategory>?>((e) => e, onError: (_) => null);
+    Object? latestError;
+    final latestItems = await latestFuture.then(
+      (page) => page.videos.map(_itemOf).toList(),
+      onError: (Object e) {
+        latestError = e;
+        return <VodItem>[];
+      },
+    );
+    final picked = _pickHomeCategories(await categoriesFuture ?? const []);
+    final categorySections = await Future.wait([
+      for (final category in picked)
+        _fetch({'ac': 'videolist', 't': category.id, 'pg': '1'}).then<VodSection?>(
+          (page) => VodSection(id: 'cat-${category.id}', title: category.label, items: page.videos.map(_itemOf).toList()),
+          onError: (_) => null,
+        ),
+    ]);
+    final sections = <VodSection>[
+      if (latestItems.isNotEmpty) VodSection(id: 'latest', title: S.current.vodLatestUpdates, items: latestItems),
+      for (final section in categorySections)
+        if (section != null && section.items.isNotEmpty) section,
+    ];
+    if (sections.isEmpty && latestError != null) throw latestError!;
+    return sections;
+  }
+
+  /// 从叶子分类里挑代表性栏目：按 电影/电视剧/综艺/动漫/
+  /// 纪录片 的关键词组各取第一个命中的，再按原顺序补足到
+  /// 6 栏。成人向分类不进首页（源级成人开关管的是整源，
+  /// 首页栏目不主动推这类内容）。
+  List<VodCategory> _pickHomeCategories(List<VodCategory> categories) {
+    const blocked = ['福利', '伦理', '成人', '写真', '美女', '激情', '情色', '午夜', '18禁', '三级'];
+    final pool = [
+      for (final c in categories)
+        if (!blocked.any(c.label.contains)) c,
+    ];
+    const groups = [
+      ['电影', '动作片', '喜剧片', '爱情片', '科幻片', '剧情片'],
+      ['电视剧', '连续剧', '国产剧', '港台剧', '日韩剧', '欧美剧', '海外剧'],
+      ['综艺'],
+      ['动漫', '动画'],
+      ['纪录片', '记录片'],
+      ['短剧'],
+    ];
+    final picked = <VodCategory>[];
+    final used = <String>{};
+    for (final keywords in groups) {
+      for (final category in pool) {
+        if (used.contains(category.id)) continue;
+        if (keywords.any(category.label.contains)) {
+          picked.add(category);
+          used.add(category.id);
+          break;
+        }
+      }
+    }
+    for (final category in pool) {
+      if (picked.length >= 6) break;
+      if (used.add(category.id)) picked.add(category);
+    }
+    return picked.take(6).toList();
   }
 
   /// 分类：ac=list 的分类表；个别接口分类表为空时，
   /// 从最新列表的条目类型里兜底拼（有 id 才拼，不猜）。
-  Future<List<VodCategory>> categories() async {
+  Future<List<VodCategory>> categories() {
+    return _categoriesFuture ??= _loadCategories().catchError((Object e) {
+      _categoriesFuture = null;
+      throw e;
+    });
+  }
+
+  Future<List<VodCategory>> _loadCategories() async {
     final page = await _fetch({'ac': 'list'});
     if (page.categories.isNotEmpty) {
       // 父分类只挂直接归属的少量条目、子分类内容不聚合，
@@ -232,7 +326,70 @@ class CmsCollectionClient {
     return page;
   }
 
-  Future<String> _fetchText(String url, {bool isRetry = false, bool triedAlternateScheme = false}) async {
+  /// 请求入口：采集接口先按 host 路由记忆决定直连还是代理。
+  /// - 已记住该 host 直连不通：直接走代理，不再等直连超时；
+  /// - 同 host 已有请求在探活：等它的判定，不各自等超时；
+  /// - 否则本请求探活：直连连接失败切代理时记住 host 并放行
+  ///   等待者走代理，收到响应（直连可达）时放行等待者直连。
+  /// 无代理候选（关/非中文/域名未注入）时不做任何门控，原样直连。
+  Future<String> _fetchText(String url) async {
+    if (!isCmsApiUrl(url)) return _fetchTextAttempt(url);
+    final host = Uri.tryParse(url)?.host ?? '';
+    final candidate = host.isEmpty ? null : GithubProxy.proxyCandidateFor(url);
+    if (candidate == null) return _fetchTextAttempt(url);
+    if (_proxyHosts.contains(host)) {
+      return _fetchViaRememberedProxy(url, candidate, host);
+    }
+    final pending = _directProbes[host];
+    if (pending != null) {
+      final directOk = await pending.future;
+      if (!directOk && _proxyHosts.contains(host)) {
+        final remembered = GithubProxy.proxyCandidateFor(url);
+        if (remembered != null) return _fetchViaRememberedProxy(url, remembered, host);
+      }
+      return _fetchTextAttempt(url);
+    }
+    final probe = Completer<bool>();
+    _directProbes[host] = probe;
+    void settle(bool directOk) {
+      if (!probe.isCompleted) probe.complete(directOk);
+    }
+
+    try {
+      return await _fetchTextAttempt(url, onProxySwitch: () => settle(false), onDirectReachable: () => settle(true));
+    } finally {
+      // 非连接类失败（接收超时、状态码等）不证明直连不通，
+      // 等待者按直连放行，各自走原有重试逻辑。
+      settle(true);
+      if (identical(_directProbes[host], probe)) _directProbes.remove(host);
+    }
+  }
+
+  /// 已记住走代理的 host：直接经代理请求；代理也失败则清除
+  /// 记忆，下次请求重新直连试（本次抛代理的分类错误）。
+  Future<String> _fetchViaRememberedProxy(String url, ProxyCandidate candidate, String host) async {
+    try {
+      final text = await _fetchTextAttempt(candidate.url, triedProxy: true, extraHeaders: candidate.headers);
+      // 并发请求里先失败的可能已清掉记忆，本次成功说明代理可用，回填。
+      _proxyHosts.add(host);
+      return text;
+    } catch (_) {
+      if (_proxyHosts.remove(host)) {
+        LogUtil.v('采集接口代理失败清除路由记忆 ${config.name} $host，下次重新直连');
+      }
+      rethrow;
+    }
+  }
+
+  Future<String> _fetchTextAttempt(
+    String url, {
+    bool isRetry = false,
+    bool triedAlternateScheme = false,
+    bool triedProxy = false,
+    Map<String, String> extraHeaders = const {},
+    void Function()? onProxySwitch,
+    void Function()? onDirectReachable,
+  }) async {
     try {
       final response = await _dio.get<List<int>>(
         url,
@@ -241,10 +398,13 @@ class CmsCollectionClient {
           connectTimeout: const Duration(seconds: 10),
           sendTimeout: const Duration(seconds: 15),
           receiveTimeout: const Duration(seconds: 20),
-          headers: _siteHeaders,
+          headers: {..._siteHeaders, ...extraHeaders},
           validateStatus: (_) => true,
         ),
       );
+      // 直连收到响应即证明 host 可达，放行同 host 等待者直连，
+      // 不必等本请求把响应体处理完。
+      if (!triedProxy) onDirectReachable?.call();
       final status = response.statusCode ?? 0;
       if (status < 200 || status >= 300) {
         throw PluginCallException(
@@ -260,6 +420,36 @@ class CmsCollectionClient {
     } on PluginCallException {
       rethrow;
     } on DioException catch (e) {
+      // 非连接类失败（接收超时、证书等）说明连接已建立，
+      // 放行同 host 等待者直连，不让它们陪等重试。
+      if (!triedProxy && e.type != DioExceptionType.connectionError && e.type != DioExceptionType.connectionTimeout) {
+        onDirectReachable?.call();
+      }
+      // 采集接口直连连接超时/连接失败：数据代理自动+中文时经自建
+      // 代理重试一次（Worker 只放行采集接口路径）；代理也失败抛
+      // 原始直连错误，不让代理错误掩盖源站问题。直连成功不走代理。
+      if (!triedProxy && isCmsApiUrl(url) && (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout)) {
+        final candidate = GithubProxy.proxyCandidateFor(url);
+        if (candidate != null) {
+          // 记住该 host 本次运行改走代理，后续请求不再先等直连
+          // 超时；切换日志只在首次记住时打一次，并发等待者随之
+          // 直接走代理，不逐个打印。
+          final host = Uri.tryParse(url)?.host ?? '';
+          if (host.isNotEmpty && _proxyHosts.add(host)) {
+            LogUtil.v('采集接口直连失败经代理重试 ${config.name}: ${e.type} ${e.error}');
+          }
+          onProxySwitch?.call();
+          try {
+            return await _fetchTextAttempt(candidate.url, triedProxy: true, extraHeaders: candidate.headers);
+          } catch (_) {
+            // 代理也失败：清除记忆，下次请求重新直连试。
+            _proxyHosts.remove(host);
+            final classified = dioErrorClassification(e);
+            LogUtil.v('采集接口代理重试也失败 ${config.name}: ${e.type} ${e.error}');
+            throw PluginCallException(classified.code, classified.message);
+          }
+        }
+      }
       // 清单里不少源写的是 http 明文地址，国内直连常被中间设备重置，
       // 同站 https 往往可达（非凡/量子实测如此）；反之 https 证书或
       // 防护拦截时 http 也可能通。连接类失败换协议再试一次。
@@ -272,13 +462,29 @@ class CmsCollectionClient {
               e.type == DioExceptionType.connectionTimeout)) {
         final alternate = uri.replace(scheme: uri.scheme == 'http' ? 'https' : 'http').toString();
         LogUtil.v('采集接口换协议重试 ${config.name}: ${uri.scheme} -> ${uri.scheme == 'http' ? 'https' : 'http'} (${e.type} ${e.error})');
-        return _fetchText(alternate, isRetry: isRetry, triedAlternateScheme: true);
+        return _fetchTextAttempt(
+          alternate,
+          isRetry: isRetry,
+          triedAlternateScheme: true,
+          triedProxy: triedProxy,
+          extraHeaders: extraHeaders,
+          onProxySwitch: onProxySwitch,
+          onDirectReachable: onDirectReachable,
+        );
       }
       // 采集站多走 CDN 分块传输，偶发连接中断/超时，网络类失败重试一次；
       // 服务端明确答复（有状态码）不重试。
       if (!isRetry && e.response?.statusCode == null) {
         LogUtil.v('采集接口请求失败重试 ${config.name}: ${e.type} ${e.error}');
-        return _fetchText(url, isRetry: true, triedAlternateScheme: triedAlternateScheme);
+        return _fetchTextAttempt(
+          url,
+          isRetry: true,
+          triedAlternateScheme: triedAlternateScheme,
+          triedProxy: triedProxy,
+          extraHeaders: extraHeaders,
+          onProxySwitch: onProxySwitch,
+          onDirectReachable: onDirectReachable,
+        );
       }
       final classified = dioErrorClassification(e);
       LogUtil.v('采集接口请求失败 ${config.name}: ${e.type} ${e.response?.statusCode} ${e.error}');

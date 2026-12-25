@@ -436,6 +436,7 @@ class VodSection {
   final String id;
   final String title;
   final List<VodItem> items;
+
   const VodSection({required this.id, required this.title, required this.items});
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,6 +63,11 @@ class PluginStore {
   /// 把全部失败源重新下载一遍，看起来像每个源都在发请求；
   /// 记下后本次运行不再重试，重启应用或点刷新（独立路径）才再试。
   static final Set<String> _metaAttemptedThisSession = {};
+
+  /// 进行中的 meta 补齐（key 为订阅地址，空串表示全部订阅）。
+  /// 添加订阅后补齐在后台跑，用户马上进影视首页/源设置时共用
+  /// 同一个 Future 等结果，不把每个源再请求一遍。
+  static final Map<String, Future<void>> _metaInFlight = {};
 
   static ActiveSubscriptionState get activeState => ActiveSubscriptionState.fromStored(
     SpUtil.getString(_activeTypeKey, defValue: 'live'),
@@ -248,89 +254,144 @@ class PluginStore {
 
   /// 补齐源的 mature 标记：未确认的源下载插件读 meta 并缓存文件。
   /// 旧订阅添加时没读 meta，成人源会以 mature=false 漏出，靠这里修正。
-  /// 多个源最多 4 并发下载：串行时每个源网络失败都要等一轮超时，
-  /// 添加订阅的 loading 会被拖很久，看起来像卡死不消失。
+  /// 这一步要逐个下载清单内每个插件，源多/网络差时很慢，所以添加
+  /// 订阅时只在后台跑、不阻塞添加返回（见 [_ensureSourceMetaInBackground]）；
+  /// 真正需要确认结果的影视首页/源设置才 await，且与后台共用同一个
+  /// 进行中 Future，不重复请求。最多 8 并发下载。
   /// [subscriptionUrl] 给定时只补这一条订阅，不顺带下载其它订阅的源：
   /// 点某条订阅的源设置，不该触发全部订阅的插件下载。
-  static Future<void> ensureSourceMeta({String? subscriptionUrl}) async {
-    final subscriptions = loadSubscriptions();
-    var changed = false;
-    final next = <PluginSubscription>[];
-    for (final subscription in subscriptions) {
-      if (subscriptionUrl != null && subscription.url != subscriptionUrl) {
-        next.add(subscription);
-        continue;
+  /// 是否还有源信息待补齐（与 [_ensureSourceMetaImpl] 同一判定）：
+  /// 界面在 await 补齐前先问一句，有待补齐就给用户可见提示，
+  /// 别让点击/进首页看起来没反应。已确认源、采集源、本次运行
+  /// 已失败过的源都不算待补齐，补齐会零请求直接返回。
+  static bool hasPendingSourceMeta({String? subscriptionUrl}) {
+    for (final subscription in loadSubscriptions()) {
+      if (subscriptionUrl != null && subscription.url != subscriptionUrl) continue;
+      for (final source in subscription.sources) {
+        if (source.isCms ||
+            (source.matureKnown && source.kindKnown) ||
+            _metaAttemptedThisSession.contains('${subscription.url}|${source.id}|${source.url}')) {
+          continue;
+        }
+        return true;
       }
-      final sources = List<PluginSourceInfo?>.filled(subscription.sources.length, null);
-      final pending = <int>[];
-      for (var i = 0; i < subscription.sources.length; i++) {
-        final source = subscription.sources[i];
+    }
+    return false;
+  }
+
+  static Future<void> ensureSourceMeta({String? subscriptionUrl}) {
+    final key = subscriptionUrl ?? '';
+    final running = _metaInFlight[key];
+    if (running != null) return running;
+    late final Future<void> task;
+    task = _ensureSourceMetaImpl(subscriptionUrl: subscriptionUrl).whenComplete(() {
+      if (identical(_metaInFlight[key], task)) _metaInFlight.remove(key);
+    });
+    _metaInFlight[key] = task;
+    return task;
+  }
+
+  static Future<void> _ensureSourceMetaImpl({String? subscriptionUrl}) async {
+    final subscriptions = loadSubscriptions();
+    for (final subscription in subscriptions) {
+      if (subscriptionUrl != null && subscription.url != subscriptionUrl) continue;
+      final pending = <PluginSourceInfo>[];
+      for (final source in subscription.sources) {
         // 已确认源零请求；本次运行已失败过的源也不再重试。
         // kind 未确认的旧数据也要补读一次 meta（有本地缓存时不发请求），
         // 否则解析器会以默认 source 漏进源列表。
         if (source.isCms ||
             (source.matureKnown && source.kindKnown) ||
             _metaAttemptedThisSession.contains('${subscription.url}|${source.id}|${source.url}')) {
-          sources[i] = source;
-        } else {
-          pending.add(i);
+          continue;
         }
+        pending.add(source);
       }
-      for (var start = 0; start < pending.length; start += 4) {
-        final batch = pending.skip(start).take(4);
+      for (var start = 0; start < pending.length; start += 8) {
+        final batch = pending.skip(start).take(8);
+        final confirmed = <PluginSourceInfo>[];
         await Future.wait([
-          for (final i in batch)
+          for (final source in batch)
             () async {
-              final source = subscription.sources[i];
               try {
                 final content = source.localPath.isNotEmpty && await File(source.localPath).exists()
                     ? await File(source.localPath).readAsString()
-                    : await _downloadText(source.url);
+                    : await _downloadTextWithRetry(source.url);
                 final meta = PluginRuntime.readMeta(content);
                 final localPath = source.localPath.isNotEmpty ? source.localPath : await _cachePluginFile(meta.id, content);
-                sources[i] = source.copyWith(
-                  localPath: localPath,
-                  mature: meta.mature,
-                  matureKnown: true,
-                  kind: meta.kind,
-                  matches: meta.matches,
-                  kindKnown: true,
-                  name: meta.name,
-                  // 保留订阅清单给的版本号：刷新时靠它判断源是否变化，
-                  // 被 meta 版本覆盖后两者对不上，全部源会被误判为已更新
-                  // 而重置未确认、重新下载。
-                  version: source.version.isNotEmpty ? source.version : meta.version,
+                confirmed.add(
+                  source.copyWith(
+                    localPath: localPath,
+                    mature: meta.mature,
+                    matureKnown: true,
+                    kind: meta.kind,
+                    matches: meta.matches,
+                    kindKnown: true,
+                    name: meta.name,
+                    // 保留订阅清单给的版本号：刷新时靠它判断源是否变化，
+                    // 被 meta 版本覆盖后两者对不上，全部源会被误判为已更新
+                    // 而重置未确认、重新下载。
+                    version: source.version.isNotEmpty ? source.version : meta.version,
+                  ),
                 );
-                changed = true;
               } catch (e) {
                 LogUtil.v('影视源 meta 读取失败 ${source.id}: $e');
                 _metaAttemptedThisSession.add('${subscription.url}|${source.id}|${source.url}');
-                sources[i] = source;
               }
             }(),
         ]);
+        // 每批确认完就合并落盘：后台补齐期间用户可能删订阅/改开关，
+        // 合并时以最新存储为准，只回填仍存在的源的 meta 字段，
+        // 不把已删订阅写回来，也不覆盖期间的其它修改。
+        if (confirmed.isNotEmpty) await _mergeConfirmedMeta(subscription.url, confirmed);
       }
-      next.add(
-        PluginSubscription(
-          url: subscription.url,
-          name: subscription.name,
-          addedAt: subscription.addedAt,
-          updatedAt: subscription.updatedAt,
-          sources: [for (final source in sources) source!],
-        ),
-      );
     }
-    if (changed) await saveSubscriptions(next);
   }
 
-  /// meta 补齐是尽力而为：订阅本身已保存成功，补齐失败不能让添加
-  /// 整体报错或 loading 卡住，未确认源后续打开源设置时还会再补。
-  static Future<void> _ensureSourceMetaBestEffort({String? subscriptionUrl}) async {
-    try {
-      await ensureSourceMeta(subscriptionUrl: subscriptionUrl);
-    } catch (e) {
-      LogUtil.v('影视源 meta 补齐失败: $e');
-    }
+  /// 把已确认的源 meta 合并进最新存储并通知界面刷新源列表。
+  static Future<void> _mergeConfirmedMeta(String subscriptionUrl, List<PluginSourceInfo> confirmed) async {
+    final byKey = {for (final source in confirmed) '${source.id}|${source.url}': source};
+    var changed = false;
+    final next = loadSubscriptions().map((subscription) {
+      if (subscription.url != subscriptionUrl) return subscription;
+      final sources = subscription.sources.map((source) {
+        final meta = byKey['${source.id}|${source.url}'];
+        if (meta == null) return source;
+        changed = true;
+        return source.copyWith(
+          localPath: meta.localPath,
+          mature: meta.mature,
+          matureKnown: true,
+          kind: meta.kind,
+          matches: meta.matches,
+          kindKnown: true,
+          name: meta.name,
+          version: source.version.isNotEmpty ? source.version : meta.version,
+        );
+      }).toList();
+      return PluginSubscription(
+        url: subscription.url,
+        name: subscription.name,
+        addedAt: subscription.addedAt,
+        updatedAt: subscription.updatedAt,
+        sources: _dedupeSourceNames(sources),
+      );
+    }).toList();
+    if (!changed) return;
+    await saveSubscriptions(next);
+    activeNotifier.value++;
+  }
+
+  /// 添加订阅后后台补齐 meta：订阅清单下载完即添加成功，逐源下载
+  /// 插件读成人/kind 标记不是添加的必要条件（未确认源在成人开关
+  /// 关闭时本就隐藏，不会漏出），不该让添加 loading 等全部源请求完。
+  /// 补齐失败也不影响添加结果，未确认源进影视首页/源设置时还会再补。
+  static void _ensureSourceMetaInBackground(String subscriptionUrl) {
+    unawaited(
+      ensureSourceMeta(subscriptionUrl: subscriptionUrl).catchError((Object e) {
+        LogUtil.v('影视源 meta 后台补齐失败: $e');
+      }),
+    );
   }
 
   /// 自动识别订阅类型：插件列表 JSON、单个插件 JS、采集源清单
@@ -381,7 +442,7 @@ class PluginStore {
     }
     final parsed = await _parseSubscription(trimmed, content);
     await saveSubscriptions(loadSubscriptions()..add(parsed.subscription));
-    await _ensureSourceMetaBestEffort(subscriptionUrl: trimmed);
+    _ensureSourceMetaInBackground(trimmed);
     return parsed.skipped;
   }
 
@@ -415,7 +476,7 @@ class PluginStore {
     final subscription = (await _parseSubscription(trimmed, content)).subscription;
     existing.add(subscription);
     await saveSubscriptions(existing);
-    await _ensureSourceMetaBestEffort(subscriptionUrl: trimmed);
+    _ensureSourceMetaInBackground(trimmed);
     return loadSubscriptions().firstWhere((e) => e.url == trimmed, orElse: () => subscription);
   }
 
@@ -465,6 +526,57 @@ class PluginStore {
     return tl == null || tl.isEmpty ? null : tl;
   }
 
+  /// 订阅显示名：tl 优先，其次清单声明的 name/title，
+  /// 都没有用地址推导（域名；GitHub raw/gist 地址域名全一样，
+  /// 用仓库名/作者名区分）。绝不写死通用名——添加多个订阅时
+  /// 卡片不显示链接，名字一样就完全分不清哪个是哪个。
+  static String _subscriptionName(String url, String? manifestName) {
+    final tl = _tlOf(url);
+    if (tl != null) return tl;
+    final declared = manifestName?.trim() ?? '';
+    if (declared.isNotEmpty) return declared;
+    final uri = Uri.tryParse(url.trim());
+    if (uri != null && uri.host.isNotEmpty) {
+      final segments = uri.pathSegments.where((e) => e.isNotEmpty).toList();
+      if ((uri.host == 'raw.githubusercontent.com' || uri.host == 'github.com') && segments.length >= 2) {
+        return segments[1];
+      }
+      if (uri.host == 'gist.githubusercontent.com' && segments.isNotEmpty) {
+        return segments.first;
+      }
+      return uri.host;
+    }
+    return S.current.vodSubscription;
+  }
+
+  /// 同一订阅里源名重复时加区分：优先补域名，域名也相同再加序号。
+  /// 源 tab/源设置靠名字区分，重名没法选。
+  static List<PluginSourceInfo> _dedupeSourceNames(List<PluginSourceInfo> sources) {
+    final counts = <String, int>{};
+    for (final source in sources) {
+      counts[source.name] = (counts[source.name] ?? 0) + 1;
+    }
+    if (counts.values.every((count) => count == 1)) return sources;
+    final used = <String>{};
+    return [
+      for (final source in sources)
+        () {
+          if (counts[source.name] == 1) {
+            used.add(source.name);
+            return source;
+          }
+          final host = Uri.tryParse(source.url)?.host ?? '';
+          var candidate = host.isNotEmpty && host != source.name ? '${source.name} · $host' : source.name;
+          var suffix = 2;
+          final base = candidate;
+          while (!used.add(candidate)) {
+            candidate = '$base ${suffix++}';
+          }
+          return candidate == source.name ? source : source.copyWith(name: candidate);
+        }(),
+    ];
+  }
+
   /// 删除一条影视订阅：所有订阅都可删（含使用中）。删使用中后的
   /// 激活回落由调用方 SubscriptionAddUtil.reconcileActiveAfterDelete
   /// 统一处理（同类优先），这里不擅自切直播。
@@ -485,10 +597,13 @@ class PluginStore {
     if (index < 0) return 0;
     final old = subscriptions[index];
     // 单个采集接口订阅没有清单可拉，刷新只更新时间、源配置原样保留。
+    // 老版本添加时写死的通用名（影视订阅/VOD）借刷新换成域名，
+    // 用户自己改过 tl 的名字不动。
     if (isCmsApiUrl(url) && old.sources.every((e) => e.isCms)) {
+      final generic = old.name.trim().isEmpty || old.name == S.current.vodSubscription || old.name == '影视订阅' || old.name == 'VOD';
       subscriptions[index] = PluginSubscription(
         url: url,
-        name: old.name,
+        name: generic ? _subscriptionName(url, null) : old.name,
         addedAt: old.addedAt,
         updatedAt: DateTime.now().millisecondsSinceEpoch,
         sources: old.sources,
@@ -505,7 +620,7 @@ class PluginStore {
       name: parsed.name,
       addedAt: old.addedAt,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
-      sources: sources,
+      sources: _dedupeSourceNames(sources),
     );
     await saveSubscriptions(subscriptions);
     // 刷新的是当前激活订阅时通知首页重建（key 带代次，会话一并换新）；
@@ -639,10 +754,13 @@ class PluginStore {
       // 版本变化、换了地址、或列表没给版本号（无从判断是否更新）的源
       // 视为待更新：清缓存并标未确认，由刷新流程重新下载回填。
       final unchanged = old != null && version.isNotEmpty && old.version == version && old.url == resolvedUrl;
+      final declaredName = (map['name'] ?? map['title'])?.toString().trim() ?? '';
       sources.add(
         PluginSourceInfo(
           id: id,
-          name: map['name']?.toString() ?? id,
+          // 清单没给源名（或给空串）时用 id、再不行用插件地址域名，
+          // 不能留空名；meta 补齐后会换成插件声明的名字。
+          name: declaredName.isNotEmpty ? declaredName : (id.isNotEmpty ? id : (Uri.tryParse(resolvedUrl)?.host ?? resolvedUrl)),
           version: version,
           url: resolvedUrl,
           description: map['description']?.toString() ?? '',
@@ -666,9 +784,9 @@ class PluginStore {
       skipped: 0,
       subscription: PluginSubscription(
         url: url,
-        name: _tlOf(url) ?? decoded['name']?.toString() ?? S.current.vodSubscription,
+        name: _subscriptionName(url, (decoded['name'] ?? decoded['title'])?.toString()),
         addedAt: DateTime.now().millisecondsSinceEpoch,
-        sources: sources,
+        sources: _dedupeSourceNames(sources),
       ),
     );
   }
@@ -678,9 +796,9 @@ class PluginStore {
   static PluginSubscription _subscriptionFromCms(String url, CmsSubscriptionParse cms) {
     return PluginSubscription(
       url: url,
-      name: _tlOf(url) ?? (cms.name.isNotEmpty ? cms.name : S.current.vodSubscription),
+      name: _subscriptionName(url, cms.name),
       addedAt: DateTime.now().millisecondsSinceEpoch,
-      sources: [
+      sources: _dedupeSourceNames([
         for (final source in cms.sources)
           PluginSourceInfo(
             id: source.stableId,
@@ -695,7 +813,7 @@ class PluginStore {
             detailUrl: source.detailUrl,
             apiFormat: source.format == CmsApiFormat.xml ? 'xml' : 'json',
           ),
-      ],
+      ]),
     );
   }
 
@@ -744,7 +862,7 @@ class PluginStore {
         name: subscription.name,
         addedAt: subscription.addedAt,
         updatedAt: subscription.updatedAt,
-        sources: sources,
+        sources: _dedupeSourceNames(sources),
       );
     }).toList();
     if (changed) await saveSubscriptions(next);
@@ -775,8 +893,19 @@ class PluginStore {
   }
 
   /// 下载 manifest / 插件 JS。GitHub 地址按数据代理设置走一条线路
-  /// （默认关闭直连，用户手动选了代理才走代理，复用 HttpUtil + GithubProxy），
+  /// （数据代理自动+中文时走自建代理、失败回退直连，复用 HttpUtil + GithubProxy），
   /// 非 GitHub 地址直连不受影响；两种都做内容形态校验。
+  /// meta 补齐专用下载：并发拉清单内全部插件时偶发连接被拒/503，
+  /// 失败立刻放弃会让源整轮未确认被隐藏；隔 1 秒重试一次再放弃。
+  static Future<String> _downloadTextWithRetry(String url) async {
+    try {
+      return await _downloadText(url);
+    } catch (_) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      return _downloadText(url);
+    }
+  }
+
   static Future<String> _downloadText(String url) => _download(url, validator: isValidPluginContent);
 
   /// 下载订阅清单原文（插件列表/采集源清单形态各异，只做大小上限，

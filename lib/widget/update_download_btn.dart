@@ -75,6 +75,8 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
           onSelect: () {
             if (Platform.isAndroid) {
               context.read<DownloadProvider>().downloadApk(widget.apkUrl);
+            } else if (Platform.isWindows) {
+              context.read<DownloadProvider>().downloadWindowsSetup(widget.apkUrl);
             } else {
               Navigator.of(context).pop(true);
             }
@@ -97,6 +99,8 @@ class _UpdateDownloadBtnState extends State<UpdateDownloadBtn> {
             onPressed: () {
               if (Platform.isAndroid) {
                 context.read<DownloadProvider>().downloadApk(widget.apkUrl);
+              } else if (Platform.isWindows) {
+                context.read<DownloadProvider>().downloadWindowsSetup(widget.apkUrl);
               } else {
                 Navigator.of(context).pop(true);
               }

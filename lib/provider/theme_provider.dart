@@ -9,6 +9,9 @@ import '../util/github_proxy.dart';
 
 class ThemeProvider extends ChangeNotifier {
   String _fontFamily = 'system';
+
+  /// 当前字体显示名（字体清单里的 font_name），设置页字体行尾展示用。
+  String _fontDisplayName = '';
   double _textScaleFactor = 1.0;
   String _fontUrl = '';
   bool _useLightVersionCheck = true;
@@ -23,10 +26,10 @@ class ThemeProvider extends ChangeNotifier {
   bool get useAutoUpdate => _useAutoUpdate;
   bool get useLightVersionCheck => _useLightVersionCheck;
 
-  /// 数据代理模式（关闭直连/手动选线）。
+  /// 数据代理模式（关/自动，默认自动）。
   DataProxyMode get dataProxyMode => GithubProxy.mode;
-  ProxyRoute get dataProxyManualRoute => GithubProxy.manualRoute;
   String get fontFamily => _fontFamily;
+  String get fontDisplayName => _fontDisplayName;
   double get textScaleFactor => _textScaleFactor;
   String get fontUrl => _fontUrl;
   int get prePlaySerialNum => _prePlaySerialNum;
@@ -40,6 +43,7 @@ class ThemeProvider extends ChangeNotifier {
     _useAutoUpdate = SpUtil.getBool('autoUpdate', defValue: false)!;
     _useLightVersionCheck = SpUtil.getBool('lightVersionCheck', defValue: true)!;
     _fontFamily = SpUtil.getString('appFontFamily', defValue: 'system')!;
+    _fontDisplayName = SpUtil.getString('appFontDisplayName', defValue: '')!;
     _fontUrl = SpUtil.getString('appFontUrl', defValue: '')!;
     _textScaleFactor = SpUtil.getDouble('fontScale', defValue: 1.0)!;
     _prePlaySerialNum = SpUtil.getInt('prePlaySerialNum', defValue: 1)!;
@@ -62,11 +66,22 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setFontFamily(String fontFamilyName, [String fontFullUrl = '']) {
+  void setFontFamily(String fontFamilyName, [String fontFullUrl = '', String fontDisplayName = '']) {
     SpUtil.putString('appFontFamily', fontFamilyName);
     SpUtil.putString('appFontUrl', fontFullUrl);
+    SpUtil.putString('appFontDisplayName', fontDisplayName);
     _fontFamily = fontFamilyName;
     _fontUrl = fontFullUrl;
+    _fontDisplayName = fontDisplayName;
+    notifyListeners();
+  }
+
+  /// 字体清单加载后补齐当前字体的显示名（老用户没存过显示名时），
+  /// 只补名不换字体；已有同名不重复通知。
+  void syncFontDisplayName(String fontKey, String fontDisplayName) {
+    if (fontKey != _fontFamily || fontDisplayName.isEmpty || fontDisplayName == _fontDisplayName) return;
+    SpUtil.putString('appFontDisplayName', fontDisplayName);
+    _fontDisplayName = fontDisplayName;
     notifyListeners();
   }
 
@@ -84,12 +99,6 @@ class ThemeProvider extends ChangeNotifier {
 
   void setDataProxyMode(DataProxyMode mode) {
     GithubProxy.setMode(mode);
-    notifyListeners();
-  }
-
-  void setDataProxyManualRoute(String routeId) {
-    GithubProxy.setManualRoute(routeId);
-    GithubProxy.setMode(DataProxyMode.manual);
     notifyListeners();
   }
 
@@ -138,8 +147,11 @@ class ThemeProvider extends ChangeNotifier {
     _useLightVersionCheck = model.lightVersionCheck!;
     SpUtil.putString('appFontFamily', model.appFontFamily!);
     SpUtil.putString('appFontUrl', model.appFontUrl!);
+    // 远程配置不带字体显示名，清掉旧名，字体清单加载后自动补齐。
+    SpUtil.putString('appFontDisplayName', '');
     _fontFamily = model.appFontFamily!;
     _fontUrl = model.appFontUrl!;
+    _fontDisplayName = '';
     if (_fontFamily != 'system') {
       await FontUtil().loadFont(_fontUrl, _fontFamily);
     }

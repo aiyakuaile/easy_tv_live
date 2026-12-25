@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'dart:io';
 
-import 'package:easy_tv_live/provider/download_provider.dart';
 import 'package:easy_tv_live/provider/theme_provider.dart';
 import 'package:easy_tv_live/util/latency_checker_util.dart';
 import 'package:easy_tv_live/util/remote_util.dart';
@@ -281,19 +280,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
     await RemoteUtil.getRemoteData(context, false);
     await _parseData(true);
     if (mounted) {
-      if (context.read<ThemeProvider>().useAutoUpdate && Platform.isAndroid) {
-        final url = await CheckVersionUtil.checkVersionAndAutoUpdate();
-        if (mounted && url != null) {
-          AppToast.show(S.current.newVersionDownloading, top: true);
-          context.read<DownloadProvider>().downloadApk(url);
-        }
-      } else {
-        if (context.read<ThemeProvider>().useLightVersionCheck) {
-          CheckVersionUtil.checkLightVersion();
-        } else {
-          CheckVersionUtil.checkVersion(context, false, false);
-        }
-      }
+      // 自动检测一天一次，直播/影视首页共用同一入口。
+      await CheckVersionUtil.autoCheckOnHome(context);
     }
   }
 

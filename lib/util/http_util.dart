@@ -60,8 +60,8 @@ class HttpUtil {
     }
   }
 
-  /// GET 请求。GitHub 地址按数据代理设置走一条线路：默认关闭直连，
-  /// 用户手动选了代理线路才走那一条，失败不自动换线。
+  /// GET 请求。GitHub 地址按数据代理设置：自动+中文先走自建代理、
+  /// 失败回退原始直连；关或非中文直连。
   /// [validator] 可进一步判定内容是否有效（如版本文件必须含 latest_version），
   /// 不合格视为失败；非 GitHub 地址同样校验。
   Future<T?> getRequest<T>(
@@ -148,27 +148,44 @@ class HttpUtil {
       return data;
     }
 
-    final candidate = GithubProxy.candidateFor(path);
-    // GitHub 小文件统一按纯文本收，避免各线路 content-type 不同导致
-    // Dio 一会儿解成 Map 一会儿给 String，调用方解析不一致。
-    final plainOptions = (options ?? Options()).copyWith(responseType: options?.responseType ?? ResponseType.plain);
-    final response = await _dio.get<T>(
-      candidate.url,
-      queryParameters: queryParameters,
-      options: plainOptions,
-      cancelToken: cancelToken,
-      onReceiveProgress: onReceiveProgress,
-    );
-    final data = response.data;
-    if (data == null || _looksLikeHtmlErrorPage(data) || (validator != null && !validator(data))) {
-      throw DioException(
-        requestOptions: response.requestOptions,
-        type: DioExceptionType.badResponse,
-        response: response,
-        error: S.current.routeInvalidResponseContent(candidate.route.label),
-      );
+    // queryParameters 并入原始地址再签名，保证 Worker 验签的目标 URL 一致。
+    var target = GithubProxy.normalize(path);
+    if (queryParameters != null && queryParameters.isNotEmpty) {
+      final uri = Uri.parse(target);
+      target = uri.replace(queryParameters: {...uri.queryParameters, ...queryParameters.map((k, v) => MapEntry(k, '$v'))}).toString();
     }
-    return data;
+    DioException? lastError;
+    for (final candidate in GithubProxy.candidatesFor(target)) {
+      try {
+        // GitHub 小文件统一按纯文本收，避免 content-type 不同导致解析不一致。
+        final plainOptions = (options ?? Options()).copyWith(
+          responseType: options?.responseType ?? ResponseType.plain,
+          headers: {...?options?.headers, ...candidate.headers},
+          connectTimeout: candidate.connectTimeout,
+        );
+        final response = await _dio.get<T>(
+          candidate.url,
+          options: plainOptions,
+          cancelToken: cancelToken,
+          onReceiveProgress: onReceiveProgress,
+        );
+        final data = response.data;
+        if (data == null || _looksLikeHtmlErrorPage(data) || (validator != null && !validator(data))) {
+          throw DioException(
+            requestOptions: response.requestOptions,
+            type: DioExceptionType.badResponse,
+            response: response,
+            error: S.current.routeInvalidResponseContent(candidate.label),
+          );
+        }
+        return data;
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        lastError = e;
+        LogUtil.v('GitHub 请求失败（${candidate.label}），尝试下一候选: $e');
+      }
+    }
+    throw lastError!;
   }
 
   /// 代理挂了时常返回 200 的 HTML 错误页，识别出来当失败处理。
@@ -178,29 +195,39 @@ class HttpUtil {
     return head.startsWith('<!doctype html') || head.startsWith('<html');
   }
 
-  /// 下载文件。GitHub 地址按数据代理设置走一条线路（默认直连，
-  /// 手动选了代理才走代理），失败不自动换线；.part 断点保留，
-  /// 用户重试时用 Range 续下，不从头再来。
+  /// 下载文件。GitHub 地址自动+中文先走自建代理、失败删 .part 回退直连重下；
+  /// 关或非中文直连，.part 断点保留供重试续下。
   Future<int?> downloadFile(String url, String savePath, {ValueChanged<double>? progressCallback}) async {
-    final candidate = GithubProxy.isGithubUrl(url) ? GithubProxy.candidateFor(url) : ProxyCandidate(GithubProxy.directRoute, url);
-    // 断点续下写 .part 文件，全部完成才改名到目标路径，
-    // 避免残文件被当成完整字体/APK 直接使用。
+    final candidates = GithubProxy.isGithubUrl(url)
+        ? GithubProxy.candidatesFor(url)
+        : [ProxyCandidate(url: url, originalUrl: url, viaProxy: false)];
     final partPath = '$savePath.part';
-    try {
-      await _downloadOnce(candidate.url, partPath, progressCallback: progressCallback);
-      final target = File(savePath);
-      if (await target.exists()) await target.delete();
-      await File(partPath).rename(savePath);
-      LogUtil.v('下载完成，线路：${candidate.route.label} $url');
-      return 200;
-    } on DioException catch (e) {
-      LogUtil.v('下载失败：${candidate.route.label} $e');
-      formatError(e, true);
-      return 500;
+    DioException? lastError;
+    for (var i = 0; i < candidates.length; i++) {
+      final candidate = candidates[i];
+      try {
+        await _downloadOnce(candidate, partPath, progressCallback: progressCallback);
+        final target = File(savePath);
+        if (await target.exists()) await target.delete();
+        await File(partPath).rename(savePath);
+        LogUtil.v('下载完成，线路：${candidate.label} $url');
+        return 200;
+      } on DioException catch (e) {
+        lastError = e;
+        LogUtil.v('下载失败：${candidate.label} $e');
+        if (i < candidates.length - 1) {
+          // 换线重下：删掉代理线路的 .part，避免截断/错误页污染直连续下。
+          final part = File(partPath);
+          if (await part.exists()) await part.delete();
+        }
+      }
     }
+    formatError(lastError!, true);
+    return 500;
   }
 
-  Future<void> _downloadOnce(String url, String savePath, {ValueChanged<double>? progressCallback}) async {
+  Future<void> _downloadOnce(ProxyCandidate candidate, String savePath, {ValueChanged<double>? progressCallback}) async {
+    final url = candidate.url;
     final file = File(savePath);
     await file.parent.create(recursive: true);
     var existing = await file.exists() ? await file.length() : 0;
@@ -210,12 +237,14 @@ class HttpUtil {
       options: Options(
         responseType: ResponseType.stream,
         receiveTimeout: const Duration(seconds: 30),
+        connectTimeout: candidate.connectTimeout,
         validateStatus: (status) => status == 200 || status == 206,
         headers: {
           HttpHeaders.acceptEncodingHeader: '*',
           HttpHeaders.userAgentHeader:
               'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
           if (existing > 0) HttpHeaders.rangeHeader: 'bytes=$existing-',
+          ...candidate.headers,
         },
       ),
     );

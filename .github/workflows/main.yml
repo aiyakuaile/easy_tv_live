@@ -34,7 +34,7 @@ jobs:
       - name: Decode keystore
         run: echo "${{ secrets.KEYSTORE_FILE }}" | base64 --decode > keystore.jks
       - name: Build Android APK
-        run: flutter build apk --split-per-abi --target-platform android-arm64,android-x64 --release
+        run: flutter build apk --split-per-abi --target-platform android-arm64,android-x64 --release --dart-define=GH_PROXY_BASE_URL=${{ secrets.GH_PROXY_BASE_URL }}
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -66,7 +66,7 @@ jobs:
       - name: Build macOS DMGs (Intel + Apple Silicon)
         run: |
           set -euo pipefail
-          flutter build macos --release
+          flutter build macos --release --dart-define=GH_PROXY_BASE_URL=${{ secrets.GH_PROXY_BASE_URL }}
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
           echo "app: $APP"
           mkdir -p dist
@@ -93,7 +93,7 @@ jobs:
       - name: Build iOS IPA (unsigned)
         run: |
           set -euo pipefail
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --dart-define=GH_PROXY_BASE_URL=${{ secrets.GH_PROXY_BASE_URL }}
           mkdir -p dist Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qr "dist/easyTV-${{ github.ref_name }}.ipa" Payload
@@ -120,7 +120,7 @@ jobs:
       - name: Build Windows
         shell: pwsh
         run: |
-          flutter build windows --release
+          flutter build windows --release --dart-define=GH_PROXY_BASE_URL=${{ secrets.GH_PROXY_BASE_URL }}
           Copy-Item windows\system32\* build\windows\x64\runner\Release\ -Force
       - name: Build Inno Setup installer
         shell: pwsh
@@ -209,7 +209,7 @@ jobs:
       - run: flutter config --enable-linux-desktop
       - run: flutter pub get
       - name: Build Linux
-        run: flutter build linux --release
+        run: flutter build linux --release --dart-define=GH_PROXY_BASE_URL=${{ secrets.GH_PROXY_BASE_URL }}
       - name: Package tar.gz
         run: |
           set -euo pipefail

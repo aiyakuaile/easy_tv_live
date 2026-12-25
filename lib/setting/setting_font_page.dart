@@ -94,8 +94,23 @@ class _SettingFontPageState extends State<SettingFontPage> {
     }
   }
 
+  /// 清单到手后补齐当前字体显示名（设置页字体行尾展示）。
+  void _syncDisplayName(List<FontModel> list) {
+    if (!mounted) return;
+    final theme = context.read<ThemeProvider>();
+    for (final model in list) {
+      if (model.fontKey == theme.fontFamily) {
+        theme.syncFontDisplayName(model.fontKey!, model.fontName ?? '');
+        break;
+      }
+    }
+  }
+
   Future<void> _loadFontList() async {
-    if (_cachedFontList != null) return;
+    if (_cachedFontList != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncDisplayName(_cachedFontList!));
+      return;
+    }
     // 并发重建共用同一次请求，不重复发。
     final list = await (_fontListFuture ??= _fetchFontList());
     if (list == null) {
@@ -103,6 +118,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
       return;
     }
     _cachedFontList = list;
+    _syncDisplayName(list);
     if (mounted) {
       setState(() {
         _fontList
@@ -222,7 +238,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
                     : () async {
                         if (model.progress != 0.0) return;
                         if (model.fontKey == 'system') {
-                          themeProvider.setFontFamily(model.fontKey!);
+                          themeProvider.setFontFamily(model.fontKey!, '', model.fontName ?? '');
                           return;
                         }
                         final fontUrl = '$_fontLink/fonts/${model.fontKey!}.${model.fontType}';
@@ -241,7 +257,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
                           setState(() {
                             model.progress = 0.0;
                           });
-                          themeProvider.setFontFamily(model.fontKey!, fontUrl);
+                          themeProvider.setFontFamily(model.fontKey!, fontUrl, model.fontName ?? '');
                         }
                       },
                 title: model.progress != 0.0

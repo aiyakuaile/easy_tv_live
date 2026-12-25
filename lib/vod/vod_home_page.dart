@@ -20,6 +20,7 @@ import '../plugin/plugin_models.dart';
 import '../router_keys.dart';
 import '../util/env_util.dart';
 import '../util/focus_scroll_util.dart';
+import '../util/check_version_util.dart';
 import '../util/log_util.dart';
 import '../plugin/plugin_service.dart';
 import '../plugin/plugin_store.dart';
@@ -171,6 +172,10 @@ class _VodHomePageState extends State<VodHomePage> {
     super.initState();
     TvBackLayers.register(_closeInnerLayer);
     _initSources();
+    // 自动检测一天一次（与直播首页共用闸门），切回影视首页不重复查。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) CheckVersionUtil.autoCheckOnHome(context);
+    });
   }
 
   Future<void> _initSources({bool refresh = false}) async {
@@ -443,23 +448,28 @@ class _VodHomePageState extends State<VodHomePage> {
           },
         ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: VodMotion.duration(context, const Duration(milliseconds: 220)),
-            switchInCurve: VodMotion.curve,
-            switchOutCurve: Curves.easeInCubic,
-            // 退场中的旧页不占焦点、不响应点按：它还留在树里淡出，
-            // 不排除的话方向键会落到已切走的旧页控件上（焦点泄漏），
-            // 当前页的控件反而排在后面。
-            transitionBuilder: (child, animation) {
-              final fade = FadeTransition(opacity: animation, child: child);
-              return child.key == ValueKey(contentKey) ? fade : ExcludeFocus(child: IgnorePointer(child: fade));
-            },
-            child: KeyedSubtree(
-              key: ValueKey(contentKey),
-              // 当前页自成焦点区域（每页一个实例，切页即换区域）：
-              // 区域内优先，边缘才离开到顶栏；从顶栏进来按几何最近
-              // 落点，不恢复到上次的远处位置。
-              child: DpadRegion(debugLabel: 'vod-home-content', enter: DpadEnterBehavior.nearest, child: content),
+          // 内容区硬裁剪：网格/横滑行 Clip.none 让放大/微光不被
+          // 视口裁，但滚动时海报会越界叠到顶栏导航区（单栏目
+          // 网格最明显），在顶栏下沿截断，与分类/搜索页一致。
+          child: ClipRect(
+            child: AnimatedSwitcher(
+              duration: VodMotion.duration(context, const Duration(milliseconds: 220)),
+              switchInCurve: VodMotion.curve,
+              switchOutCurve: Curves.easeInCubic,
+              // 退场中的旧页不占焦点、不响应点按：它还留在树里淡出，
+              // 不排除的话方向键会落到已切走的旧页控件上（焦点泄漏），
+              // 当前页的控件反而排在后面。
+              transitionBuilder: (child, animation) {
+                final fade = FadeTransition(opacity: animation, child: child);
+                return child.key == ValueKey(contentKey) ? fade : ExcludeFocus(child: IgnorePointer(child: fade));
+              },
+              child: KeyedSubtree(
+                key: ValueKey(contentKey),
+                // 当前页自成焦点区域（每页一个实例，切页即换区域）：
+                // 区域内优先，边缘才离开到顶栏；从顶栏进来按几何最近
+                // 落点，不恢复到上次的远处位置。
+                child: DpadRegion(debugLabel: 'vod-home-content', enter: DpadEnterBehavior.nearest, child: content),
+              ),
             ),
           ),
         ),
@@ -545,9 +555,12 @@ class _VodHomePageState extends State<VodHomePage> {
             onSearch: _sources.isEmpty ? null : () => _openSearch(),
           ),
           Expanded(
-            child: _showFavorites
-                ? _FavoritesView(session: _session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
-                : content,
+            // 内容区硬裁剪：滚动海报不越界叠到 Tab 导航区。
+            child: ClipRect(
+              child: _showFavorites
+                  ? _FavoritesView(session: _session, onBrowseHome: _sources.isEmpty ? null : () => setState(() => _showFavorites = false))
+                  : content,
+            ),
           ),
         ],
       );
@@ -1459,34 +1472,37 @@ class _PortraitPagerState extends State<_PortraitPager> {
           tabProgress: _progress,
         ),
         Expanded(
-          child: _PortraitPagerScope(
-            onRowOverscroll: _onRowOverscroll,
-            onRowScrollEnd: _onRowScrollEnd,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification.metrics.axis == Axis.vertical && notification.depth == 0) {
-                  if (notification.metrics.pixels.isFinite) _scrollOffset.value = notification.metrics.pixels;
-                }
-                // 记录切源拖动起始页，吸附物理据此判断方向与阈值。
-                if (notification.metrics.axis == Axis.horizontal &&
-                    notification.depth == 0 &&
-                    notification is ScrollStartNotification &&
-                    notification.dragDetails != null &&
-                    _pageController.hasClients) {
-                  final startPage = _pageController.page;
-                  _pagePhysics.dragStartPage = startPage != null && startPage.isFinite ? startPage : null;
-                }
-                return false;
-              },
-              child: PageView.builder(
-                controller: _pageController,
-                // 相邻页提前构建：滑过去先看到骨架/内容，不白屏等待。
-                allowImplicitScrolling: true,
-                physics: _swipeEnabled ? _pagePhysics : const NeverScrollableScrollPhysics(),
-                // 收藏页 + 各源页，滑切手势把收藏也算一页。
-                itemCount: widget.sources.length + 1,
-                onPageChanged: _onPageChanged,
-                itemBuilder: (context, page) => _buildPage(page),
+          // 内容区硬裁剪：滚动海报不越界叠到 Tab 导航区。
+          child: ClipRect(
+            child: _PortraitPagerScope(
+              onRowOverscroll: _onRowOverscroll,
+              onRowScrollEnd: _onRowScrollEnd,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.metrics.axis == Axis.vertical && notification.depth == 0) {
+                    if (notification.metrics.pixels.isFinite) _scrollOffset.value = notification.metrics.pixels;
+                  }
+                  // 记录切源拖动起始页，吸附物理据此判断方向与阈值。
+                  if (notification.metrics.axis == Axis.horizontal &&
+                      notification.depth == 0 &&
+                      notification is ScrollStartNotification &&
+                      notification.dragDetails != null &&
+                      _pageController.hasClients) {
+                    final startPage = _pageController.page;
+                    _pagePhysics.dragStartPage = startPage != null && startPage.isFinite ? startPage : null;
+                  }
+                  return false;
+                },
+                child: PageView.builder(
+                  controller: _pageController,
+                  // 相邻页提前构建：滑过去先看到骨架/内容，不白屏等待。
+                  allowImplicitScrolling: true,
+                  physics: _swipeEnabled ? _pagePhysics : const NeverScrollableScrollPhysics(),
+                  // 收藏页 + 各源页，滑切手势把收藏也算一页。
+                  itemCount: widget.sources.length + 1,
+                  onPageChanged: _onPageChanged,
+                  itemBuilder: (context, page) => _buildPage(page),
+                ),
               ),
             ),
           ),
@@ -1704,17 +1720,20 @@ class _VodSourceViewState extends State<_VodSourceView> {
             scrollOffset: _scrollOffset,
           ),
           Expanded(
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                // 只认纵向主滚动，栏目横滑不影响 Tab 栏背景。
-                if (notification.metrics.axis == Axis.vertical && notification.depth == 0) {
-                  if (notification.metrics.pixels.isFinite) _scrollOffset.value = notification.metrics.pixels;
-                }
-                return false;
-              },
-              child: _showPortraitFavorites
-                  ? _FavoritesView(session: widget.session, onBrowseHome: () => setState(() => _showPortraitFavorites = false))
-                  : _content(effectiveEntry),
+            // 内容区硬裁剪：滚动海报不越界叠到 Tab 导航区。
+            child: ClipRect(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  // 只认纵向主滚动，栏目横滑不影响 Tab 栏背景。
+                  if (notification.metrics.axis == Axis.vertical && notification.depth == 0) {
+                    if (notification.metrics.pixels.isFinite) _scrollOffset.value = notification.metrics.pixels;
+                  }
+                  return false;
+                },
+                child: _showPortraitFavorites
+                    ? _FavoritesView(session: widget.session, onBrowseHome: () => setState(() => _showPortraitFavorites = false))
+                    : _content(effectiveEntry),
+              ),
             ),
           ),
         ],
@@ -3683,6 +3702,7 @@ Future<void> openVodCategoryPage(BuildContext context, VodSourceSession session)
 /// 返回按钮。分类 Tab 切换只换本页网格，不动首页 Tab/入口。
 class _VodCategoryPage extends StatefulWidget {
   final VodSourceSession session;
+
   const _VodCategoryPage({required this.session});
 
   @override
@@ -4069,9 +4089,10 @@ class _CatalogViewState extends State<_CatalogView> {
     return widget.session.categories().then((categories) {
       _categories = categories;
       if (categories.isNotEmpty && mounted) {
-        _category = categories.first;
-        _resetFilters(categories.first);
-        _loadFuture = _loadFirst(categories.first);
+        final initial = categories.first;
+        _category = initial;
+        _resetFilters(initial);
+        _loadFuture = _loadFirst(initial);
       }
       _reportCategories();
       return categories;

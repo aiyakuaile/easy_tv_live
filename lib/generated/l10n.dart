@@ -1102,7 +1102,7 @@ class S {
 
   /// `默认关闭，手动选择线路后用于 GitHub 资源访问`
   String get setDataProxySubtitle {
-    return Intl.message('默认关闭，手动选择线路后用于 GitHub 资源访问', name: 'setDataProxySubtitle', desc: '', args: []);
+    return Intl.message('中文时自动使用代理访问 GitHub，失败自动直连', name: 'setDataProxySubtitle', desc: '', args: []);
   }
 
   /// `系统代理`
@@ -1112,6 +1112,10 @@ class S {
   /// `未启用`
 
   /// `关闭（直连）`
+  String get setAuto {
+    return Intl.message('自动', name: 'setAuto', desc: '', args: []);
+  }
+
   String get setDirect {
     return Intl.message('关闭（直连）', name: 'setDirect', desc: '', args: []);
   }
@@ -1157,14 +1161,8 @@ class S {
   }
 
   /// `测速中…`
-  String get setProxyTesting {
-    return Intl.message('测速中…', name: 'setProxyTesting', desc: '', args: []);
-  }
 
   /// `手动选择线路`
-  String get setManualSelectRoute {
-    return Intl.message('手动选择线路', name: 'setManualSelectRoute', desc: '', args: []);
-  }
 
   /// `主题色`
   String get setThemeColor {
@@ -1333,6 +1331,11 @@ class S {
   /// `正在同步…`
   String get setSyncing {
     return Intl.message('正在同步…', name: 'setSyncing', desc: '', args: []);
+  }
+
+  /// `正在同步源信息…`
+  String get setSyncingSourceInfo {
+    return Intl.message('正在同步源信息…', name: 'setSyncingSourceInfo', desc: '', args: []);
   }
 
   /// `同步成功`

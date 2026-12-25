@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:easy_tv_live/widget/update_download_btn.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:sp_util/sp_util.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../generated/l10n.dart';
@@ -17,6 +19,8 @@ import 'http_util.dart';
 import 'log_util.dart';
 import '../widget/ambient_background.dart';
 import '../widget/app_toast.dart';
+import '../provider/download_provider.dart';
+import '../provider/theme_provider.dart';
 import '../widget/app_focusable.dart';
 
 class CheckVersionUtil {
@@ -44,6 +48,48 @@ class CheckVersionUtil {
   static String apkUrl(String version) {
     final suffix = Abi.current() == Abi.androidX64 ? '-x86_64' : '';
     return '${EnvUtil.sourceDownloadHost()}/$version/easyTV-$version$suffix.apk';
+  }
+
+  static String windowsSetupUrl(String version) {
+    return '${EnvUtil.sourceDownloadHost()}/$version/easyTV-$version-windows-setup.exe';
+  }
+
+  /// 当前平台应用内升级包地址；非 Android/Windows 返回 APK 地址占位，
+  /// 弹窗按钮在那些平台走跳转 Releases，不会下载它。
+  static String updateUrl(String version) => Platform.isWindows ? windowsSetupUrl(version) : apkUrl(version);
+
+  /// 首页自动检测：直播/影视首页都挂，一天只查一次（本地日期），
+  /// 切首页/重启同日不重复；设置页手动检查不受限。
+  static bool _autoChecking = false;
+
+  static Future<void> autoCheckOnHome(BuildContext context) async {
+    if (_autoChecking) return;
+    _autoChecking = true;
+    try {
+      await _autoCheckOnHome(context);
+    } finally {
+      _autoChecking = false;
+    }
+  }
+
+  static Future<void> _autoCheckOnHome(BuildContext context) async {
+    final now = DateTime.now();
+    final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    if (SpUtil.getString('lastAutoVersionCheckDate', defValue: '') == today) return;
+    await SpUtil.putString('lastAutoVersionCheckDate', today);
+    if (!context.mounted) return;
+    final theme = context.read<ThemeProvider>();
+    if (theme.useAutoUpdate && Platform.isAndroid) {
+      final url = await checkVersionAndAutoUpdate();
+      if (context.mounted && url != null) {
+        AppToast.show(S.current.newVersionDownloading, top: true);
+        context.read<DownloadProvider>().downloadApk(url);
+      }
+    } else if (theme.useLightVersionCheck) {
+      await checkLightVersion();
+    } else if (context.mounted) {
+      await checkVersion(context, false, false);
+    }
   }
 
   static Future<String?> checkVersionAndAutoUpdate() async {
@@ -101,7 +147,7 @@ class CheckVersionUtil {
       barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.55),
       builder: (BuildContext context) =>
-          _UpdateDialog(version: entity.latestVersion ?? '', message: entity.latestMsg ?? '', apkUrl: apkUrl(entity.latestVersion!)),
+          _UpdateDialog(version: entity.latestVersion ?? '', message: entity.latestMsg ?? '', apkUrl: updateUrl(entity.latestVersion!)),
     );
   }
 
@@ -109,7 +155,7 @@ class CheckVersionUtil {
     final res = await checkRelease(isShowLoading, isShowLatestToast);
     if (res != null && context.mounted) {
       final isUpdate = await showUpdateDialog(context);
-      if (isUpdate == true && !Platform.isAndroid) {
+      if (isUpdate == true && !Platform.isAndroid && !Platform.isWindows) {
         launchBrowserUrl(releaseLink);
       }
     }

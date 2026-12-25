@@ -63,6 +63,10 @@ class _SubScribePageState extends State<SubScribePage> {
   /// 正在刷新的影视订阅地址集合：对应条目刷新按钮转圈并禁用，防重复点击。
   final Set<String> _refreshingUrls = {};
 
+  /// 源设置打开中（等源信息补齐）的订阅地址集合：防等待期间重复
+  /// 点击叠开多个源设置弹窗。
+  final Set<String> _openingSourceSettingsUrls = {};
+
   /// 剪贴板链接询问进行中（含确认后的订阅处理）：防切回前台时重复弹窗。
   bool _checkingClipboard = false;
 
@@ -700,7 +704,17 @@ class _SubScribePageState extends State<SubScribePage> {
 
   /// 源设置：逐个开启/关闭订阅里的源；含成人内容时顶部有本订阅独立成人开关。
   Future<void> _showSourceSettings(PluginSubscription subscription) async {
-    await PluginStore.ensureSourceMeta(subscriptionUrl: subscription.url);
+    if (!_openingSourceSettingsUrls.add(subscription.url)) return;
+    try {
+      // 添加订阅后源信息在后台补齐，点击源设置要等它完成才开弹窗：
+      // 先 toast 说明在同步，别让点击看起来没反应、以为程序卡了。
+      if (PluginStore.hasPendingSourceMeta(subscriptionUrl: subscription.url)) {
+        AppToast.show(S.current.setSyncingSourceInfo);
+      }
+      await PluginStore.ensureSourceMeta(subscriptionUrl: subscription.url);
+    } finally {
+      _openingSourceSettingsUrls.remove(subscription.url);
+    }
     if (!mounted) return;
     final fresh = PluginStore.loadSubscriptions().where((e) => e.url == subscription.url).firstOrNull ?? subscription;
     await showModalBottomSheet<void>(

@@ -290,7 +290,10 @@ class _SettingPageState extends State<SettingPage> {
     final focusable = EnvUtil.isTV();
     // 双栏时赞赏/订阅管理/远程配置在左栏滚动列表、主页抽到返回栏右侧 GitHub
     // 图标，分组里不再重复（「关于应用」组随之只在单列出现）。
-    final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane);
+    // 手机竖屏（单列且非 TV 的移动端）：外观组字体抽成一行 push 子页；
+    // 横屏/TV/桌面（含桌面窄窗口单列）保持字体内嵌外观组不变。
+    final phonePortrait = !twoPane && EnvUtil.isMobile && !EnvUtil.isTV();
+    final groups = _buildGroups(context, theme, remoteFocus: focusable, twoPane: twoPane, phonePortrait: phonePortrait);
 
     if (!twoPane) {
       return Scaffold(
@@ -419,7 +422,18 @@ class _SettingPageState extends State<SettingPage> {
   /// 全部分组定义（顺序即展示顺序，竖屏与横屏完全一致）：
   /// 行不设 autofocus——双栏初始焦点落左栏
   /// 第一个分组导航，右栏行不能抢焦点。
-  List<_SettingGroupDef> _buildGroups(BuildContext context, ThemeProvider theme, {required bool remoteFocus, required bool twoPane}) {
+  /// 字体设置入口（仅手机竖屏 push）：字号/字体列表都在子页里。
+  void _openFontSettings(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdaptiveSubPage(child: SettingFontPage())));
+  }
+
+  List<_SettingGroupDef> _buildGroups(
+    BuildContext context,
+    ThemeProvider theme, {
+    required bool remoteFocus,
+    required bool twoPane,
+    required bool phonePortrait,
+  }) {
     return [
       // 双栏时赞赏/订阅管理在左栏滚动列表、主页在返回栏右侧 GitHub
       // 图标，本组只在单列（竖屏/桌面窄窗口）出现，入口不丢。
@@ -444,7 +458,8 @@ class _SettingPageState extends State<SettingPage> {
         title: S.current.setAppearance,
         icon: Icons.palette_outlined,
         // 外观与字体合成一页：主题色之后直接接字号/字体两组，
-        // 左栏不再单设字体项，单列也不再 push 字体页。
+        // 左栏不再单设字体项。仅手机竖屏例外：主题色留外层，
+        // 字体抽成一行（当前字体名 + 箭头），点击 push 字体子页。
         footer: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -454,8 +469,26 @@ class _SettingPageState extends State<SettingPage> {
               onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
             ),
             const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0xFF232830)),
-            const SizedBox(height: 16),
-            const SettingFontPage(inline: true),
+            if (phonePortrait)
+              _SettingRowView(
+                remoteFocus: false,
+                row: _SettingRow(
+                  icon: Icons.font_download_outlined,
+                  title: S.current.setFont,
+                  trailing: _ValueTrailing(
+                    label: theme.fontDisplayName.isNotEmpty
+                        ? theme.fontDisplayName
+                        : theme.fontFamily == 'system'
+                        ? S.current.defaultText
+                        : theme.fontFamily,
+                  ),
+                  onTap: () => _openFontSettings(context),
+                ),
+              )
+            else ...[
+              const SizedBox(height: 16),
+              const SettingFontPage(inline: true),
+            ],
           ],
         ),
         rows: [
@@ -530,8 +563,8 @@ class _SettingPageState extends State<SettingPage> {
             subtitle: S.current.setDataProxySubtitle,
             trailing: _ValueTrailing(
               label: switch (theme.dataProxyMode) {
-                DataProxyMode.direct => S.current.setDirect,
-                DataProxyMode.manual => theme.dataProxyManualRoute.label,
+                DataProxyMode.off => S.current.setDirect,
+                DataProxyMode.auto => S.current.setAuto,
               },
             ),
             onTap: () => _showProxyDialog(context),
@@ -1244,77 +1277,47 @@ class _SettingPageState extends State<SettingPage> {
 
   /// 单选弹窗：整行可点 / 可遥控聚焦，当前值落焦并带选中标记。
   /// 选项值与原下拉完全一致，只是换成大屏友好的整行选择。
-  /// 数据代理选择：关闭（直连，默认）/ 手动选一条线路，打开时测速各线路并显示耗时。
+  /// 数据代理选择：关 / 自动（默认自动，中文时走自建代理、失败回退直连）。
   Future<void> _showProxyDialog(BuildContext context) async {
     final remoteFocus = EnvUtil.isTV();
     final theme = context.read<ThemeProvider>();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
-        Map<String, ProxyProbeResult>? probeResults;
-        var probing = false;
-        return StatefulBuilder(
-          builder: (dialogContext, setDialogState) {
-            if (!probing && probeResults == null) {
-              probing = true;
-              GithubProxy.probeAll().then((results) {
-                if (dialogContext.mounted) {
-                  setDialogState(() => probeResults = {for (final r in results) r.route.id: r});
-                }
-              });
-            }
-            String? statusOf(String routeId) {
-              final result = probeResults?[routeId];
-              if (result == null) return S.current.setProxyTesting;
-              return result.statusLabel;
-            }
-
-            final mode = theme.dataProxyMode;
-            final manualId = theme.dataProxyManualRoute.id;
-            void close() => Navigator.of(dialogContext).pop();
-            return AlertDialog(
-              backgroundColor: const Color(0xFF1F242D),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-              title: Text(S.current.setDataProxy, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-              contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              content: SizedBox(
-                width: 360,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _OptionRow(
-                        label: S.current.setDirect,
-                        selected: mode == DataProxyMode.direct,
-                        remoteFocus: remoteFocus,
-                        trailingLabel: statusOf(GithubProxy.directRoute.id),
-                        onTap: () {
-                          theme.setDataProxyMode(DataProxyMode.direct);
-                          close();
-                        },
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-                        child: Text(S.current.setManualSelectRoute, style: const TextStyle(fontSize: 13, color: Colors.white54)),
-                      ),
-                      for (final route in GithubProxy.proxyRoutes)
-                        _OptionRow(
-                          label: route.label,
-                          selected: mode == DataProxyMode.manual && manualId == route.id,
-                          remoteFocus: remoteFocus,
-                          trailingLabel: statusOf(route.id),
-                          onTap: () {
-                            theme.setDataProxyManualRoute(route.id);
-                            close();
-                          },
-                        ),
-                    ],
-                  ),
+        final mode = theme.dataProxyMode;
+        void close() => Navigator.of(dialogContext).pop();
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1F242D),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(S.current.setDataProxy, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+          contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _OptionRow(
+                  label: S.current.setAuto,
+                  selected: mode == DataProxyMode.auto,
+                  remoteFocus: remoteFocus,
+                  onTap: () {
+                    theme.setDataProxyMode(DataProxyMode.auto);
+                    close();
+                  },
                 ),
-              ),
-            );
-          },
+                _OptionRow(
+                  label: S.current.setDirect,
+                  selected: mode == DataProxyMode.off,
+                  remoteFocus: remoteFocus,
+                  onTap: () {
+                    theme.setDataProxyMode(DataProxyMode.off);
+                    close();
+                  },
+                ),
+              ],
+            ),
+          ),
         );
       },
     );
@@ -1750,9 +1753,8 @@ class _OptionRow extends StatelessWidget {
   final VoidCallback onTap;
 
   /// 右侧附加信息（如线路测速结果）。
-  final String? trailingLabel;
 
-  const _OptionRow({required this.label, required this.selected, required this.remoteFocus, required this.onTap, this.trailingLabel});
+  const _OptionRow({required this.label, required this.selected, required this.remoteFocus, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1782,10 +1784,6 @@ class _OptionRow extends StatelessWidget {
                   ),
                 ),
               ),
-              if (trailingLabel != null) ...[
-                Text(trailingLabel!, style: const TextStyle(fontSize: 13, color: Colors.white54)),
-                const SizedBox(width: 10),
-              ],
               Icon(
                 selected ? Icons.radio_button_checked_outlined : Icons.radio_button_unchecked_outlined,
                 size: 22,
