@@ -102,11 +102,7 @@ https://username:password@xxxxxxxxx.m3u
 > [ipv6测试地址](https://v6t.ipip.net/)
 
 ## 预览
-
-![image_2](https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/img_2.jpeg)
-
-![image_1](https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/img_1.jpeg) | ![image_3](https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/img_3.jpeg)
----|---
+![image_1](https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/img_1.jpg)
 
 
 ## 赞助
