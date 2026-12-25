@@ -1916,11 +1916,12 @@ Future<void> playVodItemQuickly(BuildContext context, VodSourceSession session, 
             coverHeaders: effectiveCover.headers,
             coverTransform: effectiveCover.transform,
           ),
-          resolve: (index, serverId) => session.resolvePlayback(
+          resolve: (index, serverId, {refresh = false}) => session.resolvePlayback(
             mediaId: detail.id,
             episodeId: playlist.episodes[index].id,
             playlistId: playlist.id,
             serverId: serverId,
+            reason: refresh ? 'refresh' : 'play',
           ),
         ),
       ),
@@ -5898,7 +5899,8 @@ class _LiveViewState extends State<_LiveView> {
             episodes: [VodEpisode(id: channel.id, label: channel.name)],
             initialIndex: 0,
             isLive: true,
-            resolve: (_, serverId) => widget.session.resolveLive(channel.id, serverId: serverId),
+            resolve: (_, serverId, {refresh = false}) =>
+                widget.session.resolveLive(channel.id, serverId: serverId, reason: refresh ? 'refresh' : 'play'),
           ),
         ),
       );

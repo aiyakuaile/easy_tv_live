@@ -46,7 +46,8 @@ class VodPlayerPage extends StatefulWidget {
   final int initialIndex;
 
   /// 按集/频道解析播放信息（切集、切线路时调用）。
-  final Future<VodPlayback> Function(int index, String? serverId) resolve;
+  /// [refresh] 为流地址过期后的重新解析（reason:"refresh"）。
+  final Future<VodPlayback> Function(int index, String? serverId, {bool refresh}) resolve;
 
   /// 解析所用的源会话（保活用）：播放页存活期间 retain，
   /// 旋转/切源释放首页会话也不会让切集解析报「插件已卸载」。
@@ -171,6 +172,16 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   bool get _isDesktop => !EnvUtil.isMobile;
   bool get _showDesktopFullscreenButton => _isDesktop && _desktopWindow != null;
   bool _errorRetried = false;
+
+  /// 当前流过期时间（毫秒 epoch，0 未声明）与到期刷新定时器。
+  /// 到期自动带 reason:"refresh" 重解析换新链并续播当前位置；
+  /// 暂停中到期先记 pending，恢复播放时再刷新，不打断暂停画面。
+  int _streamExpiresAt = 0;
+  Timer? _expiryTimer;
+  bool _expiryPending = false;
+  bool _refreshingStream = false;
+  DateTime? _lastStreamRefreshAt;
+  int _streamRefreshFailures = 0;
   bool _scrubbing = false;
   final MediaProxy _proxy = MediaProxy();
 
@@ -380,6 +391,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     _hudTimer?.cancel();
     _digitTimer?.cancel();
     _toastTimer?.cancel();
+    _expiryTimer?.cancel();
     _restoreBrightnessVolume();
     // 退出保存续播进度。已播完的记录在完播处理里写过（指向下一集/
     // 已看完），这里不能再用片尾位置覆盖。
@@ -440,6 +452,11 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (controller.value.hasError && _error == null) {
       final desc = controller.value.errorDescription ?? S.current.vodUnknownPlaybackError;
       LogUtil.v('影视播放错误: $desc url=${_currentStream?.url} fvp=$_usingFvp');
+      // 流已过期导致的失败：先重解析换新链，不切内核、不报错。
+      if (_streamExpired && _canRefreshStream) {
+        unawaited(_refreshStream(_generation));
+        return;
+      }
       if (!_usingFvp && !_errorRetried && _currentStream != null) {
         _errorRetried = true;
         _keepPendingSeek(controller.value.position);
@@ -657,6 +674,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     final generation = ++_generation;
     final index = _index;
     _errorRetried = false;
+    _expiryTimer?.cancel();
+    _streamExpiresAt = 0;
+    _expiryPending = false;
+    _streamRefreshFailures = 0;
     _digitTimer?.cancel();
     _digitText = '';
     setState(() {
@@ -677,6 +698,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       if (!_isCurrent(generation)) return;
       _servers = playback.servers;
       _serverId = serverId;
+      _scheduleStreamExpiry(playback.effectiveExpiresAt, generation);
       final stream = playback.firstStream;
       if (stream == null) {
         LogUtil.v('影视解析无可播放流: streams=${playback.streams.length}');
@@ -770,8 +792,94 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         await _startStreamLocked(stream, generation, forceFvp: true);
         return;
       }
+      // 启动失败且流已过期（解析到启动之间到期/暂停久了回来）：
+      // 重解析换新链再播，不直接报错。
+      if (_streamExpired && _canRefreshStream) {
+        _keepPendingSeek(failedPosition);
+        unawaited(_refreshStream(generation));
+        return;
+      }
       LogUtil.v('影视播放启动失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} error=$e ${_streamInfo()}');
       _setError(_playbackFriendlyError(e));
+    }
+  }
+
+  /// 当前流是否已到声明的过期时间（留 5 秒提前量，
+  /// 签名临界时分片请求先开始失败）。
+  bool get _streamExpired => _streamExpiresAt > 0 && DateTime.now().millisecondsSinceEpoch >= _streamExpiresAt - 5000;
+
+  /// 防循环刷新：两次刷新至少间隔 20 秒，连续失败 3 次后停手
+  /// （走正常报错/手动重试），新链过期时间不前进也不再自动刷。
+  bool get _canRefreshStream {
+    if (_refreshingStream || _streamRefreshFailures >= 3) return false;
+    final last = _lastStreamRefreshAt;
+    return last == null || DateTime.now().difference(last) >= const Duration(seconds: 20);
+  }
+
+  /// 按声明的过期时间排到期刷新。已过期/临界（≤5 秒）的
+  /// 不排定时器，靠播放失败路径触发刷新，避免解析完立刻自刷成环。
+  void _scheduleStreamExpiry(int expiresAt, int generation) {
+    _expiryTimer?.cancel();
+    _streamExpiresAt = expiresAt;
+    _expiryPending = false;
+    if (expiresAt <= 0) return;
+    final delayMs = expiresAt - DateTime.now().millisecondsSinceEpoch;
+    if (delayMs <= 5000) return;
+    LogUtil.v('影视流过期刷新已排期: ${delayMs ~/ 1000}s 后');
+    _expiryTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (!_isCurrent(generation) || _error != null || _ended) return;
+      final controller = _controller;
+      // 暂停中到期不打断画面，恢复播放时再刷新。
+      if (!widget.isLive && controller != null && controller.value.isInitialized && !controller.value.isPlaying) {
+        _expiryPending = true;
+        return;
+      }
+      unawaited(_refreshStream(generation));
+    });
+  }
+
+  /// 流过期重解析：先解析新链（旧流继续播，不停），成功后
+  /// 保留当前位置切到新流；失败保留旧流并延后重试，
+  /// 连续失败 3 次停手。切集/退出（代次变化）后结果作废。
+  Future<void> _refreshStream(int generation) async {
+    if (!_isCurrent(generation) || !_canRefreshStream) return;
+    _refreshingStream = true;
+    _lastStreamRefreshAt = DateTime.now();
+    _expiryPending = false;
+    final index = _index;
+    final previousExpiresAt = _streamExpiresAt;
+    try {
+      LogUtil.v('影视流过期，重新解析换新链');
+      final playback = await widget.resolve(index, _serverId, refresh: true);
+      if (!_isCurrent(generation) || index != _index) return;
+      final stream = playback.firstStream;
+      if (stream == null) throw Exception(S.current.vodErrorNoPlayable);
+      _servers = playback.servers;
+      if (!widget.isLive) _keepPendingSeek(_controller?.value.position);
+      _errorRetried = false;
+      // 新链过期时间没前进（插件回了同一条旧链）时不再排期，
+      // 防到期立刻再刷成环；播放真失败时走报错路径。
+      final nextExpiresAt = playback.effectiveExpiresAt;
+      _scheduleStreamExpiry(nextExpiresAt > previousExpiresAt ? nextExpiresAt : 0, generation);
+      _streamRefreshFailures = 0;
+      await _startStream(stream, generation);
+    } catch (e) {
+      if (!_isCurrent(generation)) return;
+      _streamRefreshFailures++;
+      LogUtil.v('影视流过期刷新失败($_streamRefreshFailures/3): $e');
+      if (_streamRefreshFailures < 3 && _error == null) {
+        // 旧流可能还能播一阵，30 秒后再试，不打断当前播放。
+        _expiryTimer?.cancel();
+        _expiryTimer = Timer(const Duration(seconds: 30), () {
+          if (_isCurrent(generation) && _error == null && !_ended) unawaited(_refreshStream(generation));
+        });
+      } else if (_error == null && (_controller == null || _controller!.value.hasError)) {
+        // 旧流已经报错/不在了，刷新又失败：进报错态给手动重试，
+        // 不留黑屏无提示。
+        _setError(vodFriendlyError(e));
+      }
+    } finally {
+      _refreshingStream = false;
     }
   }
 
@@ -920,6 +1028,10 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       controller.pause();
       _saveHistory();
       // TV 暂停状态 UI 层一直展示不要消失（见 _syncTvControlsPin）。
+    } else if (_expiryPending || _streamExpired) {
+      // 暂停期间流已过期：恢复播放先重解析换新链并续播当前位置，
+      // 不拿过期地址硬播到报错。
+      unawaited(_refreshStream(_generation));
     } else {
       controller.play();
     }

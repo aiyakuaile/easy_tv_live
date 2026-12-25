@@ -274,11 +274,12 @@ class _VodDetailPageState extends State<VodDetailPage> {
                 });
               }
             },
-            resolve: (index, serverId) => widget.session.resolvePlayback(
+            resolve: (index, serverId, {refresh = false}) => widget.session.resolvePlayback(
               mediaId: detail.id,
               episodeId: playlist.episodes[index].id,
               playlistId: playlist.id,
               serverId: serverId,
+              reason: refresh ? 'refresh' : 'play',
             ),
           ),
         ),

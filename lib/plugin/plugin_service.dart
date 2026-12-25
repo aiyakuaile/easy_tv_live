@@ -110,6 +110,16 @@ class VodSourceSession {
   bool get hasMedia => _isCms || _runtime!.hasCapability('media');
   bool get hasLive => !_isCms && _runtime!.hasCapability('live');
 
+  /// 插件声明的调用超时（meta.timeouts），未声明用各调用点固定默认。
+  Duration _readTimeout(PluginRuntime rt, [Duration fallback = const Duration(seconds: 30)]) {
+    final declared = rt.meta.readTimeout(fallback);
+    // 探测类调用（筛选/热词/联想）有更短的宿主上限：声明值只缩短不延长，
+    // 免得输入联想等满插件的读超时。
+    return fallback < const Duration(seconds: 30) && declared > fallback ? fallback : declared;
+  }
+
+  Duration _playbackTimeout(PluginRuntime rt) => rt.meta.playbackTimeout(const Duration(seconds: 45));
+
   /// 借用保活：详情/播放/搜索页打开时调用，关闭时 [release]。
   void retain() => _refCount.retain();
 
@@ -154,7 +164,7 @@ class VodSourceSession {
 
   Future<List<VodSection>> homeSections() async {
     if (_isCms) return _cms!.homeSections();
-    final value = await _withRuntime((rt) => rt.call('home', 'getSections', {}));
+    final value = await _withRuntime((rt) => rt.call('home', 'getSections', {}, timeout: _readTimeout(rt)));
     final items = _pageItems(value);
     return items
         .whereType<Map>()
@@ -176,7 +186,7 @@ class VodSourceSession {
 
   Future<List<VodCategory>> categories() async {
     if (_isCms) return _cms!.categories();
-    final value = await _withRuntime((rt) => rt.call('catalog', 'getCategories', {}));
+    final value = await _withRuntime((rt) => rt.call('catalog', 'getCategories', {}, timeout: _readTimeout(rt)));
     final list = value is List ? value : _pageItems(value);
     final result = <VodCategory>[];
     void addAll(List<dynamic> entries) {
@@ -210,7 +220,7 @@ class VodSourceSession {
     final fallback = VodCatalogFilters(filters: category.filters, sorts: category.sorts);
     try {
       final value = await _withRuntime(
-        (rt) => rt.call('catalog', 'getFilters', {'categoryId': category.id}, timeout: const Duration(seconds: 10)),
+        (rt) => rt.call('catalog', 'getFilters', {'categoryId': category.id}, timeout: _readTimeout(rt, const Duration(seconds: 10))),
       );
       if (value == null) return fallback;
       // getFilters 有明确返回（哪怕为空）就以它为准，不再叠加静态。
@@ -239,14 +249,14 @@ class VodSourceSession {
         'cursor': ?cursor,
         if (cleanFilters.isNotEmpty) 'filters': cleanFilters,
         if (sort != null && sort.isNotEmpty) 'sort': sort,
-      }),
+      }, timeout: _readTimeout(rt)),
     );
     return _itemPage(value);
   }
 
   Future<VodPage<VodItem>> search(String query, {String? cursor}) async {
     if (_isCms) return _cms!.search(query, cursor: cursor);
-    final value = await _withRuntime((rt) => rt.call('search', 'search', {'query': query, 'cursor': ?cursor}));
+    final value = await _withRuntime((rt) => rt.call('search', 'search', {'query': query, 'cursor': ?cursor}, timeout: _readTimeout(rt)));
     return _itemPage(value);
   }
 
@@ -257,7 +267,7 @@ class VodSourceSession {
     if (_isCms) return const [];
     for (final method in const ['getHotKeywords', 'hotKeywords', 'getHotWords']) {
       try {
-        final value = await _withRuntime((rt) => rt.call('search', method, {}, timeout: const Duration(seconds: 10)));
+        final value = await _withRuntime((rt) => rt.call('search', method, {}, timeout: _readTimeout(rt, const Duration(seconds: 10))));
         final words = _keywordList(value);
         if (words.isNotEmpty) return words;
       } on PluginCallException catch (e) {
@@ -276,7 +286,9 @@ class VodSourceSession {
     if (_isCms) return null;
     for (final method in const ['suggest', 'getSuggestions']) {
       try {
-        final value = await _withRuntime((rt) => rt.call('search', method, {'query': query}, timeout: const Duration(seconds: 8)));
+        final value = await _withRuntime(
+          (rt) => rt.call('search', method, {'query': query}, timeout: _readTimeout(rt, const Duration(seconds: 8))),
+        );
         return _keywordList(value);
       } on PluginCallException catch (e) {
         if (e.code != 'UNSUPPORTED') return const [];
@@ -305,7 +317,7 @@ class VodSourceSession {
 
   Future<VodDetail> detail(String id) async {
     if (_isCms) return _cms!.detail(id);
-    final value = await _withRuntime((rt) => rt.call('media', 'getDetail', {'id': id}));
+    final value = await _withRuntime((rt) => rt.call('media', 'getDetail', {'id': id}, timeout: _readTimeout(rt)));
     final map = (value as Map).cast<String, dynamic>();
     final playlists = <VodPlaylist>[];
     for (final raw in ((map['playlists'] as List?) ?? const []).whereType<Map>()) {
@@ -383,10 +395,20 @@ class VodSourceSession {
     );
   }
 
-  Future<VodPlayback> resolvePlayback({required String mediaId, required String episodeId, String? playlistId, String? serverId}) async {
+  /// [reason] play 首次取流 / refresh 流过期后重新解析换新链。
+  Future<VodPlayback> resolvePlayback({
+    required String mediaId,
+    required String episodeId,
+    String? playlistId,
+    String? serverId,
+    String reason = 'play',
+  }) async {
     if (_isCms) {
       // 采集源中转页线路同样经解析器机制转直链，与插件源一致。
-      return _resolvePageStreams(await _cms!.resolvePlayback(mediaId: mediaId, episodeId: episodeId));
+      return _resolvePageStreams(
+        await _cms!.resolvePlayback(mediaId: mediaId, episodeId: episodeId),
+        reason: reason,
+      );
     }
     final value = await _withRuntime(
       (rt) => rt.call('media', 'resolvePlayback', {
@@ -394,15 +416,15 @@ class VodSourceSession {
         'episodeId': episodeId,
         'playlistId': ?playlistId,
         'serverId': ?serverId,
-        'reason': 'play',
+        'reason': reason,
         'codecs': ['h264', 'hevc'],
-      }, timeout: const Duration(seconds: 45)),
+      }, timeout: _playbackTimeout(rt)),
     );
-    return _resolvePageStreams(_playback(value));
+    return _resolvePageStreams(_playback(value), reason: reason);
   }
 
   Future<List<VodLiveGroup>> liveGroups() async {
-    final value = await _withRuntime((rt) => rt.call('live', 'getGroups', {}));
+    final value = await _withRuntime((rt) => rt.call('live', 'getGroups', {}, timeout: _readTimeout(rt)));
     final list = value is List ? value : _pageItems(value);
     return list.whereType<Map>().map((raw) {
       final map = raw.cast<String, dynamic>();
@@ -411,7 +433,9 @@ class VodSourceSession {
   }
 
   Future<VodPage<VodLiveChannel>> liveChannels({String? groupId, String? cursor}) async {
-    final value = await _withRuntime((rt) => rt.call('live', 'listChannels', {'groupId': ?groupId, 'cursor': ?cursor}));
+    final value = await _withRuntime(
+      (rt) => rt.call('live', 'listChannels', {'groupId': ?groupId, 'cursor': ?cursor}, timeout: _readTimeout(rt)),
+    );
     final items = _pageItems(value)
         .whereType<Map>()
         .map((raw) {
@@ -431,25 +455,29 @@ class VodSourceSession {
     return VodPage(items, _pageNext(value));
   }
 
-  Future<VodPlayback> resolveLive(String channelId, {String? serverId}) async {
+  Future<VodPlayback> resolveLive(String channelId, {String? serverId, String reason = 'play'}) async {
     final value = await _withRuntime(
       (rt) => rt.call('live', 'resolve', {
         'channelId': channelId,
         'serverId': ?serverId,
         'codecs': ['h264', 'hevc'],
-        'reason': 'play',
-      }, timeout: const Duration(seconds: 45)),
+        'reason': reason,
+      }, timeout: _playbackTimeout(rt)),
     );
-    final playback = await _resolvePageStreams(_playback(value));
+    final playback = await _resolvePageStreams(_playback(value), reason: reason);
     // 直播流统一标记 live，播放页据此不显示进度条
-    return VodPlayback(streams: playback.streams.map((e) => e.copyWith(live: true)).toList(), servers: playback.servers);
+    return VodPlayback(
+      streams: playback.streams.map((e) => e.copyWith(live: true)).toList(),
+      servers: playback.servers,
+      expiresAt: playback.expiresAt,
+    );
   }
 
   /// 数据源返回 kind=page（播放页地址）且没有可直接播的 media 流时，
   /// 在全部已订阅插件里找解析器把它转成 media/external。
   /// 指定 resolverId 优先，其次按 matches 主机模式匹配；候选逐个尝试，
   /// 解析器再返回 page 视为无效（不递归解析）。无可用解析器给友好提示。
-  Future<VodPlayback> _resolvePageStreams(VodPlayback playback) async {
+  Future<VodPlayback> _resolvePageStreams(VodPlayback playback, {String reason = 'play'}) async {
     final hasMedia = playback.streams.any((e) => e.url.isNotEmpty && e.kind == 'media');
     final page = playback.streams.where((e) => e.url.isNotEmpty && e.kind == 'page').firstOrNull;
     if (hasMedia || page == null) return playback;
@@ -476,16 +504,20 @@ class VodSourceSession {
         final value = await runtime.call('resolver', 'resolve', {
           'url': page.url,
           'headers': safeHeaders,
-          'reason': 'play',
+          'reason': reason,
           'codecs': ['h264', 'hevc'],
-        }, timeout: const Duration(seconds: 45));
+        }, timeout: runtime.meta.playbackTimeout(const Duration(seconds: 45)));
         final resolved = _playbackOf(value, runtime.meta.defaultHeaders);
         final valid = resolved.streams.where((e) => e.url.isNotEmpty && (e.kind == 'media' || e.kind == 'external')).toList();
         if (valid.isEmpty) {
           // 解析器又返回 page（或空流）：不递归，换下一个候选。
           throw PluginCallException('RESOLVER_INVALID', S.current.vodErrorResolverNeeded);
         }
-        return VodPlayback(streams: valid, servers: resolved.servers.isNotEmpty ? resolved.servers : playback.servers);
+        return VodPlayback(
+          streams: valid,
+          servers: resolved.servers.isNotEmpty ? resolved.servers : playback.servers,
+          expiresAt: resolved.expiresAt > 0 ? resolved.expiresAt : playback.expiresAt,
+        );
       } catch (e) {
         lastError = e;
         LogUtil.v('解析器 ${candidate.id} 解析失败: $e');
@@ -516,7 +548,7 @@ class VodSourceSession {
         .toList();
     // 合并插件默认请求头（防盗链），流自身 headers 优先
     final merged = streams.map((stream) => stream.copyWith(headers: {...defaultHeaders, ...stream.headers})).toList();
-    return VodPlayback(streams: merged, servers: servers);
+    return VodPlayback(streams: merged, servers: servers, expiresAt: normalizeExpiresAt(map['expiresAt']));
   }
 
   VodPage<VodItem> _itemPage(dynamic value) {

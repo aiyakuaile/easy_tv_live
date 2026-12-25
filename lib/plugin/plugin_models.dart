@@ -10,6 +10,21 @@ int _intValue(dynamic value) {
   return 0;
 }
 
+/// meta.timeouts 秒数容错解析（数字/字符串数字，其余 0）。
+int _timeoutSec(dynamic value) {
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? 0;
+  return 0;
+}
+
+/// 流过期时间归一化为毫秒 epoch：插件声明毫秒，部分给秒；
+/// 小于 1e11 的按秒放大，无效/缺失返回 0。
+int normalizeExpiresAt(dynamic value) {
+  final n = value is num ? value.toInt() : (value is String ? int.tryParse(value) ?? 0 : 0);
+  if (n <= 0) return 0;
+  return n < 100000000000 ? n * 1000 : n;
+}
+
 /// 一条影视订阅（一个订阅地址，内含一个或多个源）。
 class PluginSubscription {
   final String url;
@@ -187,6 +202,12 @@ class PluginMeta {
   final Map<String, String> defaultHeaders;
   final List<Map<String, dynamic>> settings;
 
+  /// 插件声明的调用超时（秒）：read 读类（首页/分类/搜索/详情/直播列表），
+  /// playback 取流类（resolvePlayback/resolveLive/解析器）。0 表示未声明，
+  /// 宿主用固定默认值。
+  final int readTimeoutSec;
+  final int playbackTimeoutSec;
+
   const PluginMeta({
     required this.id,
     required this.name,
@@ -199,7 +220,15 @@ class PluginMeta {
     this.allowInsecureHttp = false,
     this.defaultHeaders = const {},
     this.settings = const [],
+    this.readTimeoutSec = 0,
+    this.playbackTimeoutSec = 0,
   });
+
+  /// 读类调用超时：声明值钳在 5–120 秒，未声明用宿主默认。
+  Duration readTimeout(Duration fallback) => readTimeoutSec > 0 ? Duration(seconds: readTimeoutSec.clamp(5, 120)) : fallback;
+
+  /// 取流类调用超时：声明值钳在 5–180 秒，未声明用宿主默认。
+  Duration playbackTimeout(Duration fallback) => playbackTimeoutSec > 0 ? Duration(seconds: playbackTimeoutSec.clamp(5, 180)) : fallback;
 
   factory PluginMeta.fromJson(Map<String, dynamic> json) => PluginMeta(
     id: json['id']?.toString() ?? '',
@@ -213,6 +242,8 @@ class PluginMeta {
     allowInsecureHttp: json['allowInsecureHttp'] == true,
     defaultHeaders: ((json['defaultHeaders'] as Map?) ?? const {}).map((k, v) => MapEntry(k.toString(), v.toString())),
     settings: ((json['settings'] as List?) ?? const []).whereType<Map>().map((e) => e.cast<String, dynamic>()).toList(),
+    readTimeoutSec: _timeoutSec((json['timeouts'] as Map?)?['read']),
+    playbackTimeoutSec: _timeoutSec((json['timeouts'] as Map?)?['playback']),
   );
 }
 
@@ -671,6 +702,10 @@ class VodStream {
 
   /// kind=page 时数据源指定的解析器插件 id；空表示按主机模式匹配。
   final String resolverId;
+
+  /// 流地址过期时间（毫秒 epoch，0 未声明）。过期后宿主带
+  /// reason:"refresh" 重新解析换新链。
+  final int expiresAt;
   const VodStream({
     required this.url,
     this.format = '',
@@ -679,6 +714,7 @@ class VodStream {
     this.live = false,
     this.headers = const {},
     this.resolverId = '',
+    this.expiresAt = 0,
   });
 
   factory VodStream.fromJson(Map<String, dynamic> json) => VodStream(
@@ -689,9 +725,10 @@ class VodStream {
     live: json['live'] == true,
     headers: _headersOf(json['headers']),
     resolverId: json['resolverId']?.toString() ?? '',
+    expiresAt: normalizeExpiresAt(json['expiresAt']),
   );
 
-  VodStream copyWith({bool? live, Map<String, String>? headers}) => VodStream(
+  VodStream copyWith({bool? live, Map<String, String>? headers, int? expiresAt}) => VodStream(
     url: url,
     format: format,
     kind: kind,
@@ -699,6 +736,7 @@ class VodStream {
     live: live ?? this.live,
     headers: headers ?? this.headers,
     resolverId: resolverId,
+    expiresAt: expiresAt ?? this.expiresAt,
   );
 }
 
@@ -706,7 +744,18 @@ class VodStream {
 class VodPlayback {
   final List<VodStream> streams;
   final List<({String id, String label})> servers;
-  const VodPlayback({required this.streams, this.servers = const []});
+
+  /// 播放结果层声明的过期时间（毫秒 epoch，0 未声明）；
+  /// 多数插件挂在这一层，个别挂在单条 stream 上，两层都认。
+  final int expiresAt;
+  const VodPlayback({required this.streams, this.servers = const [], this.expiresAt = 0});
+
+  /// 首选流的有效过期时间：stream 层优先，其次结果层。
+  int get effectiveExpiresAt {
+    final stream = firstStream;
+    if (stream != null && stream.expiresAt > 0) return stream.expiresAt;
+    return expiresAt;
+  }
 
   /// 首选可播放流：media 优先，其次 external；page 是待解析的播放页，
   /// 不直接播（会话层先经解析器转成 media/external）。

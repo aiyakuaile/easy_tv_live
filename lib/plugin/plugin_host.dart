@@ -50,6 +50,14 @@ class PluginRuntime {
 
   bool get isDisposed => _disposed;
 
+  /// 插件声明的镜像端点（endpoints.list()），无声明为空。
+  List<({String id, String label, String url})> _endpoints = const [];
+
+  /// 当前端点下标；请求失败自动换下一个镜像重试。
+  int _endpointIndex = 0;
+
+  List<({String id, String label, String url})> get endpoints => _endpoints;
+
   PluginRuntime._(this.meta, this._js, this._bridge);
 
   /// QuickJS C 栈上限。flutter_qjs_next 默认 Windows 只有 256KiB、
@@ -130,6 +138,7 @@ ${_transformModule(source)}
       if (resolvedKeys is List && resolvedKeys.isNotEmpty) {
         bridge.capabilities = resolvedKeys.map((e) => e.toString()).toSet();
       }
+      await runtime._loadEndpoints();
       return runtime;
     } catch (e) {
       runtime.dispose();
@@ -150,11 +159,77 @@ ${_transformModule(source)}
     if (_disposed) throw PluginCallException('INTERNAL', S.current.pluginUnloaded, unloaded: true);
     _activeCalls++;
     try {
-      return await _callLocked(namespace, method, params, timeout);
+      // 镜像换线：网络类失败且还有未试过的端点时，切换
+      // hg.endpoint.current 后重试同一调用；每个端点最多试一次。
+      // 插件内部自己换线的逻辑不受影响（它读到的 current 只是起点）。
+      final tried = <int>{_endpointIndex};
+      while (true) {
+        try {
+          return await _callLocked(namespace, method, params, timeout);
+        } on PluginCallException catch (e) {
+          if (!_isMirrorRetryable(e) || _endpoints.length < 2 || tried.length >= _endpoints.length) rethrow;
+          var next = _endpointIndex;
+          do {
+            next = (next + 1) % _endpoints.length;
+          } while (tried.contains(next));
+          tried.add(next);
+          _setEndpoint(next);
+          LogUtil.v('插件[${meta.id}] 请求失败换镜像重试: ${_endpoints[next].label} ${_endpoints[next].url} code=${e.code}');
+        }
+      }
     } finally {
       _activeCalls--;
       if (_disposePending && _activeCalls == 0) _disposeJs();
     }
+  }
+
+  /// 值得换镜像重试的失败：连接/超时/上游 5xx 类。
+  /// 参数错误、内容锁定、不支持等换域名也一样，不重试。
+  bool _isMirrorRetryable(PluginCallException e) => e.code == 'NETWORK' || e.code == 'TIMEOUT' || e.code == 'UPSTREAM_ERROR';
+
+  String get _endpointStorageKey => 'plugin_endpoint_${meta.id}';
+
+  /// 读取插件声明的镜像端点并注入 hg.endpoint.current：
+  /// 优先上次成功换线记住的端点，否则第一个（主站）。
+  /// 声明缺失/读取失败不影响插件使用，current 保持 null，
+  /// 插件回退自己写死的站点地址。
+  Future<void> _loadEndpoints() async {
+    if (!hasCapability('endpoints')) return;
+    try {
+      final value = await _callLocked('endpoints', 'list', {}, meta.readTimeout(const Duration(seconds: 10)));
+      if (value is! List) return;
+      final list = <({String id, String label, String url})>[];
+      for (final raw in value.whereType<Map>()) {
+        final map = raw.cast<String, dynamic>();
+        final url = map['url']?.toString() ?? '';
+        final uri = Uri.tryParse(url);
+        if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || uri.host.isEmpty) continue;
+        list.add((
+          id: map['id']?.toString() ?? url,
+          label: (map['label'] ?? map['id'] ?? url).toString(),
+          url: url.replaceAll(RegExp(r'/+$'), ''),
+        ));
+      }
+      if (list.isEmpty) return;
+      _endpoints = list;
+      final savedId = SpUtil.getString(_endpointStorageKey);
+      final savedIndex = list.indexWhere((e) => e.id == savedId);
+      _setEndpoint(savedIndex >= 0 ? savedIndex : 0, persist: false);
+    } catch (e) {
+      LogUtil.v('插件[${meta.id}] 读取镜像端点失败: $e');
+    }
+  }
+
+  /// 切换当前端点：改写 JS 侧 __hgEndpointCurrent 并记住选择，
+  /// 下次加载直接从可用镜像起步。
+  void _setEndpoint(int index, {bool persist = true}) {
+    if (index < 0 || index >= _endpoints.length) return;
+    _endpointIndex = index;
+    final endpoint = _endpoints[index];
+    try {
+      _js.evaluate('globalThis.__hgEndpointCurrent = ${jsonEncode({'id': endpoint.id, 'label': endpoint.label, 'url': endpoint.url})};');
+    } catch (_) {}
+    if (persist) unawaited(SpUtil.putString(_endpointStorageKey, endpoint.id));
   }
 
   Future<dynamic> _callLocked(String namespace, String method, Map<String, dynamic> params, Duration timeout) async {
@@ -401,8 +476,16 @@ ${_transformModule(source)}
     env: __env,
     PluginError,
     endpoint: {
-      current: null,
-      url(path) { throw new PluginError('UNSUPPORTED', ${jsonEncode(S.current.siteLineNotSet)}); },
+      // 当前镜像端点 {id,label,url}，宿主在 endpoints.list() 后注入，
+      // 请求失败换镜像时由宿主改写，插件每次请求读 current 取 origin。
+      get current() { return globalThis.__hgEndpointCurrent || null; },
+      url(path) {
+        const cur = globalThis.__hgEndpointCurrent;
+        if (!cur || !cur.url) throw new PluginError('UNSUPPORTED', ${jsonEncode(S.current.siteLineNotSet)});
+        const base = String(cur.url).replace(/[/]+\$/, '');
+        const p = String(path || '');
+        return p ? base + (p.startsWith('/') ? p : '/' + p) : base;
+      },
     },
     http: {
       fetch(request) { return asyncCall('http.fetch', [request || {}]); },
