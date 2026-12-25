@@ -54,14 +54,14 @@ class GithubProxy {
 
   static const _githubHosts = {'github.com', 'raw.githubusercontent.com', 'gist.github.com', 'gist.githubusercontent.com'};
 
-  static const _modeKey = 'dataProxyMode';
+  static const _modeKey = 'dataProxyModeV2';
 
   static DataProxyMode? _mode;
 
-  /// 当前模式（无设置默认自动；老 manual 升自动，老 direct 保留为关）。
+  /// 当前模式（无设置默认自动）。
   static DataProxyMode get mode {
     _mode ??= switch (SpUtil.getString(_modeKey, defValue: '') ?? '') {
-      'direct' || 'off' => DataProxyMode.off,
+      'off' => DataProxyMode.off,
       _ => DataProxyMode.auto,
     };
     return _mode!;
