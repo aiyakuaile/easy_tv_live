@@ -138,6 +138,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "pushNow": MessageLookupByLibrary.simpleMessage("立即推送"),
     "refresh": MessageLookupByLibrary.simpleMessage("刷新"),
     "remoteConfigParseError": MessageLookupByLibrary.simpleMessage("远程配置无法解析"),
+    "remoteConfigLocked": MessageLookupByLibrary.simpleMessage("远程配置生效中，删除远程配置后可修改"),
     "responseNotValidJson": MessageLookupByLibrary.simpleMessage("响应不是合法 JSON"),
     "responseTooLarge": MessageLookupByLibrary.simpleMessage("响应体过大"),
     "rewardList": MessageLookupByLibrary.simpleMessage("赞赏名单"),

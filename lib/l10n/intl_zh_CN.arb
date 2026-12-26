@@ -433,6 +433,7 @@
   "processing": "正在处理…",
   "syncSuccess": "同步成功",
   "remoteConfigParseError": "远程配置无法解析",
+  "remoteConfigLocked": "远程配置生效中，删除远程配置后可修改",
   "directConnection": "直连",
   "unavailable": "不可用",
   "invalidResponseContent": "返回内容无效",

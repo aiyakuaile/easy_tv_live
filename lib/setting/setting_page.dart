@@ -24,6 +24,7 @@ import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
+import '../widget/app_toast.dart';
 import '../provider/theme_provider.dart';
 
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
@@ -466,7 +467,14 @@ class _SettingPageState extends State<SettingPage> {
             _ThemeColorPicker(
               remoteFocus: remoteFocus,
               selectedId: theme.themeColorId,
-              onSelect: (id) => context.read<ThemeProvider>().setThemeColor(id),
+              onSelect: (id) {
+                final theme = context.read<ThemeProvider>();
+                if (theme.isRemoteLocked) {
+                  AppToast.show(S.current.remoteConfigLocked);
+                  return;
+                }
+                theme.setThemeColor(id);
+              },
             ),
             const Divider(height: 1, thickness: 1, indent: 70, endIndent: 12, color: Color(0xFF232830)),
             if (phonePortrait)
@@ -482,7 +490,13 @@ class _SettingPageState extends State<SettingPage> {
                         ? S.current.defaultText
                         : theme.fontFamily,
                   ),
-                  onTap: () => _openFontSettings(context),
+                  onTap: () {
+                    if (context.read<ThemeProvider>().isRemoteLocked) {
+                      AppToast.show(S.current.remoteConfigLocked);
+                      return;
+                    }
+                    _openFontSettings(context);
+                  },
                 ),
               )
             else ...[
@@ -567,7 +581,13 @@ class _SettingPageState extends State<SettingPage> {
                 DataProxyMode.auto => S.current.setAuto,
               },
             ),
-            onTap: () => _showProxyDialog(context),
+            onTap: () {
+              if (context.read<ThemeProvider>().isRemoteLocked) {
+                AppToast.show(S.current.remoteConfigLocked);
+                return;
+              }
+              _showProxyDialog(context);
+            },
           ),
         ],
       ),

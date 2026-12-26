@@ -138,6 +138,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "pushNow": MessageLookupByLibrary.simpleMessage("Push"),
     "refresh": MessageLookupByLibrary.simpleMessage("Refresh"),
     "remoteConfigParseError": MessageLookupByLibrary.simpleMessage("Bad remote config"),
+    "remoteConfigLocked": MessageLookupByLibrary.simpleMessage("Remote config is active. Delete it to make changes"),
     "responseNotValidJson": MessageLookupByLibrary.simpleMessage("Bad JSON"),
     "responseTooLarge": MessageLookupByLibrary.simpleMessage("Response too big"),
     "rewardList": MessageLookupByLibrary.simpleMessage("Donors"),

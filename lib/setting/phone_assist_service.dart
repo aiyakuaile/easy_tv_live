@@ -199,6 +199,11 @@ class PhoneAssistService {
           _respondJson(request, HttpStatus.ok, {'ok': true, 'message': S.current.tvParseSuccess});
         }
       case '/sync':
+        if (_remoteLocked) {
+          AppToast.show(S.current.remoteConfigLocked);
+          _respondJson(request, HttpStatus.ok, {'ok': false, 'message': S.current.remoteConfigLocked});
+          break;
+        }
         _respondJson(request, HttpStatus.ok, {'msg': '同步成功'});
         final ctx = _context;
         if (ctx != null && ctx.mounted) await DeviceSyncUtil.applyAllSettings(ctx, data);
@@ -216,7 +221,17 @@ class PhoneAssistService {
     }
   }
 
+  bool get _remoteLocked {
+    final ctx = _context;
+    return ctx != null && ctx.mounted && ctx.read<ThemeProvider>().isRemoteLocked;
+  }
+
   Future<void> _pushSubscription(HttpRequest request, Map<String, dynamic> data) async {
+    if (_remoteLocked) {
+      AppToast.show(S.current.remoteConfigLocked);
+      _respondJson(request, HttpStatus.ok, {'ok': false, 'message': S.current.remoteConfigLocked});
+      return;
+    }
     final url = (data['url'] as String?)?.trim() ?? '';
     if (!url.startsWith('http')) {
       AppToast.error(S.current.tvParsePushError);
@@ -229,6 +244,11 @@ class PhoneAssistService {
   }
 
   Future<void> _editSubscription(HttpRequest request, Map<String, dynamic> data) async {
+    if (_remoteLocked) {
+      AppToast.show(S.current.remoteConfigLocked);
+      _respondJson(request, HttpStatus.ok, {'ok': false, 'message': S.current.remoteConfigLocked});
+      return;
+    }
     final oldLink = (data['oldLink'] as String?)?.trim() ?? '';
     final newLink = (data['newLink'] as String?)?.trim() ?? '';
     String? error;
@@ -257,6 +277,11 @@ class PhoneAssistService {
   }
 
   Future<void> _deleteSubscription(HttpRequest request, Map<String, dynamic> data) async {
+    if (_remoteLocked) {
+      AppToast.show(S.current.remoteConfigLocked);
+      _respondJson(request, HttpStatus.ok, {'ok': false, 'message': S.current.remoteConfigLocked});
+      return;
+    }
     final link = (data['link'] as String?)?.trim() ?? '';
     String? error;
     if (data['type'] == 'vod') {
@@ -294,7 +319,8 @@ class PhoneAssistService {
     _applyingRemote = true;
     AppLoading.show(status: S.current.setProcessingRemoteConfig);
     try {
-      final isApply = await RemoteUtil.getRemoteData(context, false);
+      // 手机推送强制重应用：dtaId 没变也重新拉取应用。
+      final isApply = await RemoteUtil.getRemoteData(context, force: true);
       if (isApply) AppToast.success(S.current.setApplyConfigSuccess);
       return isApply;
     } catch (e) {

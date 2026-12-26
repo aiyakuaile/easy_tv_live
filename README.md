@@ -49,7 +49,7 @@
 遵守主流的影视App的交互方式，请自行探索体验，同时为TV深度定制，TV观影新体验。
 
 ### 远程配置功能
->支持远程配置的字段，您可以前往[极简TV远程配置项](https://aiyakuaile.github.io/tv-setting)页面进行设置。
+>支持远程配置的字段，v2请前往[极简TV远程配置项 v2](https://aiyakuaile.github.io/tv-setting)页面进行设置，v3请前往[极简TV远程配置项 v3](https://aiyakuaile.github.io/tv-setting-v3)页面进行设置。
 设置完成后，您可以点击页面下方的`下载数据`或者`复制Json`按钮。
 > 
 > 拿到Json数据后，您可以在Github或Gitee(码云)新建一个仓库，将Json数据上传到仓库后，获取到上传过文件的Raw链接。
@@ -59,7 +59,7 @@
 > 之后在应用的设置页面，`远程配置`一栏中添加此链接。
 >
 > TV端可以通过扫码推送添加后，程序会自动应用配置。其他端粘贴链接后，点击`应用远程配置`按钮，即可完成。
-> >直接修改Json数据是不会生效的，当需要覆盖应用的设置时，Json字段中的`dtaId`必须改变。如果你使用的是[极简TV远程配置项](https://aiyakuaile.github.io/tv-setting)
+> >直接修改Json数据是不会生效的，当需要覆盖应用的设置时，Json字段中的`dtaId`必须改变。如果你使用的是[极简TV远程配置项 v2](https://aiyakuaile.github.io/tv-setting)或[极简TV远程配置项 v3](https://aiyakuaile.github.io/tv-setting-v3)
 来生成的Json数据的，则无需担心，程序会自动修改`dtaId`
 
 

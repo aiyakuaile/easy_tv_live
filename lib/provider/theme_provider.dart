@@ -1,5 +1,3 @@
-import 'package:easy_tv_live/entity/remote_model.dart';
-import 'package:easy_tv_live/util/m3u_util.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sp_util/sp_util.dart';
 
@@ -35,6 +33,11 @@ class ThemeProvider extends ChangeNotifier {
   int get prePlaySerialNum => _prePlaySerialNum;
   int get timeoutSwitchLine => _timeoutSwitchLine;
   bool get isOpenRemoteControl => _remoteControlLink != null && _remoteControlLink!.isNotEmpty;
+
+  /// 远程配置生效即锁定订阅/数据代理/外观三链路：
+  /// 本地修改一律拒绝，删除远程配置后自动解锁。
+  /// 远程配置自身应用走 fromRemote 绕过。
+  bool get isRemoteLocked => isOpenRemoteControl;
   String? get remoteControlLink => _remoteControlLink;
   String get themeColorId => _themeColorId;
   AppThemeColor get themeColor => AppTheme.byId(_themeColorId);
@@ -57,7 +60,8 @@ class ThemeProvider extends ChangeNotifier {
     }
   }
 
-  void setThemeColor(String id) {
+  void setThemeColor(String id, {bool fromRemote = false}) {
+    if (isRemoteLocked && !fromRemote) return;
     final color = AppTheme.byId(id);
     if (color.id == _themeColorId) return;
     SpUtil.putString('themeColor', color.id);
@@ -66,7 +70,8 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setFontFamily(String fontFamilyName, [String fontFullUrl = '', String fontDisplayName = '']) {
+  void setFontFamily(String fontFamilyName, [String fontFullUrl = '', String fontDisplayName = '', bool fromRemote = false]) {
+    if (isRemoteLocked && !fromRemote) return;
     SpUtil.putString('appFontFamily', fontFamilyName);
     SpUtil.putString('appFontUrl', fontFullUrl);
     SpUtil.putString('appFontDisplayName', fontDisplayName);
@@ -85,7 +90,8 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setTextScale(double textScaleFactor) {
+  void setTextScale(double textScaleFactor, {bool fromRemote = false}) {
+    if (isRemoteLocked && !fromRemote) return;
     SpUtil.putDouble('fontScale', textScaleFactor);
     _textScaleFactor = textScaleFactor;
     notifyListeners();
@@ -97,7 +103,8 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDataProxyMode(DataProxyMode mode) {
+  void setDataProxyMode(DataProxyMode mode, {bool fromRemote = false}) {
+    if (isRemoteLocked && !fromRemote) return;
     GithubProxy.setMode(mode);
     notifyListeners();
   }
@@ -129,31 +136,10 @@ class ThemeProvider extends ChangeNotifier {
   void setRemoteControlLink(String? link) {
     SpUtil.putString('remoteControlLink', link ?? '');
     _remoteControlLink = link;
-    notifyListeners();
-  }
-
-  Future<void> setRemoteData(RemoteModel model) async {
-    SpUtil.putInt('remoteDtaId', model.dtaId!);
-    await M3uUtil.saveLocalData(model.channels ?? []);
-    SpUtil.putInt('timeoutSwitchLine', model.timeoutSwitchLine!);
-    _timeoutSwitchLine = model.timeoutSwitchLine!;
-    SpUtil.putBool('leftRightSelect', model.leftRightSelect!);
-    _useLeftRightSelect = model.leftRightSelect!;
-    SpUtil.putDouble('fontScale', model.fontScale!);
-    _textScaleFactor = model.fontScale!;
-    SpUtil.putBool('autoUpdate', model.autoUpdate!);
-    _useAutoUpdate = model.autoUpdate!;
-    SpUtil.putBool('lightVersionCheck', model.lightVersionCheck!);
-    _useLightVersionCheck = model.lightVersionCheck!;
-    SpUtil.putString('appFontFamily', model.appFontFamily!);
-    SpUtil.putString('appFontUrl', model.appFontUrl!);
-    // 远程配置不带字体显示名，清掉旧名，字体清单加载后自动补齐。
-    SpUtil.putString('appFontDisplayName', '');
-    _fontFamily = model.appFontFamily!;
-    _fontUrl = model.appFontUrl!;
-    _fontDisplayName = '';
-    if (_fontFamily != 'system') {
-      await FontUtil().loadFont(_fontUrl, _fontFamily);
+    if (link == null || link.isEmpty) {
+      // 删除远程配置连同已应用标记一起清掉，之后重新添加
+      // 同一份配置也会重新应用。
+      SpUtil.remove('remoteDtaId');
     }
     notifyListeners();
   }

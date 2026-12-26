@@ -433,6 +433,7 @@
   "processing": "Processing…",
   "syncSuccess": "Synced",
   "remoteConfigParseError": "Bad remote config",
+  "remoteConfigLocked": "Remote config is active. Delete it to make changes",
   "directConnection": "Direct",
   "unavailable": "Unavailable",
   "invalidResponseContent": "Bad response",

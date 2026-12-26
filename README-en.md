@@ -47,7 +47,7 @@ EasyTV is a lightweight IPTV player for all platforms, including Android TV big 
 ![image_4](https://raw.githubusercontent.com/aiyakuaile/easy_tv_live/main/img_4.png)
 
 ### Remote Configuration
-> Fields that support remote configuration can be set on the [EasyTV Remote Configuration](https://aiyakuaile.github.io/tv-setting) page. When you are done, click the `Download Data` or `Copy JSON` button at the bottom of the page.
+> Fields that support remote configuration can be set on the [EasyTV Remote Configuration v2](https://aiyakuaile.github.io/tv-setting) page for v2, or the [EasyTV Remote Configuration v3](https://aiyakuaile.github.io/tv-setting-v3) page for v3. When you are done, click the `Download Data` or `Copy JSON` button at the bottom of the page.
 >
 > With the JSON data in hand, create a repository on GitHub or Gitee, upload the JSON file, and get the raw link to the uploaded file.
 >
@@ -56,7 +56,7 @@ EasyTV is a lightweight IPTV player for all platforms, including Android TV big 
 > Then add the link under `Remote Configuration` in the app's settings.
 >
 > On TV, push the link by scanning the QR code and the app applies the configuration automatically. On other platforms, paste the link and tap `Apply Remote Configuration`.
-> > Editing the JSON directly does not take effect: to override the app's settings, the `dtaId` field in the JSON must change. If you generate the JSON with the [EasyTV Remote Configuration](https://aiyakuaile.github.io/tv-setting) page, this is handled for you — the page updates `dtaId` automatically.
+> > Editing the JSON directly does not take effect: to override the app's settings, the `dtaId` field in the JSON must change. If you generate the JSON with the [EasyTV Remote Configuration v2](https://aiyakuaile.github.io/tv-setting) or [EasyTV Remote Configuration v3](https://aiyakuaile.github.io/tv-setting-v3) page, this is handled for you — the page updates `dtaId` automatically.
 
 
 ### User-Agent

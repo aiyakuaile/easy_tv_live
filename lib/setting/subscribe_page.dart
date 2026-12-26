@@ -24,7 +24,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:sp_util/sp_util.dart';
 
+import 'package:provider/provider.dart';
+
 import '../entity/sub_scribe_model.dart';
+import '../provider/theme_provider.dart';
 import '../generated/l10n.dart';
 
 import 'package:easy_tv_live/widget/app_focusable.dart';
@@ -73,6 +76,15 @@ class _SubScribePageState extends State<SubScribePage> {
   /// 首次加载完成标记：未完成时列表为空不算无订阅，避免空状态闪现。
   bool _loaded = false;
 
+  /// 远程配置生效时订阅锁定：增删/编辑/激活/刷新/源开关/同步
+  /// 一律拦截并提示，删除远程配置后解锁。条目保持可聚焦，
+  /// 确认时提示原因（TV 遥控同样可达）。
+  bool _guardRemoteLocked() {
+    if (!context.read<ThemeProvider>().isRemoteLocked) return false;
+    AppToast.show(S.current.remoteConfigLocked);
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -111,6 +123,7 @@ class _SubScribePageState extends State<SubScribePage> {
 
   Future<void> _pasteClipboard() async {
     if (EnvUtil.isTV() || _checkingClipboard) return;
+    if (context.read<ThemeProvider>().isRemoteLocked) return;
     _checkingClipboard = true;
     try {
       final clipData = await Clipboard.getData(Clipboard.kTextPlain);
@@ -452,12 +465,14 @@ class _SubScribePageState extends State<SubScribePage> {
       compact: compact,
       active: PluginStore.activeState.isLiveActive(selected: model.selected == true),
       onDelete: () async {
+        if (_guardRemoteLocked()) return;
         _m3uList.remove(model);
         await M3uUtil.saveLocalData(_m3uList);
         await SubscriptionAddUtil.reconcileActiveAfterDelete();
         await _getData();
       },
       onUse: () async {
+        if (_guardRemoteLocked()) return;
         for (var element in _m3uList) {
           element.selected = false;
         }
@@ -468,6 +483,7 @@ class _SubScribePageState extends State<SubScribePage> {
         setState(() {});
       },
       onEdit: (val) async {
+        if (_guardRemoteLocked()) return;
         final error = await SubscriptionAddUtil.editSubscriptionLink(model.link ?? '', val);
         if (error != null) AppToast.error(error);
         await _getData();
@@ -479,6 +495,7 @@ class _SubScribePageState extends State<SubScribePage> {
   /// 刷新中按钮转圈禁用并有加载提示，成功/失败都有结果提示；
   /// 失败只展示友好文案，原始异常只记日志。
   Future<void> _refreshVodSubscription(PluginSubscription subscription) async {
+    if (_guardRemoteLocked()) return;
     if (_refreshingUrls.contains(subscription.url)) return;
     setState(() => _refreshingUrls.add(subscription.url));
     AppLoading.show(status: S.current.setRefreshingSubscription);
@@ -586,6 +603,7 @@ class _SubScribePageState extends State<SubScribePage> {
                 TvFocusEffect(
                   focusRadius: 13,
                   onSelect: () async {
+                    if (_guardRemoteLocked()) return;
                     await PluginStore.removeSubscription(subscription.url);
                     await SubscriptionAddUtil.reconcileActiveAfterDelete();
                     await _getData();
@@ -593,6 +611,7 @@ class _SubScribePageState extends State<SubScribePage> {
                   child: TextButton(
                     style: _buttonStyle(compact: compact),
                     onPressed: () async {
+                      if (_guardRemoteLocked()) return;
                       await PluginStore.removeSubscription(subscription.url);
                       await SubscriptionAddUtil.reconcileActiveAfterDelete();
                       await _getData();
@@ -605,6 +624,7 @@ class _SubScribePageState extends State<SubScribePage> {
                   onSelect: active
                       ? () {}
                       : () async {
+                          if (_guardRemoteLocked()) return;
                           await PluginStore.activateVod(subscription.url);
                           setState(() {});
                           AppToast.show(S.current.setSwitchedToVodHome);
@@ -615,6 +635,7 @@ class _SubScribePageState extends State<SubScribePage> {
                     onPressed: active
                         ? () {}
                         : () async {
+                            if (_guardRemoteLocked()) return;
                             await PluginStore.activateVod(subscription.url);
                             setState(() {});
                             AppToast.show(S.current.setSwitchedToVodHome);
@@ -744,6 +765,7 @@ class _SubScribePageState extends State<SubScribePage> {
                       subtitle: S.current.setShowAdultSourcesSubtitle,
                       value: PluginStore.showMatureFor(fresh.url),
                       onChanged: (value) async {
+                        if (_guardRemoteLocked()) return;
                         await PluginStore.setShowMatureFor(fresh.url, value);
                         setSheetState(() {});
                         setState(() {});
@@ -771,6 +793,7 @@ class _SubScribePageState extends State<SubScribePage> {
                               : null,
                           value: PluginStore.isSourceEnabled(fresh.url, source.id),
                           onChanged: (value) async {
+                            if (_guardRemoteLocked()) return;
                             await PluginStore.setSourceEnabled(fresh.url, source.id, value);
                             setSheetState(() {});
                             setState(() {});
@@ -791,6 +814,7 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   Future<void> _addLocalM3u() async {
+    if (_guardRemoteLocked()) return;
     final picked = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['m3u', 'm3u8', 'txt']);
     if (picked != null) {
       // 把文件拷进应用支持目录再存路径：系统文件选择器给的可能是缓存副本，
@@ -834,6 +858,7 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   Future<void> _addM3uSource() async {
+    if (_guardRemoteLocked()) return;
     if (widget.isTV) {
       await PhoneAssistButton.showPhoneAssistQrDialog(context, (text) {
         if (text.isNotEmpty) _pareUrl(text);
@@ -929,11 +954,13 @@ class _SubScribePageState extends State<SubScribePage> {
   }
 
   Future<void> _pareUrl(String res) async {
+    if (_guardRemoteLocked()) return;
     final ok = await SubscriptionAddUtil.addOnlineSubscription(res);
     if (ok && mounted) await _getData();
   }
 
   Future<void> _showSyncBottomSheet() async {
+    if (_guardRemoteLocked()) return;
     final res = await showModalBottomSheet<int>(
       context: context,
       constraints: BoxConstraints(maxWidth: AdaptiveSubPage.sheetMaxWidthFor(MediaQuery.sizeOf(context)) ?? double.infinity),

@@ -1493,6 +1493,11 @@ class S {
     return Intl.message('远程配置无法解析', name: 'remoteConfigParseError', desc: '', args: []);
   }
 
+  /// `远程配置生效中，删除远程配置后可修改`
+  String get remoteConfigLocked {
+    return Intl.message('远程配置生效中，删除远程配置后可修改', name: 'remoteConfigLocked', desc: '', args: []);
+  }
+
   /// `直连`
   String get directConnection {
     return Intl.message('直连', name: 'directConnection', desc: '', args: []);

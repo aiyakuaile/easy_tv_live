@@ -25,11 +25,56 @@ class SubscriptionLinkParts {
   const SubscriptionLinkParts({required this.base, required this.params, this.rawParams = const [], this.fragment = ''});
 }
 
+/// 静默添加一条订阅的结果（远程配置批量添加用，不弹 toast/loading）。
+enum SubscriptionAddOutcome {
+  /// 新加了一条直播订阅。
+  addedLive,
+
+  /// 新加了一条影视订阅。
+  addedVod,
+
+  /// 链接已存在（直播或影视），跳过。
+  exists,
+
+  /// 不是 http 链接，没加。
+  invalid,
+}
+
 class SubscriptionAddUtil {
   SubscriptionAddUtil._();
 
   /// 直播与影视是否一条订阅都没有（首次安装/删光后）。
   static bool get hasAnySubscription => M3uUtil.liveSubscriptionsSync().isNotEmpty || PluginStore.loadSubscriptions().isNotEmpty;
+
+  /// 静默添加：自动识别直播/影视，已存在跳过，不弹任何提示，
+  /// 也不做激活（激活时机由调用方决定：手动添加的首个订阅规则、
+  /// 远程配置的清单首个订阅规则）。识别失败抛异常，
+  /// 调用方决定提示还是记日志跳过。[selectLive] 为 true 时
+  /// 新加的直播订阅设为选中（切回直播时使用哪一条）。
+  /// 返回结果与影视添加时跳过的不支持条目数。
+  static Future<({SubscriptionAddOutcome outcome, int skipped})> addOnlineSubscriptionQuiet(String url, {bool selectLive = false}) async {
+    final res = url.trim();
+    final live = await M3uUtil.getLocalData();
+    if (live.any((element) => element.link == res) || PluginStore.loadSubscriptions().any((e) => e.url == res)) {
+      return (outcome: SubscriptionAddOutcome.exists, skipped: 0);
+    }
+    if (!res.startsWith('http')) {
+      return (outcome: SubscriptionAddOutcome.invalid, skipped: 0);
+    }
+    final skipped = await PluginStore.tryAddVodSubscription(res);
+    if (skipped >= 0) {
+      return (outcome: SubscriptionAddOutcome.addedVod, skipped: skipped);
+    }
+    live.add(
+      SubScribeModel(
+        time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
+        link: res,
+        selected: selectLive,
+      ),
+    );
+    await M3uUtil.saveLocalData(live);
+    return (outcome: SubscriptionAddOutcome.addedLive, skipped: 0);
+  }
 
   static Future<bool> addOnlineSubscription(String url) async {
     final res = url.trim();
@@ -38,36 +83,37 @@ class SubscriptionAddUtil {
     // 并切到对应首页，不用再手动启用。后加的订阅不抢激活、
     // 不切首页，由用户在订阅管理手动启用切换。
     final isFirst = !hasAnySubscription;
+    if (!res.startsWith('http')) {
+      // 本地文件路径等非 http 输入与已存直播链接重复时提示重复，
+      // 其余提示链接不对；都不走识别、不闪 loading。
+      final live = await M3uUtil.getLocalData();
+      AppToast.show(live.any((element) => element.link == res) ? S.current.addRepeat : S.current.addNoHttpLink);
+      return false;
+    }
     try {
-      if (res.startsWith('http')) {
-        AppLoading.show(status: S.current.setIdentifyingSubscription);
-        final skipped = await PluginStore.tryAddVodSubscription(res);
-        if (skipped >= 0) {
+      AppLoading.show(status: S.current.setIdentifyingSubscription);
+      final result = await addOnlineSubscriptionQuiet(res, selectLive: isFirst);
+      switch (result.outcome) {
+        case SubscriptionAddOutcome.addedVod:
           if (isFirst) await PluginStore.activateVod(res);
-          final parts = [S.current.setVodSubscriptionAdded, if (skipped > 0) S.current.cmsSkippedSources(skipped)];
+          final parts = [S.current.setVodSubscriptionAdded, if (result.skipped > 0) S.current.cmsSkippedSources(result.skipped)];
           AppToast.success(parts.join('，'));
           return true;
-        }
+        case SubscriptionAddOutcome.addedLive:
+          if (isFirst) await PluginStore.activateLive();
+          return true;
+        case SubscriptionAddOutcome.exists:
+          // 已存在的影视订阅按添加成功提示（原行为），直播提示重复。
+          if (PluginStore.loadSubscriptions().any((e) => e.url == res)) {
+            AppToast.success(S.current.setVodSubscriptionAdded);
+            return true;
+          }
+          AppToast.show(S.current.addRepeat);
+          return false;
+        case SubscriptionAddOutcome.invalid:
+          AppToast.show(S.current.addNoHttpLink);
+          return false;
       }
-      final list = await M3uUtil.getLocalData();
-      if (list.any((element) => element.link == res)) {
-        AppToast.show(S.current.addRepeat);
-        return false;
-      }
-      if (res.startsWith('http')) {
-        list.add(
-          SubScribeModel(
-            time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
-            link: res,
-            selected: isFirst,
-          ),
-        );
-        await M3uUtil.saveLocalData(list);
-        if (isFirst) await PluginStore.activateLive();
-        return true;
-      }
-      AppToast.show(S.current.addNoHttpLink);
-      return false;
     } catch (e) {
       LogUtil.v('添加订阅失败: $e');
       AppToast.error(e is PluginCallException && e.message.isNotEmpty ? e.message : S.current.downloadFailedCheckNetwork);

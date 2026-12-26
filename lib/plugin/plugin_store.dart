@@ -46,7 +46,7 @@ class PluginStore {
 
   static const _subscriptionsKey = 'vod_plugin_subscriptions';
   static const _showMatureBySubscriptionKey = 'vod_show_mature_by_subscription';
-  static const _activeTypeKey = 'active_subscription_type'; // live / vod
+  static const _activeKindKey = 'active_subscription_type'; // live / vod
   static const _activeVodUrlKey = 'active_vod_subscription_url';
   static const _sourceEnabledKey = 'vod_source_enabled';
 
@@ -70,7 +70,7 @@ class PluginStore {
   static final Map<String, Future<void>> _metaInFlight = {};
 
   static ActiveSubscriptionState get activeState => ActiveSubscriptionState.fromStored(
-    SpUtil.getString(_activeTypeKey, defValue: 'live'),
+    SpUtil.getString(_activeKindKey, defValue: 'live'),
     SpUtil.getString(_activeVodUrlKey, defValue: ''),
   );
 
@@ -78,12 +78,12 @@ class PluginStore {
   static String get activeVodUrl => activeState.vodUrl;
 
   static Future<void> activateLive() async {
-    await SpUtil.putString(_activeTypeKey, 'live');
+    await SpUtil.putString(_activeKindKey, 'live');
     activeNotifier.value++;
   }
 
   static Future<void> activateVod(String subscriptionUrl) async {
-    await SpUtil.putString(_activeTypeKey, 'vod');
+    await SpUtil.putString(_activeKindKey, 'vod');
     await SpUtil.putString(_activeVodUrlKey, subscriptionUrl);
     activeNotifier.value++;
   }
