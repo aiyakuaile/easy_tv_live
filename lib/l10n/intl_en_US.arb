@@ -335,7 +335,7 @@
   "setPhoneAssistFillTip": "Scan to type on your phone. Same Wi-Fi needed.",
   "setRemoteConfig": "Remote Config",
   "setDataProxy": "Data Proxy",
-  "setDataProxySubtitle": "Uses a proxy for GitHub in Chinese, falls back to direct",
+  "setDataProxySubtitle": "Speeds up GitHub access",
   "setAuto": "Auto",
   "setDirect": "Off",
   "setUpdate": "Updates",

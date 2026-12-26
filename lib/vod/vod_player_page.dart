@@ -12,6 +12,7 @@ import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../ai/ai_playback_bus.dart';
 import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart' show VodSourceSession;
@@ -350,6 +351,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (_activePageToken == null) {
       _activePageToken = _pageToken;
       _ownsPlayback = true;
+      AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
       _initDesktopWindow();
       if (_touchGestures) unawaited(_loadBrightnessVolume());
       _play();
@@ -361,8 +363,108 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     }
   }
 
+  AiPlaybackContext _aiPlaybackContext() => AiPlaybackContext(
+    kind: widget.isLive ? 'live' : 'vod',
+    title: widget.title,
+    episodeLabel: widget.episodes.isEmpty ? '' : _episodeDisplayLabel(_index),
+    isPlaying: _controller?.value.isPlaying ?? false,
+    positionSec: _controller?.value.position.inSeconds ?? 0,
+    durationSec: _controller?.value.duration.inSeconds ?? 0,
+    speed: _speed,
+    episodeIndex: _index,
+    episodeCount: widget.isLive ? 0 : widget.episodes.length,
+    servers: [for (final e in _servers) e.label],
+    currentServer: _servers.where((e) => e.id == _serverId).firstOrNull?.label ?? '',
+    channelName: widget.isLive ? widget.title : '',
+  );
+
+  Future<Map<String, dynamic>> _handleAiPlayback(String action, Map<String, dynamic> args) async {
+    final controller = _controller;
+    switch (action) {
+      case 'pause':
+        await controller?.pause();
+        _saveHistory();
+        return {'ok': true, 'message': '已暂停'};
+      case 'resume':
+      case 'play':
+        if (_expiryPending || _streamExpired) {
+          unawaited(_refreshStream(_generation));
+        } else {
+          await controller?.play();
+        }
+        return {'ok': true, 'message': '已继续播放'};
+      case 'toggle':
+        _togglePlay();
+        return {'ok': true, 'isPlaying': _controller?.value.isPlaying ?? false};
+      case 'seek_forward':
+        _seekBy((args['seconds'] as num?)?.toInt() ?? 30);
+        return {'ok': true, 'message': '已快进'};
+      case 'seek_backward':
+        _seekBy(-((args['seconds'] as num?)?.toInt() ?? 10));
+        return {'ok': true, 'message': '已快退'};
+      case 'seek_to':
+        final sec = (args['seconds'] as num?)?.toInt();
+        if (sec == null || controller == null) return {'ok': false, 'error': '缺少目标秒数'};
+        _setPendingSeek(null);
+        await controller.seekTo(Duration(seconds: sec.clamp(0, controller.value.duration.inSeconds)));
+        return {'ok': true, 'positionSec': sec};
+      case 'set_speed':
+        final speed = (args['speed'] as num?)?.toDouble() ?? double.tryParse('${args['value'] ?? ''}');
+        if (speed == null) return {'ok': false, 'error': '倍速请给数字，如 1.5'};
+        _setSpeed(speed.clamp(0.5, 3.0));
+        return {'ok': true, 'speed': _speed};
+      case 'next_episode':
+        final next = _nextEpisodeIndex;
+        if (next == null) return {'ok': false, 'error': '已经是最后一集'};
+        _goToEpisode(next);
+        return {'ok': true, 'episode': next + 1};
+      case 'previous_episode':
+        if (_index <= 0) return {'ok': false, 'error': '已经是第一集'};
+        _goToEpisode(_index - 1);
+        return {'ok': true, 'episode': _index};
+      case 'go_episode':
+        final ep = (args['episode'] as num?)?.toInt() ?? int.tryParse('${args['value'] ?? ''}');
+        if (ep == null || ep < 1 || ep > widget.episodes.length) return {'ok': false, 'error': '集数超出范围'};
+        _goToEpisode(ep - 1);
+        return {'ok': true, 'episode': ep};
+      case 'switch_server':
+        if (_servers.length < 2) return {'ok': false, 'error': '当前只有一条线路'};
+        final wanted = '${args['value'] ?? ''}'.trim();
+        final target = wanted.isEmpty ? null : _servers.where((e) => e.label == wanted || e.id == wanted).firstOrNull;
+        if (target != null) {
+          _switchServerTo(target.id);
+        } else {
+          _switchServer(1);
+        }
+        return {'ok': true, 'message': '已切换线路'};
+      case 'set_volume':
+        final v = (args['volume'] as num?)?.toDouble() ?? double.tryParse('${args['value'] ?? ''}');
+        if (v == null) return {'ok': false, 'error': '音量请给 0-100'};
+        final normalized = (v > 1 ? v / 100 : v).clamp(0.0, 1.0);
+        await FlutterVolumeController.setVolume(normalized);
+        await controller?.setVolume(normalized);
+        return {'ok': true, 'volume': (normalized * 100).round()};
+      case 'favorite_current':
+        final ctx = widget.historyContext;
+        if (ctx == null) return {'ok': false, 'error': '当前播放没有可收藏的作品信息'};
+        return {
+          'ok': true,
+          'favoriteContext': {
+            'sourceId': ctx.sourceId,
+            'sourceName': ctx.sourceName,
+            'mediaId': ctx.mediaId,
+            'title': ctx.title,
+            'cover': ctx.cover,
+          },
+        };
+      default:
+        return {'ok': false, 'error': '播放页不支持这个动作: $action'};
+    }
+  }
+
   @override
   void dispose() {
+    AiPlaybackBus.unregister(this);
     _bufferingAnim.dispose();
     widget.session?.release();
     _shutdown();

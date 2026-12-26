@@ -1100,9 +1100,9 @@ class S {
     return Intl.message('数据代理', name: 'setDataProxy', desc: '', args: []);
   }
 
-  /// `默认关闭，手动选择线路后用于 GitHub 资源访问`
+  /// `优化 GitHub 访问速度`
   String get setDataProxySubtitle {
-    return Intl.message('中文时自动使用代理访问 GitHub，失败自动直连', name: 'setDataProxySubtitle', desc: '', args: []);
+    return Intl.message('优化 GitHub 访问速度', name: 'setDataProxySubtitle', desc: '', args: []);
   }
 
   /// `系统代理`

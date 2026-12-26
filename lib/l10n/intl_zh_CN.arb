@@ -335,7 +335,7 @@
   "setPhoneAssistFillTip": "手机扫码打开输入网页，发送后内容会填入当前输入框。请确保手机与电视在同一 Wi-Fi 网络。",
   "setRemoteConfig": "远程配置",
   "setDataProxy": "数据代理",
-  "setDataProxySubtitle": "中文时自动使用代理访问 GitHub，失败自动直连",
+  "setDataProxySubtitle": "优化 GitHub 访问速度",
   "setAuto": "自动",
   "setDirect": "关闭（直连）",
   "setUpdate": "更新",

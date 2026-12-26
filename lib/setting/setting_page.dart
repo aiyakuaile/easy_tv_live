@@ -592,16 +592,16 @@ class _SettingPageState extends State<SettingPage> {
           ),
         ],
       ),
-      // AI 助手仅非 TV（手机/桌面）：打开主页与配置都在这一组，
+      // V仔仅非 TV（手机/桌面）：打开主页与配置都在这一组，
       // 直播首页没有功能区入口时也能从这里进。
       if (!EnvUtil.isTV())
         _SettingGroupDef(
-          title: t('AI 助手', 'AI Assistant'),
+          title: t('V仔', 'V仔'),
           icon: Icons.auto_awesome_outlined,
           rows: [
             _SettingRow(
               icon: Icons.smart_toy_outlined,
-              title: t('打开 AI 助手', 'Open AI Assistant'),
+              title: t('打开 V仔', 'Open V仔'),
               subtitle: aiConfig.isReady
                   ? t('已配置 ${AiConfig.templateById(aiConfig.providerId).name} · ${aiConfig.model}', 'Configured · ${aiConfig.model}')
                   : t('还没配置，点开按引导填 Key', 'Not set up yet — tap to add your key'),

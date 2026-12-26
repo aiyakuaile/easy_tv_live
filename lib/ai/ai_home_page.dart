@@ -111,7 +111,9 @@ class _AiLayout {
 }
 
 class AiHomePage extends StatefulWidget {
-  const AiHomePage({super.key});
+  /// 语音唤醒/悬浮窗招呼进来时自动开始通话聆听。
+  final bool autoStartCall;
+  const AiHomePage({super.key, this.autoStartCall = false});
 
   @override
   State<AiHomePage> createState() => _AiHomePageState();
@@ -267,6 +269,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _client = config.isReady ? AiClient(config) : null;
       _loading = false;
     });
+    if (widget.autoStartCall && config.isReady) _startCall();
   }
 
   // —— 卡片组入场/退场 ——
@@ -1033,7 +1036,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                                   crossAxisAlignment: turn.fromUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      turn.fromUser ? _t('你', 'You') : _t('小极', 'Assistant'),
+                                      turn.fromUser ? _t('你', 'You') : _t('V仔', 'V仔'),
                                       style: TextStyle(
                                         color: turn.fromUser ? AppTheme.bright : Colors.white.withValues(alpha: 0.5),
                                         fontSize: 12,
@@ -1136,7 +1139,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       ),
       _Phase.thinking => (_status.isEmpty ? _t('思考中', 'Thinking') : _status, AppTheme.bright),
       _Phase.speaking => (_t('说话中', 'Speaking'), AppTheme.bright),
-      _Phase.idle => (_inCall ? _t('通话中', 'In call') : _t('小极 AI 助手', 'AI Assistant'), Colors.white.withValues(alpha: 0.75)),
+      _Phase.idle => (_inCall ? _t('通话中', 'In call') : _t('V仔', 'V仔'), Colors.white.withValues(alpha: 0.75)),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -1200,7 +1203,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     final idle = _phase == _Phase.idle && !_inCall;
     final text = idle
         ? (_history.isEmpty
-              ? _t('嗨，我是小极！点麦克风，我们聊聊想看什么。', 'Hi! Tap the mic and tell me what to watch.')
+              ? _t('嗨，我是V仔！点麦克风，我们聊聊想看什么。', 'Hi, I am V仔! Tap the mic and tell me what to watch.')
               : _t('点麦克风继续聊', 'Tap the mic to keep talking'))
         : _subtitle;
     return Center(

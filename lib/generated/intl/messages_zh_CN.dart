@@ -160,7 +160,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setConnectionDisconnected": MessageLookupByLibrary.simpleMessage("连接已断开"),
     "setConnectionFailed": MessageLookupByLibrary.simpleMessage("连接失败"),
     "setDataProxy": MessageLookupByLibrary.simpleMessage("数据代理"),
-    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("中文时自动使用代理访问 GitHub，失败自动直连"),
+    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("优化 GitHub 访问速度"),
     "setDataSync": MessageLookupByLibrary.simpleMessage("数据同步"),
     "setDefault": MessageLookupByLibrary.simpleMessage("设为默认"),
     "setDeleteRemoteConfig": MessageLookupByLibrary.simpleMessage("删除远程配置"),

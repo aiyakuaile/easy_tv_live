@@ -13,6 +13,7 @@ import 'package:dpad/dpad.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'ai/ai_playback_bus.dart';
 import 'channel_drawer_page.dart';
 import 'entity/play_channel_list_model.dart';
 import 'generated/l10n.dart';
@@ -273,6 +274,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
   @override
   void initState() {
     super.initState();
+    AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
     Future.delayed(Duration.zero, _loadData);
   }
 
@@ -305,6 +307,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   @override
   void dispose() {
+    AiPlaybackBus.unregister(this);
     // 切到影视首页时作废在途初始化，并先静音/暂停再释放；
     // 只 dispose 的话，释放完成前声音还在，内核切换后还可能停不掉。
     _playGeneration++;
@@ -722,6 +725,86 @@ class _LiveHomePageState extends State<LiveHomePage> {
         );
       },
     );
+  }
+
+  AiPlaybackContext _aiPlaybackContext() => AiPlaybackContext(
+    kind: 'live',
+    title: _currentChannel?.title ?? '',
+    channelName: _currentChannel?.title ?? '',
+    isPlaying: _playerController?.value.isPlaying ?? isPlaying,
+    servers: [for (var i = 0; i < (_currentChannel?.urls?.length ?? 0); i++) '线路${i + 1}'],
+    currentServer: '线路${_sourceIndex + 1}',
+  );
+
+  Future<Map<String, dynamic>> _handleAiPlayback(String action, Map<String, dynamic> args) async {
+    switch (action) {
+      case 'pause':
+        await _playerController?.pause();
+        return {'ok': true, 'message': '已暂停直播'};
+      case 'resume':
+      case 'play':
+        await _playerController?.play();
+        return {'ok': true, 'message': '已继续播放'};
+      case 'toggle':
+        if (_playerController?.value.isPlaying ?? false) {
+          await _playerController?.pause();
+        } else {
+          await _playerController?.play();
+        }
+        return {'ok': true, 'isPlaying': _playerController?.value.isPlaying ?? false};
+      case 'next_channel':
+        _nextChannel();
+        return {'ok': true, 'message': '已切到下一个频道'};
+      case 'previous_channel':
+        _previousChannel();
+        return {'ok': true, 'message': '已切到上一个频道'};
+      case 'switch_channel':
+        final wanted = '${args['value'] ?? args['name'] ?? ''}'.trim().toLowerCase().replaceAll(RegExp(r'[\s-]'), '');
+        Channel? found;
+        for (final group in _channelListModel?.playList ?? const <PlayModel>[]) {
+          for (final ch in group.channel ?? const <Channel>[]) {
+            final title = (ch.title ?? '').toLowerCase().replaceAll(RegExp(r'[\s-]'), '');
+            if (title == wanted || title.contains(wanted) || wanted.contains(title)) {
+              found = ch;
+              break;
+            }
+          }
+          if (found != null) break;
+        }
+        if (found == null) return {'ok': false, 'error': '当前直播订阅里没找到这个频道'};
+        _onTapChannel(found);
+        return {'ok': true, 'channel': found.title};
+      case 'switch_server':
+        _switchSource();
+        return {'ok': true, 'message': '已切换直播线路'};
+      case 'set_volume':
+        final v = (args['volume'] as num?)?.toDouble() ?? double.tryParse('${args['value'] ?? ''}');
+        if (v == null) return {'ok': false, 'error': '音量请给 0-100'};
+        final normalized = (v > 1 ? v / 100 : v).clamp(0.0, 1.0);
+        await _playerController?.setVolume(normalized);
+        return {'ok': true, 'volume': (normalized * 100).round()};
+      case 'live_guide':
+        final groups = <Map<String, dynamic>>[];
+        for (final group in _channelListModel?.playList ?? const <PlayModel>[]) {
+          groups.add({
+            'group': group.group ?? '',
+            'channels': [for (final ch in (group.channel ?? const <Channel>[]).take(30)) ch.title ?? ''],
+          });
+        }
+        final epg = await EpgUtil.getEpg(_currentChannel);
+        return {
+          'ok': true,
+          'currentChannel': _currentChannel?.title ?? '',
+          'groups': groups.take(20).toList(),
+          'epg': epg == null
+              ? null
+              : [
+                  for (final e in epg.epgData ?? const <EpgData>[]) {'title': e.title, 'start': e.start, 'end': e.end},
+                ],
+        };
+      default:
+        return {'ok': false, 'error': '直播不支持这个动作: $action'};
+    }
   }
 
   void _nextChannel() {

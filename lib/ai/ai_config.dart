@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sp_util/sp_util.dart';
 
 /// AI 服务商模板。默认仅 OpenRouter / OpenCode Zen / OpenCode Go，
@@ -27,7 +28,7 @@ class AiProviderTemplate {
   });
 }
 
-/// AI 助手配置。每个供应商一份独立数据（接口地址/Key/模型各自存槽），
+/// V仔配置。每个供应商一份独立数据（接口地址/Key/模型各自存槽），
 /// 切换供应商只换槽，绝不把上一家的 Key/模型带过去。
 /// Tavily Key 与联网开关是全局项，不属于任何供应商。
 /// apiKey/tavilyKey 只存本地 SpUtil，不进日志、不回传。
@@ -43,6 +44,12 @@ class AiConfig {
   /// 是否允许联网找源（find_sources_online）。默认开，用户可关。全局共享。
   final bool webSearchEnabled;
 
+  /// 显示 AI 悬浮窗（全局 GrokBot，吸附边缘收小条）。默认关。
+  final bool floatingEnabled;
+
+  /// 开启语音唤醒（「你好V仔」，前台常听）。默认关。
+  final bool wakeEnabled;
+
   const AiConfig({
     this.providerId = 'openrouter',
     this.baseUrl = 'https://openrouter.ai/api/v1',
@@ -50,6 +57,8 @@ class AiConfig {
     this.model = 'meta-llama/llama-3.3-70b-instruct:free',
     this.tavilyKey = '',
     this.webSearchEnabled = true,
+    this.floatingEnabled = false,
+    this.wakeEnabled = false,
   });
 
   static const List<AiProviderTemplate> templates = [
@@ -98,21 +107,36 @@ class AiConfig {
   /// 可发起对话：接口地址、key、模型齐全。
   bool get isReady => baseUrl.trim().startsWith('http') && apiKey.trim().isNotEmpty && model.trim().isNotEmpty;
 
-  AiConfig copyWith({String? providerId, String? baseUrl, String? apiKey, String? model, String? tavilyKey, bool? webSearchEnabled}) =>
-      AiConfig(
-        providerId: providerId ?? this.providerId,
-        baseUrl: baseUrl ?? this.baseUrl,
-        apiKey: apiKey ?? this.apiKey,
-        model: model ?? this.model,
-        tavilyKey: tavilyKey ?? this.tavilyKey,
-        webSearchEnabled: webSearchEnabled ?? this.webSearchEnabled,
-      );
+  AiConfig copyWith({
+    String? providerId,
+    String? baseUrl,
+    String? apiKey,
+    String? model,
+    String? tavilyKey,
+    bool? webSearchEnabled,
+    bool? floatingEnabled,
+    bool? wakeEnabled,
+  }) => AiConfig(
+    providerId: providerId ?? this.providerId,
+    baseUrl: baseUrl ?? this.baseUrl,
+    apiKey: apiKey ?? this.apiKey,
+    model: model ?? this.model,
+    tavilyKey: tavilyKey ?? this.tavilyKey,
+    webSearchEnabled: webSearchEnabled ?? this.webSearchEnabled,
+    floatingEnabled: floatingEnabled ?? this.floatingEnabled,
+    wakeEnabled: wakeEnabled ?? this.wakeEnabled,
+  );
 
   // 存储：激活供应商 + 全局项各一键；每家供应商的
   // baseUrl/apiKey/model 存自己的槽 ai_provider_<id>_xxx，互不串。
   static const _activeProviderKey = 'ai_provider_id';
   static const _tavilyKeyKey = 'ai_tavily_key';
   static const _webSearchKey = 'ai_web_search_enabled';
+  static const _floatingKey = 'ai_floating_enabled';
+  static const _wakeKey = 'ai_wake_enabled';
+
+  /// 配置保存后自增，悬浮层据此刷新开关状态。
+  static final ValueNotifier<int> settingsRevision = ValueNotifier(0);
   static String _slotKey(String providerId, String field) => 'ai_provider_${providerId}_$field';
 
   // 旧版单槽键（所有供应商共用一份，切换串 Key 的根源），迁移后删除。
@@ -140,6 +164,8 @@ class AiConfig {
       model: SpUtil.getString(_slotKey(template.id, 'model'), defValue: template.defaultModel) ?? template.defaultModel,
       tavilyKey: SpUtil.getString(_tavilyKeyKey, defValue: '') ?? '',
       webSearchEnabled: SpUtil.getBool(_webSearchKey, defValue: true) ?? true,
+      floatingEnabled: SpUtil.getBool(_floatingKey, defValue: false) ?? false,
+      wakeEnabled: SpUtil.getBool(_wakeKey, defValue: false) ?? false,
     );
   }
 
@@ -199,6 +225,9 @@ class AiConfig {
     await SpUtil.putString(_activeProviderKey, providerId);
     await SpUtil.putString(_tavilyKeyKey, tavilyKey.trim());
     await SpUtil.putBool(_webSearchKey, webSearchEnabled);
+    await SpUtil.putBool(_floatingKey, floatingEnabled);
+    await SpUtil.putBool(_wakeKey, wakeEnabled);
+    settingsRevision.value++;
   }
 
   Future<void> _saveSlot() async {
@@ -213,6 +242,8 @@ class AiConfig {
     required Iterable<AiConfig> providers,
     required String tavilyKey,
     required bool webSearchEnabled,
+    bool floatingEnabled = false,
+    bool wakeEnabled = false,
   }) async {
     for (final config in providers) {
       await config._saveSlot();
@@ -220,5 +251,8 @@ class AiConfig {
     await SpUtil.putString(_activeProviderKey, activeProviderId);
     await SpUtil.putString(_tavilyKeyKey, tavilyKey.trim());
     await SpUtil.putBool(_webSearchKey, webSearchEnabled);
+    await SpUtil.putBool(_floatingKey, floatingEnabled);
+    await SpUtil.putBool(_wakeKey, wakeEnabled);
+    settingsRevision.value++;
   }
 }

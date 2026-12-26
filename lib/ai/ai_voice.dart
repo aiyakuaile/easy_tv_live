@@ -128,6 +128,11 @@ class AiVoice {
           } catch (_) {}
         }
       }
+      // 音色 id 必须唯一：Linux espeak 多条音色 id 同为语言码（如 zh），
+      // 直接进下拉会触发 DropdownButton value 重复断言。按 id 去重，
+      // 保留第一条；空 id 已在各分支过滤，这里再兜一层。
+      final seenIds = <String>{};
+      voices = voices.where((v) => v.id.isNotEmpty && seenIds.add(v.id)).toList();
       final sys = systemLanguageCode;
       voices.sort((a, b) {
         final am = a.languageCode == sys, bm = b.languageCode == sys;

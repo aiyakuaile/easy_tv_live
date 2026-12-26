@@ -10,7 +10,17 @@ import '../plugin/plugin_host.dart' show PluginRuntime;
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart';
 import '../plugin/plugin_store.dart';
+import '../entity/font_model.dart';
 import '../provider/theme_provider.dart';
+import '../setting/setting_page.dart';
+import '../util/ad_slice_filter_util.dart';
+import '../util/app_version.dart';
+import '../util/check_version_util.dart';
+import '../util/env_util.dart';
+import '../util/focus_sound_util.dart';
+import '../util/font_util.dart';
+import '../util/http_util.dart';
+import '../util/remote_util.dart';
 import '../util/app_theme.dart';
 import '../util/github_proxy.dart';
 import '../util/log_util.dart';
@@ -20,10 +30,14 @@ import '../vod/cms_collection/cms_client.dart';
 import '../vod/cms_collection/cms_collection.dart';
 import '../vod/favorites.dart';
 import '../vod/playback_history.dart';
+import '../vod/search_history.dart';
 import '../vod/vod_detail_page.dart';
 import '../vod/vod_layout.dart';
 import '../vod/vod_player_page.dart';
 import 'ai_config.dart';
+import 'ai_playback_bus.dart';
+import 'ai_setting_page.dart';
+import 'ai_voice.dart';
 import 'ai_web_search.dart';
 
 /// 结果卡种类：影视（搜索/收藏/续播/临时源）、直播源（联网找的直链），
@@ -1023,16 +1037,76 @@ class AiTools {
     Tool.function(
       name: 'app_config',
       description:
-          '查看或修改应用设置与订阅。action: get_settings/list_subscriptions/'
-          'set_theme_color/set_font_scale/set_data_proxy/set_font_system/'
-          'add_subscription/delete_subscription。',
+          '查看或修改应用全部设置、订阅与 AI 自身配置。action: get_settings/get_version/check_update/'
+          'set_theme_color/set_font_scale/set_font/list_fonts/set_data_proxy/set_timeout_switch_line/'
+          'set_ad_filter/set_auto_update/set_light_version_check/set_left_right_select/set_pre_play_serial/'
+          'set_focus_sound/remote_get/remote_set_link/remote_apply/remote_delete/'
+          'list_subscriptions/activate_subscription/refresh_subscription/set_source_enabled/set_adult_switch/'
+          'add_subscription/delete_subscription/ai_get_config/ai_set_provider/ai_set_model/ai_set_web_search/'
+          'ai_list_voices/ai_set_voice。value 传目标值；extra 传第二参数（如源名、开关 on/off）。'
+          '删除/远程全量替换等改动类先向用户确认。绝不回传任何 API Key。',
       parameters: const {
         'type': 'object',
         'properties': {
           'action': {'type': 'string', 'description': '动作名'},
-          'value': {'type': 'string', 'description': '动作的值：主题色 id 或中文名、字号倍数（如 1.1）或大/小/默认、代理 auto/off、订阅链接或名称'},
+          'value': {'type': 'string', 'description': '目标值：名称/链接/倍数/秒数/on/off 等'},
+          'extra': {'type': 'string', 'description': '第二参数：如源名称、订阅名称、on/off'},
         },
         'required': ['action'],
+      },
+    ),
+    Tool.function(
+      name: 'playback_control',
+      description:
+          '控制当前正在播放的内容（影视或直播）。action: get_context/pause/resume/toggle/seek_forward/'
+          'seek_backward/seek_to/set_speed/next_episode/previous_episode/go_episode/switch_server/'
+          'set_volume/next_channel/previous_channel/switch_channel。seconds/speed/episode/volume 按需传，'
+          'value 传线路名或频道名。没有正在播放时如实报错。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'action': {'type': 'string'},
+          'value': {'type': 'string'},
+          'seconds': {'type': 'integer'},
+          'speed': {'type': 'number'},
+          'episode': {'type': 'integer'},
+          'volume': {'type': 'number'},
+        },
+        'required': ['action'],
+      },
+    ),
+    Tool.function(
+      name: 'library_action',
+      description:
+          '收藏/观看历史/搜索历史操作。action: favorite_current/favorite_card/unfavorite_card/'
+          'delete_history_card/clear_history/list_search_history/delete_search_history/clear_search_history。'
+          'card 类按最近卡片编号 index（1 起）；清空类先确认。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'action': {'type': 'string'},
+          'index': {'type': 'integer'},
+          'value': {'type': 'string'},
+        },
+        'required': ['action'],
+      },
+    ),
+    Tool.function(
+      name: 'live_guide',
+      description: '直播节目单与频道分组：返回当前频道、分组频道列表与 EPG 节目单（订阅自带才有）。用户问现在播什么、有哪些台时用。',
+      parameters: const {'type': 'object', 'properties': {}},
+    ),
+    Tool.function(
+      name: 'open_page',
+      description:
+          '打开应用页面。page: settings/subscriptions/ai_settings/remote/favorites/history/live_home/vod_home。'
+          '用户说打开设置/订阅管理/AI配置/收藏/历史/回直播/回影视时用。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'page': {'type': 'string'},
+        },
+        'required': ['page'],
       },
     ),
   ];
@@ -1076,7 +1150,15 @@ class AiTools {
         case 'save_temp_source':
           return await _saveTempSource(args, onResults, onStatus);
         case 'app_config':
-          return await _appConfig(ctx, args['action']?.toString() ?? '', args['value'], onStatus);
+          return await _appConfig(ctx, args['action']?.toString() ?? '', args['value'], onStatus, extra: args['extra']);
+        case 'playback_control':
+          return await _playbackControl(args);
+        case 'library_action':
+          return await _libraryAction(args, onResults);
+        case 'live_guide':
+          return await AiPlaybackBus.dispatch('live_guide', args);
+        case 'open_page':
+          return _openPage(ctx, args['page']?.toString() ?? '');
         default:
           return {'ok': false, 'error': '未知工具: $name'};
       }
@@ -2717,28 +2799,167 @@ class AiTools {
     };
   }
 
+  // ---- 播放控制 / 资料库 / 打开页面 ----
+
+  Future<Map<String, dynamic>> _playbackControl(Map<String, dynamic> args) async {
+    final action = args['action']?.toString() ?? '';
+    if (action == 'get_context') {
+      final ctx = AiPlaybackBus.context;
+      return ctx == null ? {'ok': false, 'error': '当前没有正在播放的内容'} : {'ok': true, 'context': ctx.toJson()};
+    }
+    if (action == 'favorite_current') return _libraryAction({'action': 'favorite_current'}, (_) {});
+    final result = await AiPlaybackBus.dispatch(action, args);
+    final ctx = AiPlaybackBus.context;
+    return {...result, if (ctx != null) 'context': ctx.toJson()};
+  }
+
+  Future<Map<String, dynamic>> _libraryAction(Map<String, dynamic> args, void Function(List<AiResultItem>) onResults) async {
+    final action = args['action']?.toString() ?? '';
+    final index = (args['index'] as num?)?.toInt() ?? int.tryParse('${args['index'] ?? ''}');
+    AiResultItem? card;
+    if (index != null && index >= 1 && index <= lastResults.length) card = lastResults[index - 1];
+    switch (action) {
+      case 'favorite_current':
+        final r = await AiPlaybackBus.dispatch('favorite_current', const {});
+        final fc = r['favoriteContext'];
+        if (r['ok'] != true || fc is! Map) return r;
+        await VodFavorites.add(
+          FavoriteEntry(
+            sourceId: '${fc['sourceId'] ?? ''}',
+            sourceName: '${fc['sourceName'] ?? ''}',
+            mediaId: '${fc['mediaId'] ?? ''}',
+            title: '${fc['title'] ?? ''}',
+            cover: '${fc['cover'] ?? ''}',
+          ),
+        );
+        return {'ok': true, 'message': '已收藏《${fc['title'] ?? ''}》'};
+      case 'favorite_card':
+      case 'unfavorite_card':
+        if (card?.session == null || card?.item == null) return {'ok': false, 'error': '请指明要收藏的卡片编号'};
+        final entry = FavoriteEntry(
+          sourceId: card!.session!.info.id,
+          sourceName: card.session!.name,
+          mediaId: card.item!.id,
+          title: card.item!.title,
+          cover: card.cover,
+        );
+        if (action == 'favorite_card') {
+          await VodFavorites.add(entry);
+          return {'ok': true, 'message': '已收藏《${entry.title}》'};
+        }
+        await VodFavorites.remove(entry.sourceId, entry.mediaId);
+        return {'ok': true, 'message': '已取消收藏《${entry.title}》'};
+      case 'delete_history_card':
+        if (card?.session == null || card?.item == null) return {'ok': false, 'error': '请指明要删除的历史卡片编号'};
+        await PlaybackHistory.remove(card!.session!.info.id, card.item!.id);
+        return {'ok': true, 'message': '已删除《${card.title}》的观看记录'};
+      case 'clear_history':
+        await PlaybackHistory.clear();
+        return {'ok': true, 'message': '观看历史已清空'};
+      case 'clear_favorites':
+        await VodFavorites.clear();
+        return {'ok': true, 'message': '收藏已清空'};
+      case 'list_search_history':
+        return {'ok': true, 'searchHistory': VodSearchHistory.all()};
+      case 'delete_search_history':
+        final word = args['value']?.toString().trim() ?? '';
+        if (word.isEmpty) return {'ok': false, 'error': '请指明要删除的搜索词'};
+        await VodSearchHistory.remove(word);
+        return {'ok': true, 'message': '已删除搜索记录「$word」'};
+      case 'clear_search_history':
+        await VodSearchHistory.clear();
+        return {'ok': true, 'message': '搜索历史已清空'};
+      default:
+        return {'ok': false, 'error': '未知 action: $action'};
+    }
+  }
+
+  Map<String, dynamic> _openPage(BuildContext ctx, String page) {
+    final navigator = Navigator.of(ctx);
+    switch (page) {
+      case 'settings':
+        navigator.push(MaterialPageRoute(builder: (_) => const SettingPage()));
+        return {'ok': true, 'opened': 'settings'};
+      case 'subscriptions':
+        navigator.push(MaterialPageRoute(builder: (_) => const SettingPage(openSubscriptionManagement: true)));
+        return {'ok': true, 'opened': 'subscriptions'};
+      case 'ai_settings':
+        navigator.push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiSettingPage()));
+        return {'ok': true, 'opened': 'ai_settings'};
+      case 'remote':
+        navigator.push(MaterialPageRoute(builder: (_) => const SettingPage()));
+        return {'ok': true, 'opened': 'settings', 'message': '已打开设置，远程配置在设置里；也可直接让我查看/应用/删除远程配置'};
+      case 'favorites':
+      case 'history':
+      case 'live_home':
+      case 'vod_home':
+        navigator.popUntil((route) => route.isFirst);
+        return {'ok': true, 'opened': page, 'message': '已回到首页，收藏/历史在影视首页栏目里'};
+      default:
+        return {'ok': false, 'error': '未知页面: $page'};
+    }
+  }
+
+  static bool? _parseBool(dynamic value) => switch ('${value ?? ''}'.trim().toLowerCase()) {
+    'on' || 'true' || '1' || '开' || '开启' || '打开' => true,
+    'off' || 'false' || '0' || '关' || '关闭' => false,
+    _ => null,
+  };
+
   // ---- 应用配置 ----
 
-  Future<Map<String, dynamic>> _appConfig(BuildContext ctx, String action, dynamic value, void Function(String) onStatus) async {
+  Future<Map<String, dynamic>> _appConfig(
+    BuildContext ctx,
+    String action,
+    dynamic value,
+    void Function(String) onStatus, {
+    dynamic extra,
+  }) async {
     ThemeProvider? theme;
     try {
       theme = ctx.read<ThemeProvider>();
     } catch (_) {
       theme = null;
     }
+    final wanted = value?.toString().trim() ?? '';
     switch (action) {
       case 'get_settings':
         return {
           'ok': true,
+          'version': AppVersion.version,
           'themeColor': theme?.themeColor.name ?? AppTheme.current.name,
           'themeColorId': theme?.themeColorId ?? AppTheme.current.id,
-          'fontScale': theme?.textScaleFactor ?? 1.0,
-          'fontFamily': theme?.fontFamily ?? 'system',
-          'dataProxy': GithubProxy.mode.name,
           'themeColors': [
             for (final c in AppTheme.colors) {'id': c.id, 'name': c.name},
           ],
+          'fontScale': theme?.textScaleFactor ?? 1.0,
+          'fontFamily': theme?.fontFamily ?? 'system',
+          'fontDisplayName': theme?.fontDisplayName ?? '',
+          'dataProxy': GithubProxy.mode.name,
+          'timeoutSwitchLineSec': theme?.timeoutSwitchLine,
+          'adSliceFilter': AdSliceFilterUtil.enabled,
+          'autoUpdate': theme?.useAutoUpdate,
+          'lightVersionCheck': theme?.useLightVersionCheck,
+          'leftRightSelect': theme?.useLeftRightSelect,
+          'prePlaySerialNum': theme?.prePlaySerialNum,
+          'focusSoundLevel': FocusSoundUtil.level.name,
+          'remoteConfigLink': theme?.remoteControlLink ?? '',
+          'ai': {
+            'provider': config.providerId,
+            'model': config.model,
+            'webSearchEnabled': config.webSearchEnabled,
+            'ttsVoiceId': AiVoice.selectedVoiceId,
+          },
         };
+      case 'get_version':
+        await AppVersion.init();
+        return {'ok': true, 'version': AppVersion.version, 'display': AppVersion.display};
+      case 'check_update':
+        onStatus('正在检查更新…');
+        final entity = await CheckVersionUtil.checkRelease(false, false);
+        if (entity == null) return {'ok': true, 'hasUpdate': false, 'version': AppVersion.version, 'message': '已是最新版'};
+        if (ctx.mounted) unawaited(CheckVersionUtil.checkVersion(ctx, false, false));
+        return {'ok': true, 'hasUpdate': true, 'latestVersion': entity.latestVersion, 'updateLog': entity.latestMsg ?? ''};
       case 'list_subscriptions':
         return {
           'ok': true,
@@ -2747,21 +2968,35 @@ class AiTools {
               {
                 'name': s.name,
                 'url': s.url,
-                'sourceCount': s.sources.length,
                 'active': PluginStore.isVodActive && PluginStore.activeVodUrl == s.url,
+                'showMature': PluginStore.showMatureFor(s.url),
+                'hasMatureContent': PluginStore.hasMatureContent(s),
+                'sources': [
+                  for (final src in s.sources)
+                    {
+                      'id': src.id,
+                      'name': src.name,
+                      'enabled': PluginStore.isSourceEnabled(s.url, src.id),
+                      'mature': src.mature,
+                      'matureKnown': src.matureKnown,
+                      'kind': src.kind,
+                    },
+                ],
               },
           ],
           'live': [
             for (final s in M3uUtil.liveSubscriptionsSync())
-              {'name': Uri.tryParse(s.link ?? '')?.host ?? '', 'url': s.link ?? '', 'selected': s.selected == true},
+              {
+                'name': Uri.tryParse(s.link ?? '')?.host ?? (s.link ?? ''),
+                'url': s.link ?? '',
+                'selected': s.selected == true,
+                'active': !PluginStore.isVodActive && s.selected == true,
+              },
           ],
         };
       case 'set_theme_color':
-        final wanted = value?.toString().trim() ?? '';
         final color = AppTheme.colors.where((c) => c.id == wanted || c.name == wanted).firstOrNull;
-        if (color == null) {
-          return {'ok': false, 'error': '没有这个主题色，可选：${AppTheme.colors.map((c) => c.name).join('、')}'};
-        }
+        if (color == null) return {'ok': false, 'error': '没有这个主题色，可选：${AppTheme.colors.map((c) => c.name).join('、')}'};
         if (theme != null) {
           theme.setThemeColor(color.id);
         } else {
@@ -2771,17 +3006,46 @@ class AiTools {
       case 'set_font_scale':
         final scale = switch (value) {
           num n => n.toDouble(),
-          '大' || '大一点' || '放大' => (theme?.textScaleFactor ?? 1.0) + 0.1,
-          '小' || '小一点' || '缩小' => (theme?.textScaleFactor ?? 1.0) - 0.1,
+          '大' || '大一点' || '放大' => (theme?.textScaleFactor ?? 1.0) + 0.2,
+          '小' || '小一点' || '缩小' => (theme?.textScaleFactor ?? 1.0) - 0.2,
           '默认' || '恢复默认' => 1.0,
-          _ => double.tryParse('${value ?? ''}'),
+          _ => double.tryParse(wanted),
         };
-        if (scale == null) return {'ok': false, 'error': '字号请给倍数（如 1.1）或大/小/默认'};
-        final clamped = scale.clamp(0.8, 1.4);
+        if (scale == null) return {'ok': false, 'error': '字号请给倍数（1.0–2.0）或大/小/默认'};
+        final clamped = scale.clamp(1.0, 2.0);
         theme?.setTextScale(clamped);
         return {'ok': true, 'fontScale': clamped};
+      case 'list_fonts':
+        final fonts = await _fetchFonts();
+        if (fonts == null) return {'ok': false, 'error': '字体清单拉取失败，检查网络'};
+        return {
+          'ok': true,
+          'fonts': [
+            for (final f in fonts) {'name': f.fontName, 'key': f.fontKey},
+          ],
+          'current': theme?.fontFamily,
+        };
+      case 'set_font':
+      case 'set_font_system':
+        if (action == 'set_font_system' || wanted.isEmpty || wanted == '系统' || wanted == 'system' || wanted == '默认') {
+          theme?.setFontFamily('system');
+          return {'ok': true, 'fontFamily': 'system', 'message': '已切回系统字体'};
+        }
+        final fonts = await _fetchFonts();
+        final font = fonts?.where((f) => f.fontName == wanted || f.fontKey == wanted).firstOrNull;
+        if (font == null) return {'ok': false, 'error': '字体清单里没有「$wanted」，先 list_fonts 看看'};
+        if (font.fontKey == 'system') {
+          theme?.setFontFamily('system', '', font.fontName ?? '');
+          return {'ok': true, 'fontFamily': 'system'};
+        }
+        final fontUrl = '${EnvUtil.fontLink()}/fonts/${font.fontKey}.${font.fontType}';
+        onStatus('正在下载字体「${font.fontName}」…');
+        final ok = await FontUtil().loadFont(fontUrl, font.fontKey!);
+        if (!ok) return {'ok': false, 'error': '字体下载失败，检查网络后重试'};
+        theme?.setFontFamily(font.fontKey!, fontUrl, font.fontName ?? '');
+        return {'ok': true, 'fontFamily': font.fontKey, 'fontName': font.fontName};
       case 'set_data_proxy':
-        final mode = switch (value?.toString().trim()) {
+        final mode = switch (wanted) {
           'off' || '关' || '关闭' => DataProxyMode.off,
           'auto' || '自动' || '开' || '开启' => DataProxyMode.auto,
           _ => null,
@@ -2793,18 +3057,118 @@ class AiTools {
           GithubProxy.setMode(mode);
         }
         return {'ok': true, 'dataProxy': mode.name};
-      case 'set_font_system':
-        theme?.setFontFamily('system');
-        return {'ok': true, 'fontFamily': 'system', 'message': '已切回系统字体'};
+      case 'set_timeout_switch_line':
+        final sec = int.tryParse(wanted.replaceAll('s', '').replaceAll('秒', ''));
+        if (sec == null || ![5, 10, 15, 20, 30, 60].contains(sec)) {
+          return {'ok': false, 'error': '超时切线可选 5/10/15/20/30/60 秒'};
+        }
+        theme?.setTimeoutSwitchLine(sec);
+        return {'ok': true, 'timeoutSwitchLineSec': sec};
+      case 'set_ad_filter':
+        final on = _parseBool(value);
+        if (on == null) return {'ok': false, 'error': '广告切片过滤请给 on/off'};
+        AdSliceFilterUtil.setEnabled(on);
+        return {'ok': true, 'adSliceFilter': on};
+      case 'set_auto_update':
+        final on = _parseBool(value);
+        if (on == null) return {'ok': false, 'error': '自动更新请给 on/off'};
+        theme?.setAutoUpdate(on);
+        return {'ok': true, 'autoUpdate': on};
+      case 'set_light_version_check':
+        final on = _parseBool(value);
+        if (on == null) return {'ok': false, 'error': '更新提醒请给 on/off'};
+        theme?.setLightVersionCheck(on);
+        return {'ok': true, 'lightVersionCheck': on};
+      case 'set_left_right_select':
+        final on = _parseBool(value);
+        if (on == null) return {'ok': false, 'error': '左右选台请给 on/off'};
+        theme?.setLeftRightSelect(on);
+        return {'ok': true, 'leftRightSelect': on};
+      case 'set_pre_play_serial':
+        final numValue = int.tryParse(wanted);
+        if (numValue == null || numValue < 1) return {'ok': false, 'error': '预播台号请给正整数'};
+        theme?.setPrePlaySerialNum(numValue);
+        return {'ok': true, 'prePlaySerialNum': numValue};
+      case 'set_focus_sound':
+        final level = switch (wanted) {
+          'off' || '关' || '关闭' => FocusSoundLevel.off,
+          'low' || '小' => FocusSoundLevel.low,
+          'medium' || '中' => FocusSoundLevel.medium,
+          'high' || '大' => FocusSoundLevel.high,
+          _ => null,
+        };
+        if (level == null) return {'ok': false, 'error': '焦点音效可选 关/小/中/大（TV 专属）'};
+        FocusSoundUtil.setLevel(level);
+        return {'ok': true, 'focusSoundLevel': level.name};
+      case 'remote_get':
+        return {'ok': true, 'remoteConfigLink': theme?.remoteControlLink ?? '', 'configured': theme?.isOpenRemoteControl ?? false};
+      case 'remote_set_link':
+        if (!AiWebSearch.isPublicHttpUrl(wanted)) return {'ok': false, 'error': '远程配置链接不是公网 http(s) 地址'};
+        theme?.setRemoteControlLink(wanted);
+        return {'ok': true, 'message': '远程配置链接已保存，应用前请向用户确认（应用会全量替换订阅）'};
+      case 'remote_apply':
+        if (!(theme?.isOpenRemoteControl ?? false)) return {'ok': false, 'error': '还没设置远程配置链接'};
+        onStatus('正在应用远程配置…');
+        final ok = await RemoteUtil.getRemoteData(ctx, force: true);
+        return ok ? {'ok': true, 'message': '远程配置已应用'} : {'ok': false, 'error': '远程配置应用失败，链接或配置内容有问题'};
+      case 'remote_delete':
+        theme?.setRemoteControlLink('');
+        return {'ok': true, 'message': '远程配置已删除，当前订阅与设置保持不变'};
+      case 'activate_subscription':
+        final vod = PluginStore.loadSubscriptions().where((s) => s.url == wanted || s.name == wanted).firstOrNull;
+        if (vod != null) {
+          await PluginStore.activateVod(vod.url);
+          return {'ok': true, 'active': vod.name, 'kind': 'vod'};
+        }
+        final liveList = await M3uUtil.getLocalData();
+        final live = liveList.where((s) => s.link == wanted || (Uri.tryParse(s.link ?? '')?.host ?? '') == wanted).firstOrNull;
+        if (live != null) {
+          for (final s in liveList) {
+            s.selected = identical(s, live);
+          }
+          await M3uUtil.saveLocalData(liveList);
+          await PluginStore.activateLive();
+          PluginStore.activeNotifier.value++;
+          return {'ok': true, 'active': live.link, 'kind': 'live'};
+        }
+        return {'ok': false, 'error': '没找到这个订阅，先 list_subscriptions 看看'};
+      case 'refresh_subscription':
+        final vod = PluginStore.loadSubscriptions().where((s) => s.url == wanted || s.name == wanted).firstOrNull;
+        if (vod == null) return {'ok': false, 'error': '只支持刷新影视订阅，先 list_subscriptions 看看'};
+        onStatus('正在刷新订阅「${vod.name}」…');
+        try {
+          final skipped = await PluginStore.refreshSubscription(vod.url);
+          PluginStore.subscriptionsVersion.value++;
+          return {'ok': true, 'refreshed': vod.name, 'skipped': skipped};
+        } catch (_) {
+          return {'ok': false, 'error': '刷新失败，旧订阅原样保留'};
+        }
+      case 'set_source_enabled':
+        final on = _parseBool(extra);
+        if (on == null) return {'ok': false, 'error': 'extra 请给 on/off'};
+        for (final sub in PluginStore.loadSubscriptions()) {
+          final src = sub.sources.where((e) => e.id == wanted || e.name == wanted).firstOrNull;
+          if (src != null) {
+            await PluginStore.setSourceEnabled(sub.url, src.id, on);
+            return {'ok': true, 'source': src.name, 'enabled': on, 'subscription': sub.name};
+          }
+        }
+        return {'ok': false, 'error': '没找到这个源，先 list_subscriptions 看源名'};
+      case 'set_adult_switch':
+        final on = _parseBool(extra.isNotEmpty ? extra : value);
+        final subName = extra.isNotEmpty ? wanted : '';
+        final sub = PluginStore.loadSubscriptions().where((s) => s.url == subName || s.name == subName).firstOrNull;
+        if (on == null || sub == null) return {'ok': false, 'error': 'value 给订阅名、extra 给 on/off'};
+        await PluginStore.setShowMatureFor(sub.url, on);
+        return {'ok': true, 'subscription': sub.name, 'showMature': on};
       case 'add_subscription':
-        final url = value?.toString().trim() ?? '';
-        if (!AiWebSearch.isPublicHttpUrl(url)) return {'ok': false, 'error': '订阅链接不是公网 http(s) 地址'};
+        if (!AiWebSearch.isPublicHttpUrl(wanted)) return {'ok': false, 'error': '订阅链接不是公网 http(s) 地址'};
         onStatus('正在添加订阅…');
         final isFirst = !SubscriptionAddUtil.hasAnySubscription;
-        final result = await SubscriptionAddUtil.addOnlineSubscriptionQuiet(url, selectLive: isFirst);
+        final result = await SubscriptionAddUtil.addOnlineSubscriptionQuiet(wanted, selectLive: isFirst);
         switch (result.outcome) {
           case SubscriptionAddOutcome.addedVod:
-            if (isFirst) await PluginStore.activateVod(url);
+            if (isFirst) await PluginStore.activateVod(wanted);
             PluginStore.subscriptionsVersion.value++;
             return {'ok': true, 'added': 'vod', 'skipped': result.skipped};
           case SubscriptionAddOutcome.addedLive:
@@ -2817,7 +3181,6 @@ class AiTools {
             return {'ok': false, 'error': '链接无效'};
         }
       case 'delete_subscription':
-        final wanted = value?.toString().trim() ?? '';
         if (wanted.isEmpty) return {'ok': false, 'error': '请指明要删除的订阅（名称或链接）'};
         final vod = PluginStore.loadSubscriptions().where((s) => s.url == wanted || s.name == wanted).firstOrNull;
         if (vod != null) {
@@ -2826,7 +3189,9 @@ class AiTools {
           PluginStore.subscriptionsVersion.value++;
           return {'ok': true, 'deleted': vod.name, 'kind': 'vod'};
         }
-        final live = M3uUtil.liveSubscriptionsSync().where((s) => s.link == wanted).firstOrNull;
+        final live = M3uUtil.liveSubscriptionsSync()
+            .where((s) => s.link == wanted || (Uri.tryParse(s.link ?? '')?.host ?? '') == wanted)
+            .firstOrNull;
         if (live?.link != null) {
           final error = await SubscriptionAddUtil.deleteSubscriptionLink(live!.link!);
           if (error != null) return {'ok': false, 'error': error};
@@ -2834,8 +3199,70 @@ class AiTools {
           return {'ok': true, 'deleted': live.link, 'kind': 'live'};
         }
         return {'ok': false, 'error': '没找到这个订阅，先 list_subscriptions 看看'};
+      case 'ai_get_config':
+        return {
+          'ok': true,
+          'provider': config.providerId,
+          'providers': [
+            for (final t in AiConfig.templates)
+              {'id': t.id, 'name': t.name, 'configured': AiConfig.loadProviderSync(t.id).apiKey.isNotEmpty},
+          ],
+          'model': config.model,
+          'webSearchEnabled': config.webSearchEnabled,
+          'tavilyConfigured': config.tavilyKey.isNotEmpty,
+          'ttsVoiceId': AiVoice.selectedVoiceId,
+        };
+      case 'ai_set_provider':
+        final template = AiConfig.templates.where((t) => t.id == wanted || t.name == wanted).firstOrNull;
+        if (template == null) return {'ok': false, 'error': '供应商可选：${AiConfig.templates.map((t) => t.name).join('、')}'};
+        final target = AiConfig.loadProviderSync(template.id);
+        if (target.apiKey.isEmpty) {
+          return {'ok': false, 'error': '${template.name} 还没填 API Key，先去 AI 配置页填写，Key 不能经对话传入'};
+        }
+        config = target;
+        await config.save();
+        return {'ok': true, 'provider': template.id, 'model': config.model};
+      case 'ai_set_model':
+        if (wanted.isEmpty) return {'ok': false, 'error': '请给模型名'};
+        config = config.copyWith(model: wanted);
+        await config.save();
+        return {'ok': true, 'model': wanted};
+      case 'ai_set_web_search':
+        final on = _parseBool(value);
+        if (on == null) return {'ok': false, 'error': '联网找源请给 on/off'};
+        config = config.copyWith(webSearchEnabled: on);
+        await config.save();
+        return {'ok': true, 'webSearchEnabled': on};
+      case 'ai_list_voices':
+        final voices = await AiVoice.listVoices();
+        return {
+          'ok': true,
+          'voices': [
+            for (final v in voices.take(30)) {'id': v.id, 'name': v.name, 'locale': v.locale},
+          ],
+          'current': AiVoice.selectedVoiceId,
+        };
+      case 'ai_set_voice':
+        if (wanted.isEmpty || wanted == '默认' || wanted == '系统默认') {
+          await AiVoice.setSelectedVoiceId('');
+          return {'ok': true, 'ttsVoiceId': '', 'message': '已切回系统默认音色'};
+        }
+        final voices = await AiVoice.listVoices();
+        final voice = voices.where((v) => v.id == wanted || v.name == wanted).firstOrNull;
+        if (voice == null) return {'ok': false, 'error': '本机没有这个音色，先 ai_list_voices 看看'};
+        await AiVoice.setSelectedVoiceId(voice.id);
+        return {'ok': true, 'ttsVoiceId': voice.id, 'voiceName': voice.name};
       default:
         return {'ok': false, 'error': '未知 action: $action'};
     }
+  }
+
+  Future<List<FontModel>?> _fetchFonts() async {
+    try {
+      final res = await HttpUtil().getRequest('${EnvUtil.fontLink()}/font.json', isShowLoading: false);
+      final val = res is String ? jsonDecode(res) : res;
+      if (val is List) return val.map((e) => FontModel.fromJson(e)).toList();
+    } catch (_) {}
+    return null;
   }
 }

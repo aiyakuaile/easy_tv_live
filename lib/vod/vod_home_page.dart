@@ -301,7 +301,7 @@ class _VodHomePageState extends State<VodHomePage> {
 
   bool _aiOpening = false;
 
-  /// AI 助手入口（非 TV 顶栏）：AI 里可能保存了新订阅源，
+  /// V仔入口（非 TV 顶栏）：AI 里可能保存了新订阅源，
   /// 返回后源有变化才刷新，与进出设置同一套判断。
   Future<void> _openAi() async {
     if (_aiOpening) return;
@@ -522,7 +522,7 @@ class _VodHomePageState extends State<VodHomePage> {
       currentEntry: current,
       onSelectEntry: onSelectEntry,
       onOpenSettings: _openSettings,
-      // AI 助手仅非 TV（手机横屏/桌面）；TV 顶栏不出现。
+      // V仔仅非 TV（手机横屏/桌面）；TV 顶栏不出现。
       onOpenAi: EnvUtil.isTV() ? null : _openAi,
       // 搜索是独立页面，任何状态（收藏/占位）都能进，前提是订阅里有源。
       onOpenSearch: _sources.isEmpty
@@ -784,7 +784,7 @@ class _LandscapeTopBar extends StatelessWidget {
   final VoidCallback onOpenSettings;
   final VoidCallback? onOpenSearch;
 
-  /// AI 助手入口（非 TV 才传，TV 为 null 不显示）。
+  /// V仔入口（非 TV 才传，TV 为 null 不显示）。
   final VoidCallback? onOpenAi;
   const _LandscapeTopBar({
     this.sourceBarKey,
@@ -844,12 +844,7 @@ class _LandscapeTopBar extends StatelessWidget {
                       _TopBarAction(icon: Icons.favorite_border, label: S.current.vodMyFavorites, onTap: () => onSelectTab(0)),
                     for (final entry in navEntries) _TopBarAction(icon: entry.icon, label: entry.label, onTap: () => onSelectEntry(entry)),
                     if (onOpenSearch != null) _TopBarAction(icon: Icons.search, label: S.current.vodSearch, onTap: onOpenSearch!),
-                    if (onOpenAi != null)
-                      _TopBarAction(
-                        icon: Icons.auto_awesome_outlined,
-                        label: Localizations.localeOf(context).languageCode == 'zh' ? 'AI 助手' : 'AI',
-                        onTap: onOpenAi!,
-                      ),
+                    if (onOpenAi != null) _TopBarAction(icon: Icons.auto_awesome_outlined, label: 'V仔', onTap: onOpenAi!),
                     _TopBarAction(
                       icon: Icons.settings_outlined,
                       label: S.current.settings,
@@ -950,7 +945,7 @@ class _PortraitTopBar extends StatefulWidget {
   final ValueChanged<int> onSelectTab;
   final VoidCallback onOpenSettings;
 
-  /// AI 助手入口（竖屏即非 TV；为 null 时不显示）。
+  /// V仔入口（竖屏即非 TV；为 null 时不显示）。
   final VoidCallback? onOpenAi;
   final VoidCallback? onSearch;
   final VoidCallback? onLive;
@@ -1140,12 +1135,7 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
                     if (widget.showCategory) (icon: Icons.grid_view_outlined, label: S.current.vodCategories, onTap: widget.onCategory),
                     if (widget.showLive) (icon: Icons.live_tv_outlined, label: S.current.vodLive, onTap: widget.onLive),
                     if (widget.showSearch) (icon: Icons.search, label: S.current.vodSearch, onTap: widget.onSearch),
-                    if (widget.onOpenAi != null)
-                      (
-                        icon: Icons.auto_awesome_outlined,
-                        label: Localizations.localeOf(context).languageCode == 'zh' ? 'AI 助手' : 'AI',
-                        onTap: widget.onOpenAi,
-                      ),
+                    if (widget.onOpenAi != null) (icon: Icons.auto_awesome_outlined, label: 'V仔', onTap: widget.onOpenAi),
                     (icon: Icons.settings_outlined, label: S.current.settings, onTap: widget.onOpenSettings),
                   ];
                   const brandStyle = TextStyle(fontSize: 15, height: 1, fontWeight: FontWeight.w700, color: Colors.white);

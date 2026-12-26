@@ -11,7 +11,7 @@ import 'ai_client.dart';
 import 'ai_config.dart';
 import 'ai_voice.dart';
 
-/// AI 助手配置页（非 TV）：选服务商模板回填接口地址/模型，
+/// V仔配置页（非 TV）：选服务商模板回填接口地址/模型，
 /// 填 API Key 即可用；Tavily Key 可选，联网找源可关。
 /// 样式与设置子页一致：黑底氛围背景 + 深色面板卡片 + 图标徽标行。
 /// 文案走中英双语小 helper，不进 arb（与 AI 主页同一套路）。
@@ -25,6 +25,8 @@ class AiSettingPage extends StatefulWidget {
 class _AiSettingPageState extends State<AiSettingPage> {
   late String _providerId;
   late bool _webSearchEnabled;
+  late bool _floatingEnabled;
+  late bool _wakeEnabled;
 
   /// 每家供应商一份独立草稿（接口地址/Key/模型），切换只换草稿，
   /// 绝不把上一家的 Key 带到下一家；保存时各进各的槽。
@@ -62,6 +64,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
     final config = AiConfig.loadSync();
     _providerId = config.providerId;
     _webSearchEnabled = config.webSearchEnabled;
+    _floatingEnabled = config.floatingEnabled;
+    _wakeEnabled = config.wakeEnabled;
     _baseUrlController = TextEditingController(text: config.baseUrl);
     _apiKeyController = TextEditingController(text: config.apiKey);
     _modelController = TextEditingController(text: config.model);
@@ -94,6 +98,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
     model: _modelController.text.trim(),
     tavilyKey: _tavilyKeyController.text.trim(),
     webSearchEnabled: _webSearchEnabled,
+    floatingEnabled: _floatingEnabled,
+    wakeEnabled: _wakeEnabled,
   );
 
   String _templateLabel(AiProviderTemplate template) => switch (template.id) {
@@ -231,6 +237,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
         providers: _drafts.values,
         tavilyKey: _tavilyKeyController.text.trim(),
         webSearchEnabled: _webSearchEnabled,
+        floatingEnabled: _floatingEnabled,
+        wakeEnabled: _wakeEnabled,
       );
       if (!mounted) return;
       AppToast.success(_t('AI 配置已保存', 'AI settings saved'));
@@ -245,7 +253,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
     final compact = MediaQuery.sizeOf(context).width < 560;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(backgroundColor: Colors.black, title: Text(_t('AI 助手', 'AI Assistant')), centerTitle: false),
+      appBar: AppBar(backgroundColor: Colors.black, title: Text(_t('V仔', 'V仔')), centerTitle: false),
       body: AmbientBackground(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(compact ? 16 : 24, 14, compact ? 16 : 24, 36),
@@ -336,6 +344,33 @@ class _AiSettingPageState extends State<AiSettingPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        InkWell(
+                          onTap: () => setState(() => _floatingEnabled = !_floatingEnabled),
+                          child: SettingPaneRow(
+                            icon: Icons.smart_toy_outlined,
+                            title: _t('显示悬浮窗', 'Floating Assistant'),
+                            subtitle: _t('任意页面悬浮小助手，无人对话时吸附边缘收成小条', 'Floating bot on every page, docks to the edge when idle'),
+                            trailing: _switch(_floatingEnabled, (v) => setState(() => _floatingEnabled = v)),
+                          ),
+                        ),
+                        const SettingPaneDivider(),
+                        InkWell(
+                          onTap: () => setState(() => _wakeEnabled = !_wakeEnabled),
+                          child: SettingPaneRow(
+                            icon: Icons.mic_outlined,
+                            title: _t('开启语音唤醒', 'Voice Wake-up'),
+                            subtitle: _t('前台任意页面说「你好V仔」唤醒对话', 'Say "你好V仔" on any page to start talking'),
+                            trailing: _switch(_wakeEnabled, (v) => setState(() => _wakeEnabled = v)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _panel(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                         SettingPaneRow(
                           icon: Icons.record_voice_over_outlined,
                           title: _t('播报音色', 'Voice'),
@@ -409,7 +444,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
       borderRadius: BorderRadius.circular(13),
       borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
     );
-    final models = _fetchedModels ?? template.models;
+    // 模型列表去重保序：拉取列表可能含重复 id，下拉 value 必须唯一。
+    final models = <String>{...(_fetchedModels ?? template.models)}.toList();
     final value = _customModel || !models.contains(_modelController.text.trim()) ? '__custom__' : _modelController.text.trim();
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -504,8 +540,11 @@ class _AiSettingPageState extends State<AiSettingPage> {
       borderRadius: BorderRadius.circular(13),
       borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
     );
-    // 已选音色不在枚举里（换机/卸载）时回落系统默认显示。
-    final value = _voices.any((v) => v.id == _voiceId) ? _voiceId : '';
+    // 音色按 id 去重保序（Linux espeak 多条 id 同为 zh 等语言码），
+    // 下拉 value 必须唯一；已选音色不在枚举里（换机/卸载）回落系统默认。
+    final seenVoiceIds = <String>{};
+    final voices = _voices.where((v) => v.id.isNotEmpty && seenVoiceIds.add(v.id)).toList();
+    final value = voices.any((v) => v.id == _voiceId) ? _voiceId : '';
     return DropdownButtonFormField<String>(
       initialValue: value,
       isExpanded: true,
@@ -526,7 +565,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
       ),
       items: [
         DropdownMenuItem(value: '', child: Text(_t('系统默认', 'System default'))),
-        for (final voice in _voices)
+        for (final voice in voices)
           DropdownMenuItem(
             value: voice.id,
             child: Text('${voice.name} · ${voice.locale}', overflow: TextOverflow.ellipsis),
@@ -544,13 +583,23 @@ class _AiSettingPageState extends State<AiSettingPage> {
     final voice = _voices.where((v) => v.id == _voiceId).firstOrNull;
     final lang = voice?.locale.isNotEmpty == true ? voice!.locale : AiVoice.systemLocaleTag;
     await _previewVoice.speak(
-      lang.toLowerCase().startsWith('zh') ? '你好，我是极简TV的AI助手，想看什么告诉我。' : 'Hello, I am your AI assistant. What would you like to watch?',
+      lang.toLowerCase().startsWith('zh') ? '你好，我是V仔，想看什么告诉我。' : 'Hello, I am V仔. What would you like to watch?',
       languageTag: lang,
       onDone: () {
         if (mounted) setState(() => _previewing = false);
       },
     );
   }
+
+  Widget _switch(bool value, ValueChanged<bool> onChanged) => Switch(
+    value: value,
+    onChanged: onChanged,
+    activeTrackColor: AppTheme.bright,
+    activeThumbColor: Colors.white,
+    inactiveTrackColor: Colors.white24,
+    inactiveThumbColor: Colors.white70,
+    trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+  );
 
   /// 设置页分组卡片同款面板：深色底、圆角 18、内边距 6。
   Widget _panel({required Widget child}) {

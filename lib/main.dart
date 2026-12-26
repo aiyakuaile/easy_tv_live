@@ -26,6 +26,7 @@ import 'package:sp_util/sp_util.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'ai/ai_floating.dart';
 import 'generated/l10n.dart';
 import 'home_page.dart';
 import 'provider/download_provider.dart';
@@ -214,7 +215,10 @@ class MyApp extends StatelessWidget {
                         },
                         child: PhoneAssistOverlay(child: content),
                       )
-                    : DpadTheme(data: dpadTheme, child: content),
+                    : DpadTheme(
+                        data: dpadTheme,
+                        child: AiFloatingOverlay(child: content),
+                      ),
               ),
             );
           },

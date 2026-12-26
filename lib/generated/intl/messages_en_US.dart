@@ -160,7 +160,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "setConnectionDisconnected": MessageLookupByLibrary.simpleMessage("Disconnected"),
     "setConnectionFailed": MessageLookupByLibrary.simpleMessage("Connection failed"),
     "setDataProxy": MessageLookupByLibrary.simpleMessage("Data Proxy"),
-    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("Uses a proxy for GitHub in Chinese, falls back to direct"),
+    "setDataProxySubtitle": MessageLookupByLibrary.simpleMessage("Speeds up GitHub access"),
     "setDataSync": MessageLookupByLibrary.simpleMessage("Data Sync"),
     "setDefault": MessageLookupByLibrary.simpleMessage("Set Default"),
     "setDeleteRemoteConfig": MessageLookupByLibrary.simpleMessage("Delete"),
