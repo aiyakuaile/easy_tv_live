@@ -70,7 +70,8 @@ class _SettingRemoteState extends State<SettingRemote> {
     setState(() => _applying = true);
     AppLoading.show(status: S.current.setProcessingRemoteConfig);
     try {
-      final isApply = await RemoteUtil.getRemoteData(context, false);
+      // 手动应用强制重应用：dtaId 没变也重新拉取应用。
+      final isApply = await RemoteUtil.getRemoteData(context, force: true);
       if (isApply) {
         AppToast.success(S.current.setApplyConfigSuccess);
       }

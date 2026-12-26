@@ -21,6 +21,7 @@ import '../router_keys.dart';
 import '../util/env_util.dart';
 import '../util/focus_scroll_util.dart';
 import '../util/check_version_util.dart';
+import '../util/remote_util.dart';
 import '../util/log_util.dart';
 import '../plugin/plugin_service.dart';
 import '../plugin/plugin_store.dart';
@@ -172,8 +173,11 @@ class _VodHomePageState extends State<VodHomePage> {
     super.initState();
     TvBackLayers.register(_closeInnerLayer);
     _initSources();
-    // 自动检测一天一次（与直播首页共用闸门），切回影视首页不重复查。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // 自动检测与远程配置自动拉取都是一天一次（与直播首页共用闸门），
+    // 切回影视首页不重复查/拉。
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await RemoteUtil.autoFetchOnHome(context);
       if (mounted) CheckVersionUtil.autoCheckOnHome(context);
     });
   }

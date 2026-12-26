@@ -277,7 +277,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   Future<void> _loadData() async {
-    await RemoteUtil.getRemoteData(context, false);
+    await RemoteUtil.autoFetchOnHome(context);
     await _parseData(true);
     if (mounted) {
       // 自动检测一天一次，直播/影视首页共用同一入口。
