@@ -143,7 +143,7 @@ class _SettingRemoteState extends State<SettingRemote> {
               ],
               const SizedBox(height: 16),
             ] else ...[
-              // 已设置：显示地址，修改走手机协助扫码弹窗，删除后回到出码状态。
+              // 已设置：显示地址，只读不可改，删除后回到出码状态重新添加。
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
                 child: Row(
@@ -181,7 +181,33 @@ class _SettingRemoteState extends State<SettingRemote> {
                   spacing: 12,
                   runSpacing: 10,
                   children: [
-                    PhoneAssistButton(tab: PhoneAssistTab.remote, onFill: _onPhoneFill),
+                    // 已添加后随时手动同步：强制重应用，不受 dtaId 闸门影响。
+                    TvFocusEffect(
+                      focusRadius: 13,
+                      onSelect: _applying ? null : _applyRemoteSetting,
+                      child: FilledButton.icon(
+                        onPressed: _applying ? null : _applyRemoteSetting,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.bright,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: const Color(0xFF2A2E37),
+                          disabledForegroundColor: Colors.white70,
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                          textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            height: 1,
+                            leadingDistribution: TextLeadingDistribution.even,
+                          ),
+                        ),
+                        icon: _applying
+                            ? AppLoadingIndicator(size: 18, strokeWidth: 2.2, color: Colors.white)
+                            : const Icon(Icons.sync, size: 20),
+                        label: Text(S.current.setApplyRemoteConfig),
+                      ),
+                    ),
                     TvFocusEffect(
                       focusRadius: 13,
                       onSelect: _applying
@@ -216,16 +242,20 @@ class _SettingRemoteState extends State<SettingRemote> {
         ),
       );
     }
+    final locked = themeProvider.isOpenRemoteControl;
     final input = DpadHighlightTheme(
       data: DpadHighlight.none,
       child: TextField(
         cursorColor: AppTheme.accent,
         controller: _controller,
+        // 已添加：只读不可修改，删除后才能重新添加。
+        readOnly: locked,
+        enableInteractiveSelection: !locked,
         maxLines: 1,
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.none,
         onSubmitted: (_) {},
-        style: const TextStyle(fontSize: 15, color: Colors.white),
+        style: TextStyle(fontSize: 15, color: locked ? Colors.white70 : Colors.white),
         decoration: InputDecoration(
           hintText: S.current.setRemoteConfigAddressHint,
           hintStyle: const TextStyle(color: Colors.white38, fontSize: 15),
@@ -246,11 +276,6 @@ class _SettingRemoteState extends State<SettingRemote> {
             borderSide: BorderSide(color: AppTheme.accent, width: 1.6),
           ),
         ),
-        onChanged: (val) {
-          if (val.isEmpty) {
-            themeProvider.setRemoteControlLink('');
-          }
-        },
       ),
     );
     final applyButton = TvFocusEffect(
@@ -259,9 +284,9 @@ class _SettingRemoteState extends State<SettingRemote> {
       child: FilledButton.icon(
         onPressed: _applying ? null : () => _onApply(themeProvider),
         style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFF2A2E37),
+          backgroundColor: AppTheme.bright,
           foregroundColor: Colors.white,
-          disabledBackgroundColor: const Color(0xFF2A2E37).withValues(alpha: 0.45),
+          disabledBackgroundColor: const Color(0xFF2A2E37),
           disabledForegroundColor: Colors.white70,
           minimumSize: const Size(0, 50),
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -319,16 +344,17 @@ class _SettingRemoteState extends State<SettingRemote> {
           SettingPaneRow(icon: Icons.cloud_outlined, title: S.current.setRemoteConfigAddress, subtitle: S.current.setRemoteConfigDesc),
           const SettingPaneDivider(),
           Padding(padding: const EdgeInsets.fromLTRB(12, 14, 12, 6), child: input),
-          Align(
-            alignment: Alignment.centerRight,
-            child: PhoneAssistButton(
-              tab: PhoneAssistTab.remote,
-              onFill: (text) {
-                _controller.text = text;
-                _onApply(themeProvider);
-              },
+          if (!locked)
+            Align(
+              alignment: Alignment.centerRight,
+              child: PhoneAssistButton(
+                tab: PhoneAssistTab.remote,
+                onFill: (text) {
+                  _controller.text = text;
+                  _onApply(themeProvider);
+                },
+              ),
             ),
-          ),
           if (themeProvider.isOpenRemoteControl)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),

@@ -1493,11 +1493,6 @@ class S {
     return Intl.message('远程配置无法解析', name: 'remoteConfigParseError', desc: '', args: []);
   }
 
-  /// `远程配置生效中，删除远程配置后可修改`
-  String get remoteConfigLocked {
-    return Intl.message('远程配置生效中，删除远程配置后可修改', name: 'remoteConfigLocked', desc: '', args: []);
-  }
-
   /// `直连`
   String get directConnection {
     return Intl.message('直连', name: 'directConnection', desc: '', args: []);
@@ -1691,6 +1686,10 @@ class S {
   /// `订阅里没有可用源`
   String get noAvailableSourceInSubscription {
     return Intl.message('订阅里没有可用源', name: 'noAvailableSourceInSubscription', desc: '', args: []);
+  }
+
+  String get invalidSubscriptionContent {
+    return Intl.message('订阅内容无效，请检查链接', name: 'invalidSubscriptionContent', desc: '', args: []);
   }
 
   /// `影视订阅`

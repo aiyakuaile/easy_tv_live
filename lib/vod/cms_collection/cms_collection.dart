@@ -161,10 +161,11 @@ CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
   final seen = <String>{};
   var skipped = 0;
   for (final entry in entries) {
-    // 纯地址字符串条目。
+    // 纯地址字符串条目：没有名称/类型等结构佐证，必须本身
+    // 命中采集接口约定，任意网址数组不算采集源清单。
     if (entry is String) {
       final apiUrl = resolve(entry);
-      if (!_isHttpUrl(apiUrl)) {
+      if (!_isHttpUrl(apiUrl) || !isCmsApiUrl(apiUrl)) {
         skipped++;
         continue;
       }
@@ -175,10 +176,15 @@ CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
     }
     if (entry is! Map) continue;
     final map = entry.cast<String, dynamic>();
-    final rawUrl = (map['url'] ?? map['baseUrl'] ?? map['api'] ?? '').toString();
-    if (rawUrl.trim().isEmpty) continue; // 不像源条目，不计数不猜
-    final apiUrl = resolve(rawUrl);
-    if (!_isHttpUrl(apiUrl)) {
+    final rawValue = map['url'] ?? map['baseUrl'] ?? map['api'];
+    // 地址必须是字符串且指向具体接口路径：数字/对象强转、
+    // 只有域名的网址都不是可用采集源。
+    if (rawValue is! String || rawValue.trim().isEmpty) {
+      skipped++;
+      continue;
+    }
+    final apiUrl = resolve(rawValue);
+    if (!_isUsableApiUrl(apiUrl)) {
       skipped++;
       continue;
     }
@@ -208,7 +214,8 @@ CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
     }
     final map = entry.cast<String, dynamic>();
     final type = _intOf(map['type']);
-    final apiUrl = resolve((map['api'] ?? map['url'] ?? '').toString());
+    final rawValue = map['api'] ?? map['url'];
+    final apiUrl = rawValue is String ? resolve(rawValue) : '';
     // type 3 是爬虫类源（需动态加载外部代码），不支持，跳过计数；
     // 其余未知类型仅当地址命中采集接口约定时采信。
     final format = switch (type) {
@@ -216,7 +223,7 @@ CmsSubscriptionParse singleCmsSubscription(String url, {String name = ''}) {
       1 => CmsApiFormat.json,
       _ => isCmsApiUrl(apiUrl) ? CmsApiFormat.json : null,
     };
-    if (format == null || !_isHttpUrl(apiUrl)) {
+    if (format == null || !_isUsableApiUrl(apiUrl)) {
       skipped++;
       continue;
     }
@@ -271,6 +278,13 @@ List<CmsSourceConfig> _dedupeSourceNames(List<CmsSourceConfig> sources) {
 bool _isHttpUrl(String url) {
   final uri = Uri.tryParse(url.trim());
   return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
+}
+
+/// 可用采集接口地址：http(s) 且带具体路径（只有域名/根路径
+/// 不是接口）。命中采集接口约定的自然满足。
+bool _isUsableApiUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  return _isHttpUrl(url) && uri!.pathSegments.any((e) => e.isNotEmpty);
 }
 
 String _dedupeKey(String apiUrl) => apiUrl.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase();

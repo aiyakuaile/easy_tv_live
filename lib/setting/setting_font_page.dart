@@ -5,7 +5,6 @@ import 'package:easy_tv_live/util/font_util.dart';
 import 'package:easy_tv_live/util/http_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/widget/app_loading.dart';
-import 'package:easy_tv_live/widget/app_toast.dart';
 import 'package:easy_tv_live/widget/focus_button.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -187,10 +186,6 @@ class _SettingFontPageState extends State<SettingFontPage> {
                   FocusButton(
                     key: _scaleKeys[index],
                     onTap: () {
-                      if (themeProvider.isRemoteLocked) {
-                        AppToast.show(S.current.remoteConfigLocked);
-                        return;
-                      }
                       themeProvider.setTextScale(_fontScales[index]);
                       // 字号变大后按钮变宽，选中项可能被挤出可见区，带回来。
                       WidgetsBinding.instance.addPostFrameCallback((_) => _ensureScaleVisible(index, animate: true));
@@ -239,10 +234,6 @@ class _SettingFontPageState extends State<SettingFontPage> {
               return FocusButton(
                 selected: themeProvider.fontFamily == model.fontKey,
                 onTap: () async {
-                  if (themeProvider.isRemoteLocked) {
-                    AppToast.show(S.current.remoteConfigLocked);
-                    return;
-                  }
                   if (themeProvider.fontFamily == model.fontKey) return;
                   if (model.progress != 0.0) return;
                   if (model.fontKey == 'system') {

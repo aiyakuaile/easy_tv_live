@@ -58,7 +58,11 @@ class RemoteUtil {
     }
     LogUtil.v('请求远程配置项::::::');
     try {
-      final res = await HttpUtil().getRequest(themeProvider.remoteControlLink!, isShowLoading: false);
+      // 加时间戳绕 CDN/Gist Raw 缓存：手动应用必须拿到最新配置，
+      // 否则可能应用到旧版 JSON（订阅没更新还报成功）。
+      final link = themeProvider.remoteControlLink!;
+      final bust = '${link.contains('?') ? '&' : '?'}_t=${DateTime.now().millisecondsSinceEpoch}';
+      final res = await HttpUtil().getRequest('$link$bust', isShowLoading: false);
       Map<String, dynamic>? resJson;
       if (res is Map<String, dynamic>) {
         resJson = res;
@@ -103,21 +107,21 @@ class RemoteUtil {
   /// dtaId 不落盘，下次重试（已加的订阅重试时按已存在跳过）。
   static Future<void> _applyRemoteModel(ThemeProvider theme, RemoteModel model) async {
     if (model.dataProxy != null) {
-      theme.setDataProxyMode(model.dataProxy == 'off' ? DataProxyMode.off : DataProxyMode.auto, fromRemote: true);
+      theme.setDataProxyMode(model.dataProxy == 'off' ? DataProxyMode.off : DataProxyMode.auto);
     }
-    if (model.themeColor != null) theme.setThemeColor(model.themeColor!, fromRemote: true);
-    if (model.fontScale != null) theme.setTextScale(model.fontScale!, fromRemote: true);
+    if (model.themeColor != null) theme.setThemeColor(model.themeColor!);
+    if (model.fontScale != null) theme.setTextScale(model.fontScale!);
     final font = model.font;
     if (font != null) {
       if (font.key == 'system') {
-        theme.setFontFamily('system', '', font.name, true);
+        theme.setFontFamily('system', '', font.name);
       } else {
         final fontUrl = '${EnvUtil.fontLink()}/fonts/${font.key}.${font.type}';
         // 下载失败也先落盘：下次启动构造时还会重试加载，
         // 期间回落系统字体渲染，不拖垮整份配置。
         final ok = await FontUtil().loadFont(fontUrl, font.key);
         if (!ok) LogUtil.v('远程配置字体下载失败，启动时重试: $fontUrl');
-        theme.setFontFamily(font.key, fontUrl, font.name, true);
+        theme.setFontFamily(font.key, fontUrl, font.name);
       }
     }
     ({String link, bool isVod})? firstAdded;
@@ -158,6 +162,12 @@ class RemoteUtil {
       } else {
         await SubscriptionAddUtil.reconcileActiveAfterDelete();
       }
+      LogUtil.v(
+        '远程配置订阅同步完成::::::远程${subscriptions.length}条，本地直播${(await M3uUtil.getLocalData()).length}条，影视${PluginStore.loadSubscriptions().length}条',
+      );
+      // 通知订阅管理页（keep-alive）重读列表，手动订阅已清掉要立刻反映。
+      PluginStore.subscriptionsVersion.value++;
+      PluginStore.activeNotifier.value++;
     }
   }
 

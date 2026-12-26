@@ -24,7 +24,6 @@ import 'package:provider/provider.dart';
 
 import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
-import '../widget/app_toast.dart';
 import '../provider/theme_provider.dart';
 
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
@@ -469,10 +468,6 @@ class _SettingPageState extends State<SettingPage> {
               selectedId: theme.themeColorId,
               onSelect: (id) {
                 final theme = context.read<ThemeProvider>();
-                if (theme.isRemoteLocked) {
-                  AppToast.show(S.current.remoteConfigLocked);
-                  return;
-                }
                 theme.setThemeColor(id);
               },
             ),
@@ -491,10 +486,6 @@ class _SettingPageState extends State<SettingPage> {
                         : theme.fontFamily,
                   ),
                   onTap: () {
-                    if (context.read<ThemeProvider>().isRemoteLocked) {
-                      AppToast.show(S.current.remoteConfigLocked);
-                      return;
-                    }
                     _openFontSettings(context);
                   },
                 ),
@@ -582,10 +573,6 @@ class _SettingPageState extends State<SettingPage> {
               },
             ),
             onTap: () {
-              if (context.read<ThemeProvider>().isRemoteLocked) {
-                AppToast.show(S.current.remoteConfigLocked);
-                return;
-              }
               _showProxyDialog(context);
             },
           ),

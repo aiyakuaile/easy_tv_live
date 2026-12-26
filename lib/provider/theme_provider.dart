@@ -34,10 +34,6 @@ class ThemeProvider extends ChangeNotifier {
   int get timeoutSwitchLine => _timeoutSwitchLine;
   bool get isOpenRemoteControl => _remoteControlLink != null && _remoteControlLink!.isNotEmpty;
 
-  /// 远程配置生效即锁定订阅/数据代理/外观三链路：
-  /// 本地修改一律拒绝，删除远程配置后自动解锁。
-  /// 远程配置自身应用走 fromRemote 绕过。
-  bool get isRemoteLocked => isOpenRemoteControl;
   String? get remoteControlLink => _remoteControlLink;
   String get themeColorId => _themeColorId;
   AppThemeColor get themeColor => AppTheme.byId(_themeColorId);
@@ -60,8 +56,7 @@ class ThemeProvider extends ChangeNotifier {
     }
   }
 
-  void setThemeColor(String id, {bool fromRemote = false}) {
-    if (isRemoteLocked && !fromRemote) return;
+  void setThemeColor(String id) {
     final color = AppTheme.byId(id);
     if (color.id == _themeColorId) return;
     SpUtil.putString('themeColor', color.id);
@@ -70,8 +65,7 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setFontFamily(String fontFamilyName, [String fontFullUrl = '', String fontDisplayName = '', bool fromRemote = false]) {
-    if (isRemoteLocked && !fromRemote) return;
+  void setFontFamily(String fontFamilyName, [String fontFullUrl = '', String fontDisplayName = '']) {
     SpUtil.putString('appFontFamily', fontFamilyName);
     SpUtil.putString('appFontUrl', fontFullUrl);
     SpUtil.putString('appFontDisplayName', fontDisplayName);
@@ -90,8 +84,7 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setTextScale(double textScaleFactor, {bool fromRemote = false}) {
-    if (isRemoteLocked && !fromRemote) return;
+  void setTextScale(double textScaleFactor) {
     SpUtil.putDouble('fontScale', textScaleFactor);
     _textScaleFactor = textScaleFactor;
     notifyListeners();
@@ -103,8 +96,7 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDataProxyMode(DataProxyMode mode, {bool fromRemote = false}) {
-    if (isRemoteLocked && !fromRemote) return;
+  void setDataProxyMode(DataProxyMode mode) {
     GithubProxy.setMode(mode);
     notifyListeners();
   }

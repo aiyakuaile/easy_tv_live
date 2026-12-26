@@ -13,6 +13,7 @@ import '../util/http_error.dart';
 import '../util/http_util.dart';
 import '../util/log_util.dart';
 import 'plugin_host.dart';
+import '../vod/cms_collection/cms_client.dart';
 import '../vod/cms_collection/cms_collection.dart';
 import 'plugin_models.dart';
 
@@ -52,6 +53,10 @@ class PluginStore {
 
   /// 首页动态切换信号：激活直播/影视订阅时通知首页重建。
   static final ValueNotifier<int> activeNotifier = ValueNotifier(0);
+
+  /// 订阅列表变更信号（远程配置全量替换等外部改动）：
+  /// 订阅管理页 keep-alive 时靠它重读列表，不显示旧数据。
+  static final ValueNotifier<int> subscriptionsVersion = ValueNotifier(0);
 
   /// 影视订阅刷新代次：刷新当前激活订阅后递增，首页 key 带上它，
   /// 强制影视首页连同各源会话一起重建，吃到刷新后的源列表与插件文件，
@@ -402,9 +407,11 @@ class PluginStore {
     final trimmed = url.trim();
     if (!trimmed.startsWith('http')) return -1;
     if (loadSubscriptions().any((e) => e.url == trimmed)) return 0;
-    // 单个采集接口地址直接成订阅，不用下载清单。
+    // 单个采集接口地址直接成订阅：先 ac=list 探活并校验结构，
+    // 地址形态对但接口不存在/返回的不是采集数据时明确报错，
+    // 不把死链接加进订阅。
     if (isCmsApiUrl(trimmed)) {
-      final subscription = _subscriptionFromCms(trimmed, singleCmsSubscription(trimmed, name: _tlOf(trimmed) ?? ''));
+      final subscription = await _probeSingleCms(trimmed);
       await saveSubscriptions(loadSubscriptions()..add(subscription));
       return 0;
     }
@@ -433,10 +440,26 @@ class PluginStore {
     final isPlugin = head.contains('export const meta') || head.contains('export default');
     final isCmsList = !isManifest && !isPlugin && parseCmsSubscription(content, baseUrl: trimmed) != null;
     if (!isManifest && !isPlugin && !isCmsList) {
-      // 内容是带 sources/sites/plugins 键的 JSON 对象却解析不出可用源：
-      // 是影视清单形态但内容损坏/无可用源，明确报错，不误当直播添加。
-      if (head.startsWith('{') && RegExp(r'"(sources|sites|plugins)"\s*:').hasMatch(head)) {
-        throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
+      // JSON 内容（对象/数组）不是直播播放列表：解析不出插件清单/
+      // 采集源清单就是无效订阅，明确报错，绝不回落直播添加——
+      // 随便一个 JSON（空对象、版本文件、远程配置等）都不能加进来。
+      if (head.startsWith('{') || head.startsWith('[')) {
+        throw PluginCallException(
+          'INVALID_ARGUMENT',
+          RegExp(r'"(sources|sites|plugins)"\s*:').hasMatch(head)
+              ? S.current.noAvailableSourceInSubscription
+              : S.current.invalidSubscriptionContent,
+        );
+      }
+      // .json 地址返回的却不是 JSON 清单/插件：同样明确报错。
+      if (looksLikeJsonManifest) {
+        throw PluginCallException('INVALID_ARGUMENT', S.current.invalidSubscriptionContent);
+      }
+      // 已成功下载的内容回落直播前先验形态：必须是 m3u/txt
+      // 播放列表（有频道行），HTML 错误页/纯文本报错不加。
+      // 下载本身失败（网络问题）仍按旧逻辑回落，见上方 catch。
+      if (!_looksLikeLivePlaylist(content)) {
+        throw PluginCallException('INVALID_ARGUMENT', S.current.invalidSubscriptionContent);
       }
       return -1;
     }
@@ -446,13 +469,49 @@ class PluginStore {
     return parsed.skipped;
   }
 
+  /// 插件清单判定：plugins 必须是非空数组，且至少一项带字符串
+  /// id 与 url。空数组、条目缺关键字段的 JSON 不是有效清单。
   static bool _looksLikeManifest(String content) {
     try {
       final decoded = jsonDecode(content);
-      return decoded is Map && decoded['plugins'] is List;
+      if (decoded is! Map || decoded['plugins'] is! List) return false;
+      return (decoded['plugins'] as List).any(
+        (e) =>
+            e is Map &&
+            e['id'] is String &&
+            (e['id'] as String).trim().isNotEmpty &&
+            e['url'] is String &&
+            (e['url'] as String).trim().isNotEmpty,
+      );
     } catch (_) {
       return false;
     }
+  }
+
+  /// 单个采集接口探活：ac=list 能拿到分类（或最新列表兜底拼出
+  /// 分类）才算可用源；网络失败/结构不对抛错，不添加。
+  static Future<PluginSubscription> _probeSingleCms(String url) async {
+    final parse = singleCmsSubscription(url, name: _tlOf(url) ?? '');
+    final categories = await CmsCollectionClient(parse.sources.first).categories();
+    if (categories.isEmpty) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
+    }
+    return _subscriptionFromCms(url, parse);
+  }
+
+  /// 直播播放列表形态：m3u 有 #EXTINF 频道行，或 txt 有
+  /// 「频道名,链接」行。只扫前段足够判定，防大列表逐行成本。
+  static bool _looksLikeLivePlaylist(String content) {
+    final scheme = RegExp(r'^(https?|rtmp|rtsp|udp|rtp|srt|ws)://', caseSensitive: false);
+    var scanned = 0;
+    for (final rawLine in content.split('\n')) {
+      if (++scanned > 2000) break;
+      final line = rawLine.trim();
+      if (line.startsWith('#EXTINF')) return true;
+      final comma = line.indexOf(',');
+      if (comma > 0 && scheme.hasMatch(line.substring(comma + 1).trim())) return true;
+    }
+    return false;
   }
 
   /// 添加订阅：地址可以是订阅列表 JSON，也可以是单个插件 .js。
@@ -467,7 +526,7 @@ class PluginStore {
       throw PluginCallException('INVALID_ARGUMENT', S.current.subscriptionAlreadyAdded);
     }
     if (isCmsApiUrl(trimmed)) {
-      final subscription = _subscriptionFromCms(trimmed, singleCmsSubscription(trimmed, name: _tlOf(trimmed) ?? ''));
+      final subscription = await _probeSingleCms(trimmed);
       existing.add(subscription);
       await saveSubscriptions(existing);
       return subscription;
@@ -742,11 +801,29 @@ class PluginStore {
     }
     final base = Uri.parse(url);
     final sources = <PluginSourceInfo>[];
-    for (final entry in (decoded['plugins'] as List).whereType<Map>()) {
+    var skipped = 0;
+    final seenIds = <String>{};
+    for (final entry in decoded['plugins'] as List) {
+      // 条目必须带字符串 id 与 url，地址解析后是 http(s)；
+      // 不合规条目跳过计数，全不合规时下方按无可用源报错。
+      if (entry is! Map) {
+        skipped++;
+        continue;
+      }
       final map = entry.cast<String, dynamic>();
-      final pluginUrl = map['url']?.toString() ?? '';
-      if (pluginUrl.isEmpty) continue;
-      final id = map['id']?.toString() ?? '';
+      final rawId = map['id'];
+      final rawUrl = map['url'];
+      if (rawId is! String || rawId.trim().isEmpty || rawUrl is! String || rawUrl.trim().isEmpty) {
+        skipped++;
+        continue;
+      }
+      final pluginUrl = rawUrl.trim();
+      final id = rawId.trim();
+      final resolved = base.resolve(pluginUrl);
+      if ((resolved.scheme != 'http' && resolved.scheme != 'https') || resolved.host.isEmpty || !seenIds.add(id)) {
+        skipped++;
+        continue;
+      }
       final version = map['version']?.toString() ?? '';
       final resolvedUrl = base.resolve(pluginUrl).toString();
       final old = keepLocalPaths.where((e) => e.id == id).firstOrNull;
@@ -781,7 +858,7 @@ class PluginStore {
       throw PluginCallException('INVALID_ARGUMENT', S.current.noAvailableSourceInSubscription);
     }
     return (
-      skipped: 0,
+      skipped: skipped,
       subscription: PluginSubscription(
         url: url,
         name: _subscriptionName(url, (decoded['name'] ?? decoded['title'])?.toString()),
