@@ -405,6 +405,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.2"
+  json_annotation:
+    dependency: transitive
+    description:
+      name: json_annotation
+      sha256: "2a743920d81b7910627f68ee2c9ac1fc0bfee32b9fc3403587d7c6791ca12f80"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.12.0"
   leak_tracker:
     dependency: transitive
     description:
@@ -565,6 +573,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "9.6.4"
+  openai_dart:
+    dependency: "direct main"
+    description:
+      name: openai_dart
+      sha256: dad7c1e82696ecdb875c57266da7eb2670df85c46048491efd6cb3f2ba76a13c
+      url: "https://pub.dev"
+    source: hosted
+    version: "14.0.0"
   package_config:
     dependency: transitive
     description:
@@ -717,6 +733,46 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.3"
+  record:
+    dependency: "direct main"
+    description:
+      name: record
+      sha256: "3bbb68002de8bb2fc7178b6c955254fa882e2fe4c33fa98db4b98dd662d8a1d6"
+      url: "https://pub.dev"
+    source: hosted
+    version: "7.2.0"
+  record_android:
+    dependency: transitive
+    description:
+      name: record_android
+      sha256: "68c8cb40628a460b2a8bdf746697bd798a71cca7b03b8dac20e752d50425900f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.3.0"
+  record_darwin:
+    dependency: transitive
+    description:
+      name: record_darwin
+      sha256: "0ca6a91c80f0f676d8d5155b7870f7d6605b8be3b5ce3337ee8937ab03cf6393"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.1"
+  record_linux:
+    dependency: transitive
+    description:
+      name: record_linux
+      sha256: a2c1680b908c899e8198ad46e553adbfba4d66fe41c1314705cf3afb888f8033
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.0"
+  record_platform_interface:
+    dependency: transitive
+    description:
+      name: record_platform_interface
+      sha256: "970b2a2c4ac4dc666adca8a41fefc3c4b0c62ef1dfc3c46ba5400def7155ac1a"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.0"
   record_use:
     dependency: transitive
     description:
@@ -725,6 +781,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.1"
+  record_web:
+    dependency: transitive
+    description:
+      name: record_web
+      sha256: "947a4f190d4e874ba66bbcdf41c55e7fbddc1192b84020e0fb7d8c1519b7c762"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.1"
+  record_windows:
+    dependency: transitive
+    description:
+      name: record_windows
+      sha256: c708162ff3195e4b8898242410b66233a5081699f519226c4afe985d1eb877e0
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.4.0"
   screen_brightness:
     dependency: "direct main"
     description:
@@ -837,6 +909,86 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.1"
+  sherpa_onnx:
+    dependency: "direct main"
+    description:
+      name: sherpa_onnx
+      sha256: d890890e71eb3d3f32f40871df1b412e457bf82f1fd27094f7fdab0e285d8536
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_android_arm64:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_arm64
+      sha256: "8aab5f9db91711210e61eb059ac9f15d674101f595136a96aa07fc9feab84e92"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_android_armeabi:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_armeabi
+      sha256: bd7750930cfa8248eae0249ef360b93e4ca59f1f783ebb08d11205078ea9f12c
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_android_x86:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_x86
+      sha256: "74559bcf881a3643e05c36043f48de6a329a3c061d1e1935c622129b019db3a0"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_android_x86_64:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_android_x86_64
+      sha256: "9492bc2c14f1ad28bc338786371312ab852e0ddf9cea5f0bd21744f6d1dcca8e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_ios:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_ios
+      sha256: "80e6a595155acdcf12fa5027668b697979e97ae2b9cda05de640fa5b4e386a07"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_linux:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_linux
+      sha256: "7f35e104b32975f61bb29a812d97fba4544c3de9ea82eb0403ba10299eeabe49"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_macos:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_macos
+      sha256: "2ac069adc9a24f51c09d81b3fbb9dd0def250ee4d756f735b07cd8b31a97f5c7"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_web:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_web
+      sha256: "428dfe500214efcdbac22cb449f1e77f52bd0907bedecba91fc2cb1a7a4196c5"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
+  sherpa_onnx_windows:
+    dependency: transitive
+    description:
+      name: sherpa_onnx_windows
+      sha256: "775ce795b307bec27889e7776f4394fb3a89a11175e470e82be4c7aecf634683"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.4"
   sky_engine:
     dependency: transitive
     description: flutter
@@ -858,6 +1010,30 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.3"
+  speech_to_text:
+    dependency: "direct main"
+    description:
+      name: speech_to_text
+      sha256: f2fabd017b5cb07f4e06d496b2d4b957e39534bc848f92b1e6acac80a10f4967
+      url: "https://pub.dev"
+    source: hosted
+    version: "7.5.0"
+  speech_to_text_platform_interface:
+    dependency: transitive
+    description:
+      name: speech_to_text_platform_interface
+      sha256: "7e447356be3074c471223c9d179ef3f822475350b67ca923ec71ab3bf2ede214"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.5.0"
+  speech_to_text_windows:
+    dependency: transitive
+    description:
+      name: speech_to_text_windows
+      sha256: "2d1d10565b23262386b453b33656299608dc7a66784453735d6c1318f13f44d7"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.1"
   stack_trace:
     dependency: transitive
     description:
@@ -1058,6 +1234,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.2"
+  web_socket:
+    dependency: transitive
+    description:
+      name: web_socket
+      sha256: "34d64019aa8e36bf9842ac014bb5d2f5586ca73df5e4d9bf5c936975cae6982c"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.1"
   win32:
     dependency: transitive
     description:

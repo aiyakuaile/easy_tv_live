@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../ai/ai_home_page.dart';
 import '../widget/ambient_background.dart';
 import '../widget/app_focusable.dart';
 import '../widget/icon_label.dart';
@@ -291,21 +292,42 @@ class _VodHomePageState extends State<VodHomePage> {
   Future<void> _openSettings() async {
     if (_settingsOpening) return;
     _settingsOpening = true;
-    String snapshot() =>
-        '${PluginStore.subscriptionsRevision}|${PluginStore.activeVodUrl}|${PluginStore.allSources(subscriptionUrl: widget.subscriptionUrl).map(_cacheKey).join(',')}';
-    final before = snapshot();
     try {
-      await Navigator.of(context).pushNamed(RouterKeys.setting);
+      await _pushAndRefreshIfSourcesChanged(() => Navigator.of(context).pushNamed(RouterKeys.setting));
     } finally {
       _settingsOpening = false;
     }
+  }
+
+  bool _aiOpening = false;
+
+  /// AI 助手入口（非 TV 顶栏）：AI 里可能保存了新订阅源，
+  /// 返回后源有变化才刷新，与进出设置同一套判断。
+  Future<void> _openAi() async {
+    if (_aiOpening) return;
+    _aiOpening = true;
+    try {
+      await _pushAndRefreshIfSourcesChanged(
+        // AI 主页全屏沉浸，不走 AdaptiveSubPage 的大屏居中面板约束。
+        () => Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiHomePage())),
+      );
+    } finally {
+      _aiOpening = false;
+    }
+  }
+
+  /// push 一个可能改订阅/源开关的页面，回来对比快照：
+  /// 没改就不刷新，避免进出页面首页重新获取数据；改了才刷新源列表。
+  Future<void> _pushAndRefreshIfSourcesChanged(Future<void> Function() push) async {
+    String snapshot() =>
+        '${PluginStore.subscriptionsRevision}|${PluginStore.activeVodUrl}|${PluginStore.allSources(subscriptionUrl: widget.subscriptionUrl).map(_cacheKey).join(',')}';
+    final before = snapshot();
+    await push();
     if (!mounted) return;
-    // 设置里没改源开关/成人开关/激活订阅就不刷新，避免进出设置
-    // 首页重新获取数据；改了才刷新源列表。
     if (snapshot() == before) return;
     final wasFavorites = _showFavorites;
     await _initSources(refresh: true);
-    // 大屏停在收藏页进设置，回来仍停收藏页，不被刷新拽回源首页。
+    // 大屏停在收藏页进设置/AI，回来仍停收藏页，不被刷新拽回源首页。
     if (mounted && wasFavorites && _sources.isNotEmpty && !vodFormOf(context).isPortrait) {
       setState(() => _showFavorites = true);
     }
@@ -373,6 +395,7 @@ class _VodHomePageState extends State<VodHomePage> {
                         onSourceChanged: (index) => _sourceIndex = index,
                         onFavoritesChanged: (value) => _showFavorites = value,
                         onOpenSettings: _openSettings,
+                        onOpenAi: _openAi,
                         onOpenSearch: (initial, existing) => _openSearch(initialIndex: initial, existingSessions: existing),
                       )
                     : _buildPlaceholder(form))
@@ -499,6 +522,8 @@ class _VodHomePageState extends State<VodHomePage> {
       currentEntry: current,
       onSelectEntry: onSelectEntry,
       onOpenSettings: _openSettings,
+      // AI 助手仅非 TV（手机横屏/桌面）；TV 顶栏不出现。
+      onOpenAi: EnvUtil.isTV() ? null : _openAi,
       // 搜索是独立页面，任何状态（收藏/占位）都能进，前提是订阅里有源。
       onOpenSearch: _sources.isEmpty
           ? null
@@ -555,6 +580,7 @@ class _VodHomePageState extends State<VodHomePage> {
               }
             },
             onOpenSettings: _openSettings,
+            onOpenAi: _openAi,
             showSearch: _sources.isNotEmpty,
             onSearch: _sources.isEmpty ? null : () => _openSearch(),
           ),
@@ -757,6 +783,9 @@ class _LandscapeTopBar extends StatelessWidget {
   final ValueChanged<_VodEntry> onSelectEntry;
   final VoidCallback onOpenSettings;
   final VoidCallback? onOpenSearch;
+
+  /// AI 助手入口（非 TV 才传，TV 为 null 不显示）。
+  final VoidCallback? onOpenAi;
   const _LandscapeTopBar({
     this.sourceBarKey,
     required this.titles,
@@ -767,6 +796,7 @@ class _LandscapeTopBar extends StatelessWidget {
     required this.onSelectEntry,
     required this.onOpenSettings,
     this.onOpenSearch,
+    this.onOpenAi,
   });
 
   @override
@@ -814,6 +844,12 @@ class _LandscapeTopBar extends StatelessWidget {
                       _TopBarAction(icon: Icons.favorite_border, label: S.current.vodMyFavorites, onTap: () => onSelectTab(0)),
                     for (final entry in navEntries) _TopBarAction(icon: entry.icon, label: entry.label, onTap: () => onSelectEntry(entry)),
                     if (onOpenSearch != null) _TopBarAction(icon: Icons.search, label: S.current.vodSearch, onTap: onOpenSearch!),
+                    if (onOpenAi != null)
+                      _TopBarAction(
+                        icon: Icons.auto_awesome_outlined,
+                        label: Localizations.localeOf(context).languageCode == 'zh' ? 'AI 助手' : 'AI',
+                        onTap: onOpenAi!,
+                      ),
                     _TopBarAction(
                       icon: Icons.settings_outlined,
                       label: S.current.settings,
@@ -913,6 +949,9 @@ class _PortraitTopBar extends StatefulWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelectTab;
   final VoidCallback onOpenSettings;
+
+  /// AI 助手入口（竖屏即非 TV；为 null 时不显示）。
+  final VoidCallback? onOpenAi;
   final VoidCallback? onSearch;
   final VoidCallback? onLive;
   final bool liveSelected;
@@ -935,6 +974,7 @@ class _PortraitTopBar extends StatefulWidget {
     required this.selectedIndex,
     required this.onSelectTab,
     required this.onOpenSettings,
+    this.onOpenAi,
     this.onSearch,
     this.onLive,
     this.liveSelected = false,
@@ -1089,8 +1129,8 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
             // 非 TV 顶部不放「我的收藏」快捷入口（收藏在源 Tab
             // 第一个）。固定尺寸排版，不用 FittedBox 整体缩放
             // （缩放会让按钮图标/字号被压小）：360dp 下品牌约 87
-            // + 3~4 按钮约 171~228 + 右边距 4，放得下。英文长
-            // 文案 / 大字号时按实测文字宽度降级为按钮全图标、
+            // + 3~5 按钮（分类/直播/搜索/AI/设置）；英文长文案 /
+            // 大字号放不下时按实测文字宽度降级为按钮全图标、
             // 语义标签保留，尺寸始终固定不缩放不溢出。
             SizedBox(
               height: 38,
@@ -1100,6 +1140,12 @@ class _PortraitTopBarState extends State<_PortraitTopBar> {
                     if (widget.showCategory) (icon: Icons.grid_view_outlined, label: S.current.vodCategories, onTap: widget.onCategory),
                     if (widget.showLive) (icon: Icons.live_tv_outlined, label: S.current.vodLive, onTap: widget.onLive),
                     if (widget.showSearch) (icon: Icons.search, label: S.current.vodSearch, onTap: widget.onSearch),
+                    if (widget.onOpenAi != null)
+                      (
+                        icon: Icons.auto_awesome_outlined,
+                        label: Localizations.localeOf(context).languageCode == 'zh' ? 'AI 助手' : 'AI',
+                        onTap: widget.onOpenAi,
+                      ),
                     (icon: Icons.settings_outlined, label: S.current.settings, onTap: widget.onOpenSettings),
                   ];
                   const brandStyle = TextStyle(fontSize: 15, height: 1, fontWeight: FontWeight.w700, color: Colors.white);
@@ -1308,6 +1354,7 @@ class _PortraitPager extends StatefulWidget {
   /// 停在收藏页与否回同步父级（不触发重建），旋转到大屏时保留。
   final ValueChanged<bool> onFavoritesChanged;
   final VoidCallback onOpenSettings;
+  final VoidCallback? onOpenAi;
 
   /// 打开独立搜索页（初始源下标 + 已打开会话借用表）。
   final void Function(int initialIndex, Map<int, VodSourceSession> existingSessions) onOpenSearch;
@@ -1319,6 +1366,7 @@ class _PortraitPager extends StatefulWidget {
     required this.onSourceChanged,
     required this.onFavoritesChanged,
     required this.onOpenSettings,
+    this.onOpenAi,
     required this.onOpenSearch,
   });
 
@@ -1463,6 +1511,7 @@ class _PortraitPagerState extends State<_PortraitPager> {
           selectedIndex: _currentPage,
           onSelectTab: _goToPage,
           onOpenSettings: widget.onOpenSettings,
+          onOpenAi: widget.onOpenAi,
           // 搜索是独立页面，收藏页也能进（在当前订阅各源里分别搜）；
           // 直播图标仍只在有直播能力的源页显示。
           showSearch: true,

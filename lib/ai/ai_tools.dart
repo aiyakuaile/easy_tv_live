@@ -1,0 +1,2841 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:openai_dart/openai_dart.dart';
+import 'package:provider/provider.dart';
+
+import '../plugin/plugin_host.dart' show PluginRuntime;
+import '../plugin/plugin_models.dart';
+import '../plugin/plugin_service.dart';
+import '../plugin/plugin_store.dart';
+import '../provider/theme_provider.dart';
+import '../util/app_theme.dart';
+import '../util/github_proxy.dart';
+import '../util/log_util.dart';
+import '../util/m3u_util.dart';
+import '../util/subscription_add_util.dart';
+import '../vod/cms_collection/cms_client.dart';
+import '../vod/cms_collection/cms_collection.dart';
+import '../vod/favorites.dart';
+import '../vod/playback_history.dart';
+import '../vod/vod_detail_page.dart';
+import '../vod/vod_layout.dart';
+import '../vod/vod_player_page.dart';
+import 'ai_config.dart';
+import 'ai_web_search.dart';
+
+/// 结果卡种类：影视（搜索/收藏/续播/临时源）、直播源（联网找的直链），
+/// 或热门推荐（联网检索的近期热门作品，尚未找播放源，用户选定后
+/// 经 pick_recommendation 才去本地/联网找源）。
+enum AiResultKind { media, live, recommendation, subscription }
+
+/// 一张结果卡：UI 直接渲染。
+/// [index] 是给 LLM 与用户看的编号（1 起，与卡片左上角数字一致），
+/// play_media/open_detail/play_live_stream/save_temp_source 按它引用；
+/// 内部数组下标转换只在工具层做。
+/// 影视卡：[session]/[item] 非空；直播卡：[liveUrl]/[latencyMs]/
+/// [sourceHost] 非空、[session]/[item] 为空。UI 点击按 [kind] 分发：
+/// media → play_media，live → play_live_stream（入参都是 {'index': index}）。
+class AiResultItem {
+  final int index;
+  final AiResultKind kind;
+  final String title;
+  final String subtitle;
+  final String cover;
+  final String sourceName;
+  final VodSourceSession? session;
+  final VodItem? item;
+
+  /// 临时源命中时该候选订阅地址（未保存）；save_temp_source 据此保存。
+  /// 只在本地使用，不回传给 LLM。
+  final String? tempSourceUrl;
+
+  /// 临时源协议种类（manifest/plugin/sourceList/siteList/cmsApi/cmsList），
+  /// 回传 LLM 供播报源类型；本地源为空。
+  final String sourceKind;
+
+  /// 直播卡：已校验可达的 m3u8 直链（探活后的最终地址）。
+  /// 只在本地使用，不回传给 LLM（播报只给频道名/host/延迟）。
+  final String? liveUrl;
+
+  /// 直播卡：探活 TTFB 延迟毫秒。
+  final int? latencyMs;
+
+  /// 直播卡：来源 host（卡片与播报展示用）。
+  final String sourceHost;
+
+  /// 订阅卡：来源 GitHub 仓库作者/仓库名（长条只展示作者头像、
+  /// 作者名/仓库名、源名称、源链接）。
+  final String repoOwner;
+  final String repoName;
+
+  /// 订阅卡：已添加状态。点击/语音添加成功后原地更新，不退场。
+  bool added;
+
+  AiResultItem({
+    required this.index,
+    this.kind = AiResultKind.media,
+    required this.title,
+    this.subtitle = '',
+    this.cover = '',
+    required this.sourceName,
+    this.session,
+    this.item,
+    this.tempSourceUrl,
+    this.sourceKind = '',
+    this.liveUrl,
+    this.latencyMs,
+    this.sourceHost = '',
+    this.repoOwner = '',
+    this.repoName = '',
+    this.added = false,
+  });
+
+  bool get isLive => kind == AiResultKind.live;
+  bool get isRecommendation => kind == AiResultKind.recommendation;
+  bool get isSubscription => kind == AiResultKind.subscription;
+
+  Map<String, dynamic> toToolJson() => {
+    'index': index,
+    'kind': kind.name,
+    'title': title,
+    if (subtitle.isNotEmpty) 'subtitle': subtitle,
+    'source': sourceName,
+    if (item != null && item!.year > 0) 'year': item!.year,
+    if (item != null && item!.type.isNotEmpty) 'type': item!.type,
+    if (tempSourceUrl != null) 'fromTempSource': true,
+    if (sourceKind.isNotEmpty) 'sourceKind': sourceKind,
+    if (sourceKind.isNotEmpty) 'sourcePriority': _sourcePriority(sourceKind),
+    if (isLive && sourceHost.isNotEmpty) 'host': sourceHost,
+    if (isLive && latencyMs != null) 'latencyMs': latencyMs,
+  };
+}
+
+/// 一条已校验的直播线路（find_live_streams 探活后按延迟排序）。
+class _LiveLine {
+  final String channel;
+  final String url;
+  final String host;
+  final int latencyMs;
+
+  /// online 联网找到 / local 本地频道表已有线路。
+  final String origin;
+
+  const _LiveLine({required this.channel, required this.url, required this.host, required this.latencyMs, required this.origin});
+}
+
+/// 联网发现的候选订阅（已校验、未保存）。LLM 只见编号（1 起），不见地址。
+class _TempCandidate {
+  final int index;
+  final String url;
+  final String name;
+
+  /// 协议种类（内部中性名，优先级见 _sourcePriority）：
+  /// manifest 插件清单 / plugin 单插件 / sourceList 源列表 /
+  /// siteList 站点配置 / cmsList 采集清单 / cmsApi 单采集接口
+  final String kind;
+  final List<PluginSourceInfo> sources;
+
+  const _TempCandidate({required this.index, required this.url, required this.name, required this.kind, required this.sources});
+}
+
+/// 影视源协议优先级（数字越小越优先）：插件协议 > 源列表 >
+/// 站点配置 > 采集接口。检索关键词、候选校验与结果排序都按此走，
+/// 播报口径在系统提示词里对照 sourceKind 说明。
+int _sourcePriority(String kind) => switch (kind) {
+  'manifest' || 'plugin' => 1,
+  'sourceList' => 2,
+  'siteList' => 3,
+  _ => 4,
+};
+
+/// 热门推荐的区域档案：按设备所在区域（系统 locale 国家/语言）
+/// 选当地权威榜单站点与本地语言检索词。APP 面向全球，不能只认
+/// 豆瓣——中国豆瓣/猫眼、美国 IMDb/Rotten Tomatoes、日本映画.com、
+/// 韩国 네이버 영화……未映射区域用本地语言+通用榜单（IMDb 等），
+/// 关键词始终带年月日+区域，Tavily country / DDG kl 同步传区域。
+class _TrendingRegion {
+  final String countryCode;
+  final String languageCode;
+
+  /// 检索词里的区域关键词（本地语言国名，如 中国大陆/United States/日本）。
+  final String regionKeyword;
+
+  /// Tavily country 参数（小写英文国名，未映射区域留空不传）。
+  final String tavilyCountry;
+
+  /// DuckDuckGo kl 区域参数（如 cn-zh/us-en/jp-jp）。
+  final String ddgRegion;
+
+  /// 当地权威榜单站点，按优先级排序。
+  final List<({String domain, String name})> sites;
+
+  const _TrendingRegion({
+    required this.countryCode,
+    required this.languageCode,
+    required this.regionKeyword,
+    required this.tavilyCountry,
+    required this.ddgRegion,
+    required this.sites,
+  });
+
+  List<String> get domains => [for (final s in sites) s.domain];
+
+  /// 各地区已知权威站域名→显示名（权重/卡片来源兜底识别）。
+  static const knownSiteNames = <String, String>{
+    'douban.com': '豆瓣',
+    'maoyan.com': '猫眼',
+    'guduo.hk': '骨朵',
+    'mtime.com': '时光网',
+    'imdb.com': 'IMDb',
+    'rottentomatoes.com': 'Rotten Tomatoes',
+    'metacritic.com': 'Metacritic',
+    'eiga.com': '映画.com',
+    'filmarks.com': 'Filmarks',
+    'movie.naver.com': '네이버 영화',
+    'allocine.fr': 'AlloCiné',
+    'filmaffinity.com': 'FilmAffinity',
+    'kinopoisk.ru': 'Кинопоиск',
+    'filmstarts.de': 'FILMSTARTS',
+    'moviepilot.de': 'Moviepilot',
+    'mymovies.it': 'MYmovies',
+    'adorocinema.com': 'AdoroCinema',
+    'bookmyshow.com': 'BookMyShow',
+  };
+
+  factory _TrendingRegion.current() {
+    final dispatcher = PlatformDispatcher.instance;
+    var locale = dispatcher.locale;
+    var country = (locale.countryCode ?? '').toUpperCase();
+    if (country.isEmpty) {
+      // 主 locale 没带国家时，从系统语言列表里找同语言带国家的，
+      // 还没有就按语言推默认国家（ja→JP、ko→KR、zh→CN…）。
+      for (final l in dispatcher.locales) {
+        if (l.languageCode == locale.languageCode && (l.countryCode ?? '').isNotEmpty) {
+          locale = l;
+          country = l.countryCode!.toUpperCase();
+          break;
+        }
+      }
+    }
+    final language = locale.languageCode.toLowerCase();
+    if (country.isEmpty) country = _defaultCountryByLanguage[language] ?? '';
+    return _forCountry(country, language);
+  }
+
+  static const _defaultCountryByLanguage = <String, String>{
+    'zh': 'CN',
+    'ja': 'JP',
+    'ko': 'KR',
+    'de': 'DE',
+    'fr': 'FR',
+    'es': 'ES',
+    'pt': 'BR',
+    'it': 'IT',
+    'ru': 'RU',
+    'th': 'TH',
+    'vi': 'VN',
+    'id': 'ID',
+    'hi': 'IN',
+    'en': 'US',
+    'ar': 'SA',
+    'tr': 'TR',
+    'pl': 'PL',
+    'nl': 'NL',
+    'sv': 'SE',
+    'uk': 'UA',
+    'fa': 'IR',
+    'ur': 'PK',
+    'bn': 'BD',
+    'ta': 'IN',
+    'te': 'IN',
+    'ms': 'MY',
+    'fil': 'PH',
+    'tl': 'PH',
+  };
+
+  static _TrendingRegion _forCountry(String country, String language) {
+    // 主流区域映射：当地权威榜单站 + 本地语言区域词。
+    final mapped = switch (country) {
+      'CN' => (
+        region: '中国大陆',
+        tavily: 'china',
+        ddg: 'cn-zh',
+        sites: [
+          (domain: 'movie.douban.com', name: '豆瓣'),
+          (domain: 'maoyan.com', name: '猫眼'),
+          (domain: 'guduo.hk', name: '骨朵'),
+          (domain: 'mtime.com', name: '时光网'),
+        ],
+      ),
+      'HK' => (
+        region: '香港',
+        tavily: 'hong kong',
+        ddg: 'hk-tzh',
+        sites: [
+          (domain: 'movie.douban.com', name: '豆瓣'),
+          (domain: 'hk01.com', name: '香港01'),
+          (domain: 'maoyan.com', name: '猫眼'),
+          (domain: 'am730.com.hk', name: 'AM730'),
+        ],
+      ),
+      'TW' => (
+        region: '台灣',
+        tavily: 'taiwan',
+        ddg: 'tw-tzh',
+        sites: [
+          (domain: 'tw.movies.yahoo.com', name: 'Yahoo奇摩電影'),
+          (domain: 'movie.douban.com', name: '豆瓣'),
+          (domain: 'pts.org.tw', name: '公視'),
+          (domain: 'maoyan.com', name: '猫眼'),
+        ],
+      ),
+      'US' => (
+        region: 'United States',
+        tavily: 'united states',
+        ddg: 'us-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+          (domain: 'tudum.com', name: 'Netflix Tudum'),
+        ],
+      ),
+      'GB' => (
+        region: 'United Kingdom',
+        tavily: 'united kingdom',
+        ddg: 'uk-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'bbc.co.uk', name: 'BBC'),
+          (domain: 'channel4.com', name: 'Channel 4'),
+        ],
+      ),
+      'CA' => (
+        region: 'Canada',
+        tavily: 'canada',
+        ddg: 'ca-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'cbc.ca', name: 'CBC'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+        ],
+      ),
+      'AU' => (
+        region: 'Australia',
+        tavily: 'australia',
+        ddg: 'au-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'abc.net.au', name: 'ABC'),
+          (domain: 'sbs.com.au', name: 'SBS'),
+        ],
+      ),
+      'IN' => (
+        region: 'India',
+        tavily: 'india',
+        ddg: 'in-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'bookmyshow.com', name: 'BookMyShow'),
+          (domain: 'hotstar.com', name: 'Disney+ Hotstar'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+        ],
+      ),
+      'JP' => (
+        region: '日本',
+        tavily: 'japan',
+        ddg: 'jp-jp',
+        sites: [
+          (domain: 'eiga.com', name: '映画.com'),
+          (domain: 'filmarks.com', name: 'Filmarks'),
+          (domain: 'amazon.co.jp', name: 'Amazon Prime Video'),
+          (domain: 'natalie.mu', name: '映画ナタリー'),
+        ],
+      ),
+      'KR' => (
+        region: '대한민국',
+        tavily: 'south korea',
+        ddg: 'kr-kr',
+        sites: [
+          (domain: 'movie.naver.com', name: '네이버 영화'),
+          (domain: 'watcha.com', name: '왓챠'),
+          (domain: 'kofic.or.kr', name: '영화진흥위원회'),
+          (domain: 'imdb.com', name: 'IMDb'),
+        ],
+      ),
+      'DE' => (
+        region: 'Deutschland',
+        tavily: 'germany',
+        ddg: 'de-de',
+        sites: [
+          (domain: 'filmstarts.de', name: 'FILMSTARTS'),
+          (domain: 'moviepilot.de', name: 'Moviepilot'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'fernsehserien.de', name: 'fernsehserien.de'),
+        ],
+      ),
+      'FR' => (
+        region: 'France',
+        tavily: 'france',
+        ddg: 'fr-fr',
+        sites: [
+          (domain: 'allocine.fr', name: 'AlloCiné'),
+          (domain: 'senscritique.com', name: 'SensCritique'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'france.tv', name: 'france.tv'),
+        ],
+      ),
+      'ES' => (
+        region: 'España',
+        tavily: 'spain',
+        ddg: 'es-es',
+        sites: [
+          (domain: 'filmaffinity.com', name: 'FilmAffinity'),
+          (domain: 'sensacine.com', name: 'SensaCine'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rtve.es', name: 'RTVE'),
+        ],
+      ),
+      'MX' => (
+        region: 'México',
+        tavily: 'mexico',
+        ddg: 'mx-es',
+        sites: [
+          (domain: 'sensacine.com.mx', name: 'SensaCine'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'filmaffinity.com', name: 'FilmAffinity'),
+        ],
+      ),
+      'IT' => (
+        region: 'Italia',
+        tavily: 'italy',
+        ddg: 'it-it',
+        sites: [
+          (domain: 'mymovies.it', name: 'MYmovies'),
+          (domain: 'comingsoon.it', name: 'ComingSoon'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'movieplayer.it', name: 'Movieplayer'),
+        ],
+      ),
+      'BR' => (
+        region: 'Brasil',
+        tavily: 'brazil',
+        ddg: 'br-pt',
+        sites: [
+          (domain: 'adorocinema.com', name: 'AdoroCinema'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'globo.com', name: 'Globo'),
+        ],
+      ),
+      'RU' => (
+        region: 'Россия',
+        tavily: 'russia',
+        ddg: 'ru-ru',
+        sites: [
+          (domain: 'kinopoisk.ru', name: 'Кинопоиск'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'afisha.ru', name: 'Афиша'),
+          (domain: 'ivi.ru', name: 'ivi'),
+        ],
+      ),
+      'ID' => (
+        region: 'Indonesia',
+        tavily: 'indonesia',
+        ddg: 'id-id',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'vidio.com', name: 'Vidio'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+        ],
+      ),
+      'TH' => (
+        region: 'ประเทศไทย',
+        tavily: 'thailand',
+        ddg: 'th-th',
+        sites: [
+          (domain: 'majorcineplex.com', name: 'Major Cineplex'),
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'trueid.net', name: 'TrueID'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+        ],
+      ),
+      'VN' => (
+        region: 'Việt Nam',
+        tavily: 'vietnam',
+        ddg: 'vn-vi',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'galaxyplay.vn', name: 'Galaxy Play'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+        ],
+      ),
+      'SG' => (
+        region: 'Singapore',
+        tavily: 'singapore',
+        ddg: 'sg-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+          (domain: 'channelnewsasia.com', name: 'CNA'),
+        ],
+      ),
+      'MY' => (
+        region: 'Malaysia',
+        tavily: 'malaysia',
+        ddg: 'my-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'gsc.com.my', name: 'GSC'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+        ],
+      ),
+      'PH' => (
+        region: 'Philippines',
+        tavily: 'philippines',
+        ddg: 'ph-en',
+        sites: [
+          (domain: 'imdb.com', name: 'IMDb'),
+          (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+          (domain: 'clickthecity.com', name: 'ClickTheCity'),
+          (domain: 'metacritic.com', name: 'Metacritic'),
+        ],
+      ),
+      _ => null,
+    };
+    if (mapped != null) {
+      return _TrendingRegion(
+        countryCode: country,
+        languageCode: language,
+        regionKeyword: mapped.region,
+        tavilyCountry: mapped.tavily,
+        ddgRegion: mapped.ddg,
+        sites: mapped.sites,
+      );
+    }
+    // 未映射区域：通用榜单（IMDb/烂番茄/Metacritic）+ 本地语言
+    // 检索词 + 区域关键词（国家代码兜底），不硬套中国站点。
+    return _TrendingRegion(
+      countryCode: country,
+      languageCode: language,
+      regionKeyword: country.isEmpty ? '' : country,
+      tavilyCountry: '',
+      ddgRegion: country.isEmpty ? '' : '${country.toLowerCase()}-$language',
+      sites: const [
+        (domain: 'imdb.com', name: 'IMDb'),
+        (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
+        (domain: 'metacritic.com', name: 'Metacritic'),
+      ],
+    );
+  }
+
+  String statusText(String category) {
+    final names = sites.take(2).map((s) => s.name).join('/');
+    return languageCode == 'zh' ? '正在$names 等当地榜单找近期热门$category…' : 'Searching $names trending $category in $regionKeyword…';
+  }
+
+  String ratingLabel(String rating) => switch (languageCode) {
+    'zh' => '评分 $rating',
+    'ja' => '評価 $rating',
+    'ko' => '평점 $rating',
+    _ => '★ $rating',
+  };
+
+  /// 类别词本地化：LLM 传的类别多为中文（综艺/电影…），
+  /// 非中文区域换成本地说法再检索；认不出就原样用。
+  String _localizedCategory(String category) {
+    final key = _categoryKey(category);
+    if (key == null) return category;
+    return _categoryTerms[languageCode]?[key] ?? _categoryTerms['en']![key]!;
+  }
+
+  static String? _categoryKey(String category) {
+    final c = category.toLowerCase();
+    if (c.contains('综艺') || c.contains('variety') || c.contains('バラエティ') || c.contains('예능')) return 'variety';
+    if (c.contains('动漫') || c.contains('动画') || c.contains('anime') || c.contains('アニメ')) return 'anime';
+    if (c.contains('纪录') || c.contains('documentar') || c.contains('ドキュメンタリー')) return 'doc';
+    if (c.contains('电视剧') || c.contains('剧集') || c.contains('tv') || c.contains('series') || c.contains('ドラマ') || c.contains('드라마')) {
+      return 'tv';
+    }
+    if (c.contains('电影') || c.contains('movie') || c.contains('film') || c.contains('映画') || c.contains('영화')) return 'movie';
+    if (c.contains('喜剧') || c.contains('comedy') || c.contains('コメディ')) return 'comedy';
+    if (c.contains('动作') || c.contains('action')) return 'action';
+    if (c.contains('爱情') || c.contains('romance')) return 'romance';
+    if (c.contains('科幻') || c.contains('sci')) return 'scifi';
+    if (c.contains('悬疑') || c.contains('thriller') || c.contains('mystery')) return 'thriller';
+    if (c.contains('恐怖') || c.contains('horror')) return 'horror';
+    if (c.contains('儿童') || c.contains('kids') || c.contains('family')) return 'kids';
+    return null;
+  }
+
+  static const _categoryTerms = <String, Map<String, String>>{
+    'zh': {
+      'variety': '综艺',
+      'movie': '电影',
+      'tv': '电视剧',
+      'anime': '动漫',
+      'doc': '纪录片',
+      'comedy': '喜剧',
+      'action': '动作片',
+      'romance': '爱情片',
+      'scifi': '科幻片',
+      'thriller': '悬疑片',
+      'horror': '恐怖片',
+      'kids': '儿童片',
+    },
+    'en': {
+      'variety': 'variety shows',
+      'movie': 'movies',
+      'tv': 'TV series',
+      'anime': 'anime',
+      'doc': 'documentaries',
+      'comedy': 'comedy',
+      'action': 'action movies',
+      'romance': 'romance movies',
+      'scifi': 'sci-fi',
+      'thriller': 'thrillers',
+      'horror': 'horror movies',
+      'kids': 'family movies',
+    },
+    'ja': {
+      'variety': 'バラエティ番組',
+      'movie': '映画',
+      'tv': 'ドラマ',
+      'anime': 'アニメ',
+      'doc': 'ドキュメンタリー',
+      'comedy': 'コメディ',
+      'action': 'アクション映画',
+      'romance': '恋愛映画',
+      'scifi': 'SF映画',
+      'thriller': 'サスペンス',
+      'horror': 'ホラー映画',
+      'kids': 'ファミリー映画',
+    },
+    'ko': {
+      'variety': '예능',
+      'movie': '영화',
+      'tv': '드라마',
+      'anime': '애니메이션',
+      'doc': '다큐멘터리',
+      'comedy': '코미디',
+      'action': '액션 영화',
+      'romance': '로맨스 영화',
+      'scifi': 'SF 영화',
+      'thriller': '스릴러',
+      'horror': '공포 영화',
+      'kids': '가족 영화',
+    },
+    'de': {
+      'variety': 'Shows',
+      'movie': 'Filme',
+      'tv': 'Serien',
+      'anime': 'Anime',
+      'doc': 'Dokumentationen',
+      'comedy': 'Komödien',
+      'action': 'Actionfilme',
+      'romance': 'Liebesfilme',
+      'scifi': 'Science-Fiction',
+      'thriller': 'Thriller',
+      'horror': 'Horrorfilme',
+      'kids': 'Familienfilme',
+    },
+    'fr': {
+      'variety': 'émissions',
+      'movie': 'films',
+      'tv': 'séries',
+      'anime': 'anime',
+      'doc': 'documentaires',
+      'comedy': 'comédies',
+      'action': "films d'action",
+      'romance': 'films romantiques',
+      'scifi': 'science-fiction',
+      'thriller': 'thrillers',
+      'horror': "films d'horreur",
+      'kids': 'films familiaux',
+    },
+    'es': {
+      'variety': 'programas',
+      'movie': 'películas',
+      'tv': 'series',
+      'anime': 'anime',
+      'doc': 'documentales',
+      'comedy': 'comedias',
+      'action': 'películas de acción',
+      'romance': 'películas románticas',
+      'scifi': 'ciencia ficción',
+      'thriller': 'thrillers',
+      'horror': 'películas de terror',
+      'kids': 'películas familiares',
+    },
+    'pt': {
+      'variety': 'programas',
+      'movie': 'filmes',
+      'tv': 'séries',
+      'anime': 'anime',
+      'doc': 'documentários',
+      'comedy': 'comédias',
+      'action': 'filmes de ação',
+      'romance': 'filmes românticos',
+      'scifi': 'ficção científica',
+      'thriller': 'thrillers',
+      'horror': 'filmes de terror',
+      'kids': 'filmes para família',
+    },
+    'it': {
+      'variety': 'programmi',
+      'movie': 'film',
+      'tv': 'serie TV',
+      'anime': 'anime',
+      'doc': 'documentari',
+      'comedy': 'commedie',
+      'action': "film d'azione",
+      'romance': 'film romantici',
+      'scifi': 'fantascienza',
+      'thriller': 'thriller',
+      'horror': 'film horror',
+      'kids': 'film per famiglie',
+    },
+    'ru': {
+      'variety': 'шоу',
+      'movie': 'фильмы',
+      'tv': 'сериалы',
+      'anime': 'аниме',
+      'doc': 'документальные фильмы',
+      'comedy': 'комедии',
+      'action': 'боевики',
+      'romance': 'мелодрамы',
+      'scifi': 'фантастика',
+      'thriller': 'триллеры',
+      'horror': 'ужасы',
+      'kids': 'семейные фильмы',
+    },
+    'id': {
+      'variety': 'acara varietas',
+      'movie': 'film',
+      'tv': 'serial TV',
+      'anime': 'anime',
+      'doc': 'dokumenter',
+      'comedy': 'komedi',
+      'action': 'film aksi',
+      'romance': 'film romantis',
+      'scifi': 'sci-fi',
+      'thriller': 'thriller',
+      'horror': 'film horor',
+      'kids': 'film keluarga',
+    },
+    'th': {
+      'variety': 'รายการวาไรตี้',
+      'movie': 'ภาพยนตร์',
+      'tv': 'ซีรีส์',
+      'anime': 'อนิเมะ',
+      'doc': 'สารคดี',
+      'comedy': 'ตลก',
+      'action': 'หนังแอ็กชัน',
+      'romance': 'หนังรัก',
+      'scifi': 'ไซไฟ',
+      'thriller': 'ระทึกขวัญ',
+      'horror': 'หนังสยองขวัญ',
+      'kids': 'หนังครอบครัว',
+    },
+    'vi': {
+      'variety': 'chương trình truyền hình',
+      'movie': 'phim',
+      'tv': 'phim truyền hình',
+      'anime': 'anime',
+      'doc': 'phim tài liệu',
+      'comedy': 'phim hài',
+      'action': 'phim hành động',
+      'romance': 'phim tình cảm',
+      'scifi': 'khoa học viễn tưởng',
+      'thriller': 'phim giật gân',
+      'horror': 'phim kinh dị',
+      'kids': 'phim gia đình',
+    },
+    'hi': {
+      'variety': 'वैरायटी शो',
+      'movie': 'फिल्में',
+      'tv': 'टीवी सीरीज़',
+      'anime': 'एनिमे',
+      'doc': 'डॉक्यूमेंट्री',
+      'comedy': 'कॉमेडी',
+      'action': 'एक्शन फिल्में',
+      'romance': 'रोमांस फिल्में',
+      'scifi': 'साइंस फिक्शन',
+      'thriller': 'थ्रिलर',
+      'horror': 'हॉरर फिल्में',
+      'kids': 'पारिवारिक फिल्में',
+    },
+  };
+
+  /// 本地语言的「热门/排行榜」话术词，未映射语言回落英文。
+  ({String trending, String ranking, String best}) get _words => switch (languageCode) {
+    'de' => (trending: 'beliebt', ranking: 'Rangliste', best: 'beste'),
+    'fr' => (trending: 'tendance', ranking: 'classement', best: 'meilleurs'),
+    'es' => (trending: 'tendencia', ranking: 'ranking', best: 'mejores'),
+    'pt' => (trending: 'em alta', ranking: 'ranking', best: 'melhores'),
+    'it' => (trending: 'di tendenza', ranking: 'classifica', best: 'migliori'),
+    'ru' => (trending: 'популярные', ranking: 'рейтинг', best: 'лучшие'),
+    'id' => (trending: 'trending', ranking: 'peringkat', best: 'terbaik'),
+    'th' => (trending: 'ยอดนิยม', ranking: 'อันดับ', best: 'ดีที่สุด'),
+    'vi' => (trending: 'thịnh hành', ranking: 'xếp hạng', best: 'hay nhất'),
+    'hi' => (trending: 'ट्रेंडिंग', ranking: 'रैंकिंग', best: 'सबसे अच्छे'),
+    _ => (trending: 'trending', ranking: 'ranking', best: 'best'),
+  };
+
+  String _dateKeyword(DateTime now) => switch (languageCode) {
+    'zh' || 'ja' => '${now.year}年${now.month}月${now.day}日',
+    'ko' => '${now.year}년 ${now.month}월 ${now.day}일',
+    'en' => '${_monthNames[now.month - 1]} ${now.day}, ${now.year}',
+    _ => '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+  };
+
+  String _monthKeyword(DateTime now) => switch (languageCode) {
+    'zh' || 'ja' => '${now.year}年${now.month}月',
+    'ko' => '${now.year}년 ${now.month}월',
+    'en' => '${_monthNames[now.month - 1]} ${now.year}',
+    _ => '${now.year}-${now.month.toString().padLeft(2, '0')}',
+  };
+
+  static const _monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  /// 检索词组：当地权威站 site: 限定在前，通用一组带区域收尾；
+  /// 每组都带年月日（或年月）时效与区域关键词。
+  List<String> queries(String category, String preference, DateTime now) {
+    final cat = _localizedCategory(category);
+    final pref = preference.trim().isEmpty ? '' : ' ${preference.trim()}';
+    final date = _dateKeyword(now);
+    final month = _monthKeyword(now);
+    final region = regionKeyword;
+    String site(int i) => 'site:${sites[i.clamp(0, sites.length - 1)].domain}';
+    return switch (languageCode) {
+      'zh' => [
+        '${site(0)} $date 热门$cat$pref 排行榜 $region',
+        '${site(0)} ${now.year} $cat$pref 热门 评分 榜单',
+        '${site(1)} $month 热门$cat$pref 热度榜 $region',
+        '${site(2)} $date $cat$pref 热度 排行',
+        '$date $region 最新热门$cat$pref 推荐',
+      ],
+      'ja' => [
+        '${site(0)} $date 人気$cat$pref ランキング $region',
+        '${site(1)} ${now.year} $cat$pref 人気 ランキング',
+        '${site(2)} $month 人気$cat$pref $region',
+        '${site(3)} $date $cat$pref 人気',
+        '$date $region 人気$cat$pref ランキング おすすめ',
+      ],
+      'ko' => [
+        '${site(0)} $date 인기 $cat$pref 랭킹 $region',
+        '${site(1)} ${now.year} $cat$pref 인기 순위',
+        '${site(2)} $month 인기 $cat$pref $region',
+        '${site(3)} $date $cat$pref 인기',
+        '$date $region 인기 $cat$pref 랭킹 추천',
+      ],
+      _ => [
+        '${site(0)} ${_words.trending} $cat$pref $date $region',
+        '${site(1)} ${_words.best} $cat$pref $month $region ${_words.ranking}',
+        '${site(2)} ${_words.trending} $cat$pref $date',
+        '${site(0)} ${now.year} $cat$pref ${_words.ranking} $region',
+        '$date $region ${_words.trending} $cat$pref ${_words.best}',
+      ],
+    };
+  }
+}
+
+/// AI 工具层：定义给 LLM 的函数工具并执行。所有结果以 Map 回传 LLM，
+/// 卡片经 onResults 给 UI，进度经 onStatus 给 UI。
+class AiTools {
+  AiConfig config;
+
+  AiTools({AiConfig? config}) : config = config ?? AiConfig.loadSync();
+
+  /// 最近一次卡片结果（search_media/continue_watching/list_favorites/
+  /// find_sources_online/find_live_streams 写入），
+  /// play_media/open_detail/play_live_stream 按 1 起 index 引用。
+  List<AiResultItem> lastResults = [];
+
+  List<_TempCandidate> _tempCandidates = [];
+
+  /// 最近一次 find_live_streams 的全部线路（与直播卡同序，延迟升序），
+  /// play_live_stream 以它作播放页的线路列表。
+  List<_LiveLine> _liveLines = [];
+
+  static const _maxCards = 5;
+  static const _searchTimeout = Duration(seconds: 14);
+
+  List<Tool> get definitions => [
+    Tool.function(
+      name: 'search_media',
+      description: '仅按具体作品名找播放源，用户要添加/寻找订阅源时禁止调用本工具，应走 find_subscription_sources。先搜用户已添加的全部影视订阅源，先搜用户已添加的全部影视订阅源，全名无命中自动回退核心关键词（去季数/年份/后缀）多轮检索；本地仍无结果自动只在 GitHub 找订阅源并在临时源检索，不会直接报没有。query 必须是明确片名；用户只有类型/心情/「最新好看的」等模糊需求、没有具体片名时，禁止用类型词调用本工具，先用 find_trending 联网荐热门或先问清偏好。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'query': {'type': 'string', 'description': '作品名或关键词'},
+        },
+        'required': ['query'],
+      },
+    ),
+    Tool.function(
+      name: 'play_media',
+      description: '播放最近一次结果卡片中的一部（按 index 编号，1 起）。用户说「播第X个/就这个」时用。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'index': {'type': 'integer', 'description': '卡片编号（1 起）'},
+          'episode': {'type': 'integer', 'description': '可选，第几集（1 起）'},
+        },
+        'required': ['index'],
+      },
+    ),
+    Tool.function(
+      name: 'open_detail',
+      description: '打开最近一次结果卡片中一部的详情页（按 index 编号，1 起）。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'index': {'type': 'integer', 'description': '卡片编号（1 起）'},
+        },
+        'required': ['index'],
+      },
+    ),
+    Tool.function(
+      name: 'find_trending',
+      description:
+          '模糊需求专用：用户没给具体片名，只说类型/心情/时效（如「最新有什么好看的综艺」「最近热播的剧」「来部喜剧」）时用。'
+          '先联网检索当前热门/口碑作品（按设备所在区域选当地权威榜单站点与本地语言检索，如中国豆瓣/猫眼、美国 IMDb/Rotten Tomatoes、日本映画.com，关键词带当前年月日与区域），返回带海报的推荐清单卡片（编号 1 起）展示给用户，等用户选定具体作品后，'
+          '再用 pick_recommendation 按编号去找播放源。禁止跳过本步直接在源里搜类型词。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'category': {'type': 'string', 'description': '类别，如 综艺/电影/电视剧/动漫/纪录片'},
+          'preference': {'type': 'string', 'description': '可选，用户偏好，如 搞笑/悬疑/适合孩子/国产/欧美'},
+        },
+        'required': ['category'],
+      },
+    ),
+    Tool.function(
+      name: 'pick_recommendation',
+      description:
+          '用户选定 find_trending 推荐清单中的一部（按 index 编号，1 起，或用户说「就这个/播第二个」）后用：'
+          '按该作品名走与 search_media 相同链路：本地全名→核心关键词多轮→仍无结果自动只在 GitHub 找订阅源检索，返回可播放卡片。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'index': {'type': 'integer', 'description': '推荐卡片编号（1 起）'},
+        },
+        'required': ['index'],
+      },
+    ),
+    Tool.function(
+      name: 'find_live_streams',
+      description:
+          '用户想看直播频道（如 CCTV-5、湖南卫视）时用：优先联网搜该频道的直播源直链，'
+          '校验可达并测延迟后按延迟排序返回卡片（编号 1 起），让用户选线路，不要直接播放。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'name': {'type': 'string', 'description': '频道名'},
+        },
+        'required': ['name'],
+      },
+    ),
+    Tool.function(
+      name: 'play_live_stream',
+      description: '播放 find_live_streams 返回的直播源卡片（按 index 编号，1 起）。用户选好线路后用，直接播放不加订阅。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'index': {'type': 'integer', 'description': '直播源卡片编号（1 起）'},
+        },
+        'required': ['index'],
+      },
+    ),
+    Tool.function(
+      name: 'continue_watching',
+      description: '列出最近观看记录（续播），返回卡片，用户选了再 play_media。',
+      parameters: const {'type': 'object', 'properties': {}},
+    ),
+    Tool.function(
+      name: 'list_favorites',
+      description: '列出收藏的作品，返回卡片，用户选了再 play_media。',
+      parameters: const {'type': 'object', 'properties': {}},
+    ),
+    Tool.function(
+      name: 'find_sources_online',
+      description:
+          '本地源搜不到时联网寻找新的影视订阅源，校验后用临时源搜索该作品并返回卡片。'
+          '找源按协议优先级：hghub-plugin 插件协议（manifest/plugin）> LibreTV 协议（sourceList）'
+          '> TVBox 协议（siteList）> CMS 采集接口（cmsApi/cmsList），结果已按此排序，播报时说明源类型。'
+          'query 传想看的作品名。候选源只给编号，保存用 save_temp_source。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'query': {'type': 'string', 'description': '想看的作品名'},
+        },
+        'required': ['query'],
+      },
+    ),
+    Tool.function(
+      name: 'find_subscription_sources',
+      description:
+          '订阅管理专用：用户要求添加/寻找影视订阅源（没有具体作品）时用。只在 GitHub 按项目排名寻找并逐个校验，'
+          '固定返回 4 条候选：hghub-plugin 插件协议前 2、LibreTV 协议前 2，不用其他协议凑数。'
+          '只返回候选源卡片供用户确认，绝不搜索影片、绝不自动添加。确认后用 save_temp_source 按编号添加。',
+      parameters: const {'type': 'object', 'properties': {}},
+    ),
+    Tool.function(
+      name: 'save_temp_source',
+      description: '把已校验候选源保存为订阅。用户确认后才用；index 保存一条，indexes 一次保存多条（编号均 1 起）。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'index': {'type': 'integer', 'description': '候选编号或卡片编号（1 起）'},
+          'indexes': {
+            'type': 'array',
+            'items': {'type': 'integer'},
+            'description': '一次保存多个候选编号（1 起）',
+          },
+        },
+      },
+    ),
+    Tool.function(
+      name: 'app_config',
+      description:
+          '查看或修改应用设置与订阅。action: get_settings/list_subscriptions/'
+          'set_theme_color/set_font_scale/set_data_proxy/set_font_system/'
+          'add_subscription/delete_subscription。',
+      parameters: const {
+        'type': 'object',
+        'properties': {
+          'action': {'type': 'string', 'description': '动作名'},
+          'value': {'type': 'string', 'description': '动作的值：主题色 id 或中文名、字号倍数（如 1.1）或大/小/默认、代理 auto/off、订阅链接或名称'},
+        },
+        'required': ['action'],
+      },
+    ),
+  ];
+
+  Future<Map<String, dynamic>> execute(
+    BuildContext ctx,
+    String name,
+    Map<String, dynamic> args, {
+    void Function(List<AiResultItem>)? onResults,
+    void Function(String)? onStatus,
+  }) async {
+    onResults ??= (_) {};
+    onStatus ??= (_) {};
+    if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
+    try {
+      switch (name) {
+        case 'search_media':
+          return await _searchMedia(args['query']?.toString() ?? '', onResults, onStatus);
+        case 'play_media':
+          return await _playMedia(ctx, args, onStatus);
+        case 'open_detail':
+          return _openDetail(ctx, args);
+        case 'find_trending':
+          return await _findTrending(args, onResults, onStatus);
+        case 'pick_recommendation':
+          return await _pickRecommendation(args, onResults, onStatus);
+        case 'find_live_streams':
+        // 旧名兼容同一会话的历史调用：语义已改为列源让选，不直接播。
+        case 'play_live_channel':
+          return await _findLiveStreams(args['name']?.toString() ?? '', onResults, onStatus);
+        case 'play_live_stream':
+          return _playLiveStream(ctx, args, onStatus);
+        case 'continue_watching':
+          return await _continueWatching(onResults, onStatus);
+        case 'list_favorites':
+          return await _listFavorites(onResults, onStatus);
+        case 'find_sources_online':
+          return await _findSourcesOnline(args['query']?.toString() ?? '', onResults, onStatus);
+        case 'find_subscription_sources':
+          return await _findSubscriptionSources(args, onResults, onStatus);
+        case 'save_temp_source':
+          return await _saveTempSource(args, onResults, onStatus);
+        case 'app_config':
+          return await _appConfig(ctx, args['action']?.toString() ?? '', args['value'], onStatus);
+        default:
+          return {'ok': false, 'error': '未知工具: $name'};
+      }
+    } catch (e) {
+      LogUtil.v('AI 工具 $name 执行失败: $e');
+      return {'ok': false, 'error': '执行失败，请稍后重试'};
+    }
+  }
+
+  // ---- 搜索 ----
+
+  /// 纯类型/泛称词：拿它当片名搜源只会搜出一堆无关结果。
+  /// 模糊需求必须先 find_trending 荐热门或问清偏好，工具层硬拦兜底，
+  /// 不只靠提示词自觉。
+  static const _genericQueries = {
+    '综艺',
+    '电影',
+    '电视剧',
+    '电视',
+    '剧',
+    '动漫',
+    '动画',
+    '纪录片',
+    '喜剧',
+    '爱情片',
+    '动作片',
+    '恐怖片',
+    '科幻片',
+    '悬疑片',
+    '好看的',
+    '好看',
+    '热门',
+    '最新',
+    '最近',
+    '随便',
+    '推荐',
+    '有什么好看的',
+    '最新综艺',
+    '热门综艺',
+    '热门电影',
+    '热门电视剧',
+    '热播剧',
+    '新剧',
+    '新电影',
+  };
+
+  static bool _isGenericQuery(String q) =>
+      _genericQueries.contains(q) ||
+      RegExp(r'^(最新|最近|热门|好看的?|有什么)?(的)?(综艺|电影|电视剧|动漫|纪录片|喜剧|剧)(推荐|吗|呢)?$').hasMatch(q) ||
+      // 「最新有什么好看的综艺」这类整句模糊需求同样拦下。
+      RegExp(r'^(最新|最近|热门|热播|有什么|哪些|推荐|随便|好看的)').hasMatch(q);
+
+  Map<String, dynamic> get _genericQueryError => {
+    'ok': false,
+    'error': '需求还不明确：这只是类型、不是具体作品名。不要在源里搜类型词；先用 find_trending 联网检索近期热门作品展示清单，等用户选定具体作品后再找播放源；或先问用户偏好。',
+  };
+
+  Future<Map<String, dynamic>> _searchMedia(
+    String query,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    final q = query.trim();
+    if (q.isEmpty) return {'ok': false, 'error': '搜索词为空'};
+    if (_isGenericQuery(q)) return _genericQueryError;
+    // subscriptionUrl 传空串 = 全部订阅（allSources 语义：非空才按订阅过滤），
+    // 且已沿用源开关与成人源过滤（成人/未确认源在开关关闭时隐藏）。
+    final sources = PluginStore.allSources(subscriptionUrl: '');
+    final variants = _queryVariants(q);
+    if (sources.isNotEmpty) {
+      onStatus('正在 ${sources.length} 个本地源里搜索「$q」…');
+      final local = await _searchSourcesWithFallback(sources, variants, onStatus: onStatus);
+      final cards = _toCards(local.hits, query: q, queries: variants);
+      if (cards.isNotEmpty) {
+        _setResults(cards, onResults);
+        return {
+          'ok': true,
+          'count': cards.length,
+          'searchedQueries': local.attempted,
+          'matchedQuery': local.matchedQuery,
+          'results': cards.map((e) => e.toToolJson()).toList(),
+          'message': local.matchedQuery == q
+              ? '本地源找到 ${cards.length} 条，已出卡片。'
+              : '全名「$q」本地无命中，已自动回退核心关键词「${local.matchedQuery}」找到 ${cards.length} 条，已出卡片；播报时说明结果可能含其他季/版本，让用户确认。',
+        };
+      }
+    }
+    // 本地全名+核心关键词多轮仍无结果：工具层自动联网找源，
+    // 不把「要不要联网」甩回给模型/用户，更不直接报没有。
+    if (!config.webSearchEnabled) {
+      _setResults([], onResults);
+      return {
+        'ok': true,
+        'count': 0,
+        'searchedQueries': variants,
+        'message': '本地源按 ${variants.join(' / ')} 都没搜到，联网找源已关闭。明确告诉用户去 AI 设置打开联网找源后可自动去 GitHub 找订阅源，不要只说没有。',
+      };
+    }
+    onStatus('本地没搜到，正在 GitHub 找「$q」的订阅源…');
+    final online = await _findSourcesOnline(q, onResults, onStatus);
+    return {
+      ...online,
+      'searchedQueries': variants,
+      if ((online['count'] as int? ?? 0) == 0)
+        'message': '本地已按 ${variants.join(' / ')} 多轮检索、联网也已按协议优先级找源校验并在临时源多轮检索，仍没命中「$q」。如实说明已尝试的链路，建议用户核对片名或换一部，不要只说没有。',
+    };
+  }
+
+  /// 搜索词回退链：全名 → 去季数/年份/版本后缀的核心名 → 去副标题。
+  /// 如「现在就出发 第4季」→「现在就出发」；源站常只收录系列名，
+  /// 拿全名搜必然落空，必须自动缩词多轮检索。
+  static List<String> _queryVariants(String query) {
+    final variants = <String>[];
+    void add(String v) {
+      final t = v.replaceAll(RegExp(r'\s+'), ' ').trim().replaceAll(RegExp(r'^[《「『“"]+|[》」』”"]+$'), '').trim();
+      if (t.length >= 2 && !_isGenericQuery(t) && !variants.contains(t)) variants.add(t);
+    }
+
+    add(query);
+    var core = query.trim();
+    // 去括号内年份/说明、尾部年份。
+    core = core.replaceAll(RegExp(r'[（(][^）)]*[）)]'), ' ');
+    core = core.replaceAll(RegExp(r'\s*(?:19|20)\d{2}\s*(?:年)?\s*$'), '');
+    // 去季数：中文数字/阿拉伯数字/英文 Season/Sxx。
+    core = core.replaceAll(RegExp(r'\s*第\s*[0-9一二三四五六七八九十百]+\s*[季部期]\s*$'), '');
+    core = core.replaceAll(RegExp(r'\s*(?:season\s*\d+|s\d{1,2})\s*$', caseSensitive: false), '');
+    // 去常见版本后缀。
+    core = core.replaceAll(RegExp(r'\s*(?:完整版|高清版|修复版|导演剪辑版|特别篇|特别版|番外篇|全集|更新至.*|完结)\s*$'), '');
+    add(core);
+    // 去副标题：冒号/破折号后多为副标题，核心名在前段。
+    final head = core.split(RegExp(r'[:：\-—–]')).first;
+    add(head);
+    // 末轮再剥一次季数（副标题后带季数等组合形态）。
+    add(head.replaceAll(RegExp(r'\s*第\s*[0-9一二三四五六七八九十百]+\s*[季部期]\s*$'), ''));
+    return variants.take(4).toList();
+  }
+
+  static String _normalizeTitle(String s) => s.toLowerCase().replaceAll(RegExp(r'[\s《》「」『』“”"·:：\-—–_.,，。!！?？]'), '');
+
+  /// 命中是否与任一搜索词相关：源站模糊搜索会塞无关条目，
+  /// 无关命中不能算找到、更不能挡住缩词回退与联网兜底。
+  static bool _isRelevantTitle(String title, List<String> queries) {
+    final t = _normalizeTitle(title);
+    if (t.length < 2) return false;
+    for (final q in queries) {
+      final n = _normalizeTitle(q);
+      if (n.length >= 2 && (t.contains(n) || n.contains(t))) return true;
+    }
+    return false;
+  }
+
+  /// 按顺序逐源检索、找到即停：源按传入顺序（本地订阅顺序/
+  /// 联网候选协议优先级顺序）一个一个查，单源内按回退链
+  /// 全名→核心词多轮；某源出现相关命中立刻停，不再查后面的源。
+  /// 无关命中不算找到（源站塞的条目不能挡住后续源）。
+  Future<
+    ({
+      List<({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})> hits,
+      String matchedQuery,
+      List<String> attempted,
+    })
+  >
+  _searchSourcesWithFallback(
+    List<PluginSourceInfo> sources,
+    List<String> variants, {
+    Map<String, String> tempUrlBySourceId = const {},
+    Map<String, String> tempKindBySourceId = const {},
+    int maxSources = 24,
+    void Function(String)? onStatus,
+  }) async {
+    final attempted = <String>{};
+    for (final info in sources.take(maxSources)) {
+      VodSourceSession? session;
+      try {
+        session = await VodSourceSession.open(info).timeout(_searchTimeout);
+        if (!session.hasSearch) {
+          session.dispose();
+          continue;
+        }
+        for (final variant in variants) {
+          attempted.add(variant);
+          if (variant != variants.first) {
+            onStatus?.call('「${info.name}」全名没搜到，改用核心关键词「$variant」再搜…');
+          }
+          final page = await session.search(variant).timeout(_searchTimeout);
+          final items = page.items
+              .where((e) => e.id.isNotEmpty && e.title.isNotEmpty && _isRelevantTitle(e.title, variants))
+              .take(5)
+              .toList();
+          if (items.isNotEmpty) {
+            return (
+              hits: [
+                for (final item in items)
+                  (session: session, item: item, tempSourceUrl: tempUrlBySourceId[info.id], sourceKind: tempKindBySourceId[info.id] ?? ''),
+              ],
+              matchedQuery: variant,
+              attempted: attempted.toList(),
+            );
+          }
+        }
+        session.dispose();
+      } catch (e) {
+        LogUtil.v('AI 搜索源 ${info.name} 失败: $e');
+        session?.dispose();
+      }
+    }
+    return (
+      hits: const <({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})>[],
+      matchedQuery: '',
+      attempted: attempted.toList(),
+    );
+  }
+
+  /// 命中转卡片：标题与搜索词越接近越靠前，同名同源去重，截前 5。
+  /// 未入选命中的会话释放，避免运行时泄漏。
+  List<AiResultItem> _toCards(
+    List<({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})> hits, {
+    required String query,
+    List<String>? queries,
+  }) {
+    final allQueries = queries ?? [query];
+    int score(VodItem item) {
+      final title = _normalizeTitle(item.title);
+      var best = 3;
+      for (final q in allQueries) {
+        final n = _normalizeTitle(q);
+        if (title == n) return 0;
+        if (title.contains(n)) best = best > 1 ? 1 : best;
+        if (n.contains(title) && title.length >= 2) best = best > 2 ? 2 : best;
+      }
+      return best;
+    }
+
+    // 标题接近度优先，同档按源协议优先级（插件 > 源列表 > 站点配置 > 采集）。
+    final sorted = [...hits]
+      ..sort((a, b) {
+        final byScore = score(a.item).compareTo(score(b.item));
+        if (byScore != 0) return byScore;
+        return _sourcePriority(a.sourceKind).compareTo(_sourcePriority(b.sourceKind));
+      });
+    final seen = <String>{};
+    final cards = <AiResultItem>[];
+    final usedSessions = <VodSourceSession>{};
+    for (final hit in sorted) {
+      if (cards.length >= _maxCards) break;
+      if (!seen.add('${hit.session.info.id}|${hit.item.id}')) continue;
+      usedSessions.add(hit.session);
+      cards.add(
+        AiResultItem(
+          index: cards.length + 1,
+          title: hit.item.title,
+          subtitle: [
+            if (hit.item.year > 0) '${hit.item.year}',
+            if (hit.item.badge.isNotEmpty) hit.item.badge,
+            if (hit.item.subtitle.isNotEmpty) hit.item.subtitle,
+          ].join(' · '),
+          cover: hit.item.cover,
+          sourceName: hit.session.name,
+          session: hit.session,
+          item: hit.item,
+          tempSourceUrl: hit.tempSourceUrl,
+          sourceKind: hit.sourceKind,
+        ),
+      );
+    }
+    for (final hit in hits) {
+      if (!usedSessions.contains(hit.session)) hit.session.dispose();
+    }
+    return cards;
+  }
+
+  void _setResults(List<AiResultItem> cards, void Function(List<AiResultItem>) onResults) {
+    // 旧卡片会话释放所有者引用；详情/播放页借用的引用不受影响。
+    // 直播卡无会话；新结果不是直播卡时旧线路一并失效。
+    final kept = cards.map((e) => e.session).whereType<VodSourceSession>().toSet();
+    for (final old in lastResults) {
+      final session = old.session;
+      if (session != null && !kept.contains(session)) session.dispose();
+    }
+    if (cards.isEmpty || !cards.first.isLive) _liveLines = [];
+    lastResults = cards;
+    onResults(cards);
+  }
+
+  /// 按 1 起编号取卡片（内部下标转换只在这里）。
+  AiResultItem? _cardAt(Map<String, dynamic> args) {
+    final index = (args['index'] as num?)?.toInt() ?? int.tryParse('${args['index'] ?? ''}');
+    if (index == null || index < 1 || index > lastResults.length) return null;
+    return lastResults[index - 1];
+  }
+
+  // ---- 播放 / 详情 ----
+
+  Future<Map<String, dynamic>> _playMedia(BuildContext ctx, Map<String, dynamic> args, void Function(String) onStatus) async {
+    final card = _cardAt(args);
+    if (card == null) return {'ok': false, 'error': '没有这个编号的卡片，先搜索或列出记录'};
+    // 编号指向直播卡时转直播播放（用户说「播第X个」不分种类）。
+    if (card.isLive) return _playLiveStream(ctx, args, onStatus);
+    // 推荐卡还没找播放源：先按片名找源出可播放卡片，不能直接播。
+    if (card.isRecommendation) {
+      return {'ok': false, 'error': '这是热门推荐卡，还没找播放源。用户选定后用 pick_recommendation 按编号找源，再播找到的卡片'};
+    }
+    final session = card.session;
+    final item = card.item;
+    if (session == null || item == null) return {'ok': false, 'error': '这张卡片已失效，重新搜索一次'};
+    onStatus('正在打开「${card.title}」…');
+    final detail = await session.detail(item.id).timeout(const Duration(seconds: 30));
+    final playlistIndex = detail.playlists.indexWhere((p) => p.episodes.any((e) => !e.locked));
+    if (playlistIndex < 0) return {'ok': false, 'error': '「${card.title}」暂无可播放的集'};
+    final playlist = detail.playlists[playlistIndex];
+    var episodeIndex = playlist.episodes.indexWhere((e) => !e.locked);
+    Duration? resume;
+    final wanted = (args['episode'] as num?)?.toInt();
+    if (wanted != null && wanted >= 1 && wanted <= playlist.episodes.length && !playlist.episodes[wanted - 1].locked) {
+      episodeIndex = wanted - 1;
+    } else {
+      // 没指定集时按续播记录定位（同线路、同集、未看完）。
+      final history = PlaybackHistory.forMedia(session.info.id, detail.id);
+      if (history != null && history.isResumable && history.playlistId == playlist.id) {
+        final idx = playlist.episodes.indexWhere((e) => e.id == history.episodeId && !e.locked);
+        if (idx >= 0) {
+          episodeIndex = idx;
+          resume = Duration(seconds: history.positionSec);
+        }
+      }
+    }
+    if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
+    final title = detail.title.isEmpty ? card.title : detail.title;
+    final coverRef = detail.cover.isNotEmpty
+        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+        : item.coverRef;
+    // 不 await push：播放页生命周期不该堵住工具循环。
+    unawaited(
+      Navigator.of(ctx).push(
+        VodPageRoute(
+          builder: (_) => VodPlayerPage(
+            session: session,
+            title: title,
+            episodes: playlist.episodes,
+            initialIndex: episodeIndex,
+            startPosition: resume,
+            historyContext: PlaybackHistoryContext(
+              sourceId: session.info.id,
+              sourceName: session.name,
+              mediaId: detail.id,
+              playlistId: playlist.id,
+              title: title,
+              cover: coverRef.url,
+              coverHeaders: coverRef.headers,
+              coverTransform: coverRef.transform,
+            ),
+            resolve: (index, serverId, {refresh = false}) => session.resolvePlayback(
+              mediaId: detail.id,
+              episodeId: playlist.episodes[index].id,
+              playlistId: playlist.id,
+              serverId: serverId,
+              reason: refresh ? 'refresh' : 'play',
+            ),
+          ),
+        ),
+      ),
+    );
+    return {
+      'ok': true,
+      'playing': title,
+      'episode': playlist.episodes[episodeIndex].label,
+      if (resume != null) 'resumedAtSec': resume.inSeconds,
+    };
+  }
+
+  Map<String, dynamic> _openDetail(BuildContext ctx, Map<String, dynamic> args) {
+    final card = _cardAt(args);
+    if (card == null) return {'ok': false, 'error': '没有这个编号的卡片，先搜索或列出记录'};
+    if (card.isLive) return {'ok': false, 'error': '直播源没有详情页，选好线路用 play_live_stream 播放'};
+    if (card.isRecommendation) return {'ok': false, 'error': '这是热门推荐卡，还没找播放源。先用 pick_recommendation 按编号找源'};
+    final session = card.session;
+    final item = card.item;
+    if (session == null || item == null) return {'ok': false, 'error': '这张卡片已失效，重新搜索一次'};
+    if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
+    unawaited(
+      Navigator.of(ctx).push(
+        VodPageRoute(
+          builder: (_) => VodDetailPage(session: session, item: item),
+        ),
+      ),
+    );
+    return {'ok': true, 'opened': card.title};
+  }
+
+  // ---- 热门推荐（模糊需求先荐后找） ----
+
+  /// 模糊需求第一步：联网检索近期热门/口碑作品，抽作品名出推荐清单，
+  /// 等用户选定再找播放源。检索走 Tavily（优先）/DuckDuckGo（免费回落），
+  /// 作品名只从检索结果的《》标题里抽，LLM 不参与编造清单。
+  Future<Map<String, dynamic>> _findTrending(
+    Map<String, dynamic> args,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    final category = (args['category']?.toString() ?? '').trim();
+    final preference = (args['preference']?.toString() ?? '').trim();
+    if (category.isEmpty) return {'ok': false, 'error': '类别为空，先问用户想看什么类型'};
+    if (!config.webSearchEnabled) {
+      return {'ok': false, 'error': '联网检索已在 AI 设置里关闭。先问用户偏好或具体片名，不要直接在源里搜类型词'};
+    }
+    final now = DateTime.now();
+    // 全球化：按设备区域（系统 locale 国家/语言）选当地权威榜单站点
+    // 与本地语言检索词——中国豆瓣/猫眼、美国 IMDb/Rotten Tomatoes、
+    // 日本映画.com……未映射区域用本地语言+通用榜单。关键词带
+    // 年月日时效+区域，避免旧榜单/其他地区榜单冒充本地「最新」。
+    // site: 限定检索词 + Tavily include_domains/country + DDG kl
+    // 区域参数多重保险，检索结果收敛到用户所在地区。
+    final profile = _TrendingRegion.current();
+    onStatus(profile.statusText(category));
+    final web = AiWebSearch(tavilyKey: config.tavilyKey);
+    final results = await web.searchWeb(
+      profile.queries(category, preference, now),
+      includeDomains: profile.domains,
+      tavilyQueries: 5,
+      tavilyCountry: profile.tavilyCountry,
+      ddgRegion: profile.ddgRegion,
+    );
+    if (results.isEmpty) {
+      return {'ok': true, 'count': 0, 'message': '联网没检索到近期热门$category。问用户偏好（类型/国产还是欧美/和谁看）或有没有想看的具体作品，不要在源里搜「$category」'};
+    }
+    final picks = _extractTrendingTitles(results, category, profile);
+    if (picks.isEmpty) {
+      // 抽不出可靠作品名时把检索摘要给 LLM 口头介绍，仍不许搜类型词。
+      return {
+        'ok': true,
+        'count': 0,
+        'webSnippets': [
+          for (final r in results.take(6)) {'title': r.title, 'snippet': _clip(r.snippet, 160)},
+        ],
+        'message': '没抽出结构化清单。根据 webSnippets 口头介绍几部近期热门$category（只说摘要里出现的作品名），问用户想看哪部；用户选定具体作品后再 search_media 找源。禁止搜类型词。',
+      };
+    }
+    // 海报：检索配图优先，没有就抓条目页 og:image（当地榜单站详情页），
+    // 并发限 4，抓不到回落火焰图标，不阻塞清单本身太久。
+    final covers = await _trendingCovers(web, picks, results, profile);
+    final cards = [
+      for (var i = 0; i < picks.length; i++)
+        AiResultItem(
+          index: i + 1,
+          kind: AiResultKind.recommendation,
+          title: picks[i].title,
+          subtitle: picks[i].reason,
+          cover: covers[i],
+          sourceName: picks[i].host,
+        ),
+    ];
+    _setResults(cards, onResults);
+    return {
+      'ok': true,
+      'count': cards.length,
+      'category': category,
+      'region': profile.countryCode,
+      'results': cards.map((e) => e.toToolJson()).toList(),
+      'message':
+          '已按设备所在区域（${profile.regionKeyword}）的当地榜单联网检索近期热门$category并展示推荐清单。简短播报前 3 部和一句理由，问用户想看哪部；'
+          '用户选定后用 pick_recommendation 按编号找播放源。不要现在就搜源，也不要逐条复述全部。',
+    };
+  }
+
+  /// 权威站点权重：本区域榜单站按档案顺序递减（第一站最高），
+  /// 其他地区已知权威站次之，普通站点最低。
+  static double _authorityWeight(String host, _TrendingRegion profile) {
+    for (var i = 0; i < profile.sites.length; i++) {
+      if (_hostMatches(host, profile.sites[i].domain)) return 3.0 - i * 0.3;
+    }
+    if (_TrendingRegion.knownSiteNames.keys.any((d) => _hostMatches(host, d))) return 1.8;
+    return 1.0;
+  }
+
+  static bool _hostMatches(String host, String domain) =>
+      host == domain || host.endsWith('.$domain') || domain.endsWith('.$host') && host.contains('.');
+
+  static String _authorityName(String host, _TrendingRegion profile) {
+    for (final site in profile.sites) {
+      if (_hostMatches(host, site.domain)) return site.name;
+    }
+    for (final e in _TrendingRegion.knownSiteNames.entries) {
+      if (_hostMatches(host, e.key)) return e.value;
+    }
+    return host;
+  }
+
+  /// 从检索结果抽候选作品：①标题/摘要里的《作品名》/「作品名」/
+  /// “Title” 引号标题（各语言习惯不同）；②当地榜单站条目页的
+  /// 页面标题（去掉站点后缀与年份）。跨结果出现越多、排名越靠前、
+  /// 站点越权威越优先；至多 10 部。reason 带评分（摘要里抽到
+  /// x.x 分 / x.x/10 / x% 时），host 显示站点名。
+  List<({String title, String reason, String host})> _extractTrendingTitles(
+    List<AiWebResult> results,
+    String category,
+    _TrendingRegion profile,
+  ) {
+    final score = <String, double>{};
+    final reason = <String, String>{};
+    final host = <String, String>{};
+    final quotedRes = [RegExp(r'《([^》]{2,40})》'), RegExp(r'[「『]([^」』]{2,40})[」』]'), RegExp(r'[“"]([^”"]{2,60})[”"]')];
+    final ratingRe = RegExp(r'(\d(?:\.\d)?)\s*(?:分|/10|점|点)');
+    final percentRe = RegExp(r'(\d{2,3})\s*%');
+    void add(String name, AiWebResult r, int rank, {required bool inTitle}) {
+      final n = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (n.length < 2 || n.length > 60 || _isGenericQuery(n) || n == category) return;
+      if (_isGenericTrendingPhrase(n)) return;
+      final h = Uri.tryParse(r.url)?.host ?? '';
+      final weight = _authorityWeight(h, profile);
+      score[n] = (score[n] ?? 0) + weight * ((inTitle ? 2.0 : 1.0) + (results.length - rank) / results.length);
+      if (!reason.containsKey(n) || weight > _authorityWeight(host[n] ?? '', profile)) {
+        final text = '${r.title} ${r.snippet}';
+        final rating = ratingRe.firstMatch(text)?.group(1);
+        final percent = rating == null ? percentRe.firstMatch(text)?.group(1) : null;
+        final around = _reasonAround(r.snippet, n);
+        reason[n] = [
+          if (rating != null) profile.ratingLabel(rating),
+          if (percent != null) '$percent%',
+          if (around.isNotEmpty) around,
+        ].join(' · ');
+        host[n] = _authorityName(h, profile);
+      }
+    }
+
+    for (var i = 0; i < results.length; i++) {
+      final r = results[i];
+      final seenHere = <String>{};
+      for (var p = 0; p < quotedRes.length; p++) {
+        for (final m in quotedRes[p].allMatches('${r.title} ${r.snippet}')) {
+          final name = m.group(1)!.trim();
+          // 英文引号在普通文章里多是引语而非作品名：只认标题里的，
+          // 或权威榜单站摘要里的，防普通引语混进推荐清单。
+          if (p == 2 && !r.title.contains(name) && _authorityWeight(Uri.tryParse(r.url)?.host ?? '', profile) < 1.8) {
+            continue;
+          }
+          if (seenHere.add(name)) add(name, r, i, inTitle: r.title.contains(name));
+        }
+      }
+      // 条目页标题抽名：当地榜单站的详情页标题去站点后缀即作品名
+      // （豆瓣「XXX (豆瓣)」、IMDb「XXX (2026) - IMDb」、
+      // 映画.com「XXX - 映画.com」等）。只认权威站+详情页路径形态，
+      // 榜单/列表页标题是泛称，不抽。
+      final h = Uri.tryParse(r.url)?.host ?? '';
+      if (_authorityWeight(h, profile) >= 1.8 && _looksLikeEntryPage(r.url)) {
+        final name = _entryTitleName(r.title);
+        if (name.isNotEmpty && seenHere.add(name)) add(name, r, i, inTitle: true);
+      }
+    }
+    final ranked = score.keys.where((n) => (score[n] ?? 0) >= 1.0).toList()..sort((a, b) => score[b]!.compareTo(score[a]!));
+    return [for (final name in ranked.take(_maxCards)) (title: name, reason: reason[name] ?? '', host: host[name] ?? '')];
+  }
+
+  /// 引号里抽到的泛称/句子不是作品名：榜单话术词、整句标点、
+  /// 过长词组都挡掉（各语言常见说法）。
+  static bool _isGenericTrendingPhrase(String n) {
+    if (RegExp(r'[。！？；.!?;]').hasMatch(n)) return true;
+    if (n.split(' ').length > 8) return true;
+    final lower = n.toLowerCase();
+    const generic = [
+      '排行榜',
+      '推荐',
+      '热门',
+      '最新',
+      '全集',
+      '在线观看',
+      '高清',
+      '榜单',
+      '热播',
+      '口碑',
+      'ランキング',
+      '人気',
+      'おすすめ',
+      '랭킹',
+      '인기',
+      '추천',
+      'trending',
+      'popular',
+      'best ',
+      'top ',
+      'ranking',
+      'chart',
+      'watch online',
+      'beliebt',
+      'tendance',
+      'tendencia',
+      'em alta',
+      'populaire',
+      'classement',
+    ];
+    return generic.any(lower.contains) && n.length <= 24;
+  }
+
+  static bool _looksLikeEntryPage(String url) {
+    final u = url.toLowerCase();
+    return u.contains('/subject/') ||
+        u.contains('/title/') ||
+        u.contains('/m/') ||
+        u.contains('/movie/') ||
+        u.contains('/movies/') ||
+        u.contains('/film/') ||
+        u.contains('/films/') ||
+        u.contains('/tv/') ||
+        u.contains('/series/') ||
+        RegExp(r'/\d{4,}(?:/|$)').hasMatch(u);
+  }
+
+  /// 条目页标题去后缀：站点名、年份、剧情简介类尾巴。
+  static String _entryTitleName(String title) {
+    var name = title
+        .replaceAll(RegExp(r'\s*[（(]豆瓣[）)]\s*$'), '')
+        .replaceAll(RegExp(r'的(剧情简介|演职员|短评|影评).*$'), '')
+        .replaceAll(
+          RegExp(
+            r'\s*[-–—|_]\s*(IMDb|Rotten Tomatoes|Metacritic|映画\.com|Filmarks|AlloCiné|FilmAffinity|豆瓣|猫眼电影|猫眼|骨朵|时光网).*$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'\s*[（(](?:19|20)\d{2}[）)]\s*$'), '')
+        .trim();
+    if (name.contains(' | ')) name = name.split(' | ').first.trim();
+    if (name.contains('_')) name = name.split('_').first.trim();
+    return name;
+  }
+
+  /// 给推荐清单配海报：检索配图 → 按片名查封面接口（豆瓣移动端
+  /// 搜索/Bangumi/TVmaze，条目页 og:image 多被反爬拦、只作最后
+  /// 兜底）。每个候选先验证真能出图（防盗链带 Referer 验），
+  /// 验不过换下一个。并发 4。
+  Future<List<String>> _trendingCovers(
+    AiWebSearch web,
+    List<({String title, String reason, String host})> picks,
+    List<AiWebResult> results,
+    _TrendingRegion profile,
+  ) async {
+    final covers = List<String>.filled(picks.length, '');
+    Future<void> fill(int i) async {
+      final name = picks[i].title;
+      final mentioning = results.where((r) => r.title.contains(name) || r.snippet.contains(name)).toList()
+        ..sort(
+          (a, b) => _authorityWeight(
+            Uri.tryParse(b.url)?.host ?? '',
+            profile,
+          ).compareTo(_authorityWeight(Uri.tryParse(a.url)?.host ?? '', profile)),
+        );
+      for (final r in mentioning) {
+        if (r.imageUrl.isNotEmpty && await web.verifyImage(r.imageUrl)) {
+          covers[i] = r.imageUrl;
+          return;
+        }
+      }
+      final byTitle = await web.fetchPosterByTitle(name, languageCode: profile.languageCode, countryCode: profile.countryCode);
+      if (byTitle.isNotEmpty && await web.verifyImage(byTitle)) {
+        covers[i] = byTitle;
+        return;
+      }
+      for (final r in mentioning.where((r) => _looksLikeEntryPage(r.url)).take(2)) {
+        final img = await web.fetchOgImage(r.url);
+        if (img.isNotEmpty && await web.verifyImage(img)) {
+          covers[i] = img;
+          return;
+        }
+      }
+    }
+
+    for (var start = 0; start < picks.length; start += 4) {
+      await Future.wait([for (var i = start; i < picks.length && i < start + 4; i++) fill(i)]);
+    }
+    return covers;
+  }
+
+  /// 摘要里作品名附近的一小句作推荐理由，抽不到就留空。
+  String _reasonAround(String snippet, String name) {
+    final s = snippet.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (s.isEmpty) return '';
+    final at = s.indexOf(name);
+    if (at < 0) return _clip(s, 42);
+    final start = (at - 6).clamp(0, s.length);
+    return _clip(s.substring(start), 42);
+  }
+
+  static String _clip(String s, int max) => s.length <= max ? s : '${s.substring(0, max)}…';
+
+  /// 用户选定推荐作品后才找播放源：本地先搜，本地没有再联网找源。
+  Future<Map<String, dynamic>> _pickRecommendation(
+    Map<String, dynamic> args,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    final card = _cardAt(args);
+    if (card == null) return {'ok': false, 'error': '没有这个编号的推荐卡片，先用 find_trending 给清单'};
+    if (!card.isRecommendation) return {'ok': false, 'error': '这张不是推荐卡片；影视卡用 play_media，直播卡用 play_live_stream'};
+    final title = card.title;
+    // 找源失败时恢复推荐清单，用户还能换一部选，不被清空。
+    final recommendationCards = List<AiResultItem>.of(lastResults);
+    onStatus('好，正在找《$title》的播放源…');
+    // 与手动 search_media 同一链路：本地全名→核心关键词多轮→
+    // 仍无结果自动联网 GitHub 优先找源。点卡片不走简化版。
+    final found = await _searchMedia(title, onResults, onStatus);
+    if ((found['count'] as int? ?? 0) > 0) {
+      return {
+        ...found,
+        'picked': title,
+        'message': '《$title》找到 ${found['count']} 条可播放结果，已出卡片。播报第 1 条（联网临时源的说明源类型；核心关键词命中的说明可能含其他季/版本），问用户播这个还是选其他；用户确认后 play_media。',
+      };
+    }
+    _setResults(recommendationCards, onResults);
+    return {...found, 'picked': title, 'message': '${found['message'] ?? '本地与联网都没命中《$title》。'} 推荐清单已恢复，问用户换一部推荐还是核对片名。'};
+  }
+
+  // ---- 直播 ----
+
+  /// 直播请求一律先列源让选（本地有频道也优先联网搜）：
+  /// 联网检索（Tavily/DDG/GitHub m3u 列表）抽 m3u8 直链候选，
+  /// 本地频道表已有线路一并入池，统一探活测 TTFB 后按延迟升序出卡。
+  Future<Map<String, dynamic>> _findLiveStreams(
+    String name,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    final query = name.trim();
+    if (query.isEmpty) return {'ok': false, 'error': '频道名为空'};
+    if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭'};
+    final variants = _channelVariants(query);
+    final web = AiWebSearch(tavilyKey: config.tavilyKey);
+    onStatus('正在 GitHub 寻找「$query」直播源…');
+
+    // 候选直链：(频道名, url, 来源, 匹配分)。只从检索结果与列表文件里取。
+    final candidates = <({String channel, String url, String origin, int score})>[];
+    final seenUrls = <String>{};
+    void addCandidate(String channel, String rawUrl, String origin) {
+      final url = _cleanStreamUrl(rawUrl);
+      if (!_isM3u8Url(url) || !AiWebSearch.isPublicHttpUrl(url)) return;
+      final score = _channelScore(channel, variants);
+      if (score < 0) return;
+      if (!seenUrls.add(url)) return;
+      candidates.add((channel: channel, url: url, origin: origin, score: score));
+    }
+
+    final listUrls = <String>{};
+    Future<void> collect(List<AiWebResult> results) async {
+      for (final r in results) {
+        // 结果链接/摘要里直接出现的 m3u8 直链（频道名按检索词认定）。
+        for (final url in [r.url, ...AiWebSearch.extractUrls('${r.title} ${r.snippet}')]) {
+          if (_isM3u8Url(url)) {
+            addCandidate(query, url, 'online');
+          } else if (_looksLikeLiveListUrl(url)) {
+            listUrls.add(url);
+          }
+        }
+        if (r.origin == 'github') {
+          try {
+            listUrls.addAll(await web.githubRepoCandidateFiles(r.url, live: true));
+          } catch (e) {
+            LogUtil.v('AI 读 GitHub 直播仓库文件树失败: $e');
+          }
+        }
+      }
+    }
+
+    // GitHub 优先：先搜 GitHub 仓库直播列表，候选够用就不再全网检索；
+    // 不够才用 Tavily（优先）/DuckDuckGo（免费回落） 补充。
+    await collect(await web.searchGithub(['iptv m3u china', 'iptv live channels m3u', '直播源 m3u']));
+    if (listUrls.length < 4) {
+      onStatus('GitHub 候选不够，正在全网补充寻找「$query」直播源…');
+      await collect(await web.searchWeb([for (final v in variants) '$v 直播 m3u8', '$query 直播源 m3u github', 'iptv m3u 直播源列表 github']));
+    }
+
+    // m3u/txt 列表文件：下载解析（复用订阅解析口径），按频道名匹配抽线路。
+    // GitHub 列表排前（下载走数据代理），截断时优先保留。
+    final lists = _githubFirst(listUrls.where(AiWebSearch.isPublicHttpUrl)).take(8).toList();
+    if (lists.isNotEmpty) onStatus('正在解析 ${lists.length} 个直播列表…');
+    await Future.wait(
+      lists.map((url) async {
+        try {
+          final content = await web.fetchText(url, maxBytes: 4 * 1024 * 1024);
+          final parsed = M3uUtil.parsePlaylist(content.replaceFirst('\uFEFF', '').trimLeft(), '', '');
+          for (final group in parsed.playList ?? const []) {
+            for (final channel in group.channel ?? const []) {
+              final title = (channel.title ?? '').trim();
+              if (title.isEmpty || _channelScore(title, variants) < 0) continue;
+              for (final line in channel.urls ?? const <String>[]) {
+                addCandidate(title, line, 'online');
+              }
+            }
+          }
+        } catch (e) {
+          LogUtil.v('AI 直播列表解析失败 $url: $e');
+        }
+      }),
+    );
+
+    // 本地频道表已有线路入池同场测速（联网优先不等于弃用本地好线）。
+    try {
+      if (M3uUtil.serialNumMap.isEmpty) await M3uUtil.getDefaultM3uData();
+      for (final channel in M3uUtil.serialNumMap.values) {
+        final title = (channel.title ?? '').trim();
+        if (title.isEmpty || _channelScore(title, variants) < 0) continue;
+        for (final line in channel.urls ?? const <String>[]) {
+          addCandidate(title, line, 'local');
+        }
+      }
+    } catch (e) {
+      LogUtil.v('AI 读本地频道表失败: $e');
+    }
+
+    if (candidates.isEmpty) {
+      _setResults(const [], onResults);
+      return {'ok': true, 'count': 0, 'channel': query, 'message': '没找到「$query」的直播直链，换个频道名或稍后再试'};
+    }
+
+    // 先按匹配分截断再探活，控制请求量；探活并行、逐跳公网校验。
+    candidates.sort((a, b) => a.score.compareTo(b.score));
+    final pool = candidates.take(24).toList();
+    onStatus('正在校验 ${pool.length} 条线路并测延迟…');
+    final lines = <_LiveLine>[];
+    for (var i = 0; i < pool.length; i += 8) {
+      final batch = pool.skip(i).take(8);
+      final probed = await Future.wait(
+        batch.map((c) async {
+          final hit = await web.probeStream(c.url);
+          if (hit == null) return null;
+          return _LiveLine(
+            channel: c.channel,
+            url: hit.finalUrl,
+            host: Uri.tryParse(hit.finalUrl)?.host ?? '',
+            latencyMs: hit.latencyMs,
+            origin: c.origin,
+          );
+        }),
+      );
+      lines.addAll(probed.whereType<_LiveLine>());
+    }
+    // 重定向后可能撞同一最终地址，去重保留延迟低的。
+    lines.sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+    final deduped = <_LiveLine>[];
+    final seenFinal = <String>{};
+    for (final line in lines) {
+      if (seenFinal.add(line.url)) deduped.add(line);
+      if (deduped.length >= _maxCards) break;
+    }
+    if (deduped.isEmpty) {
+      _setResults(const [], onResults);
+      return {'ok': true, 'count': 0, 'channel': query, 'message': '找到的「$query」线路校验都没通过（已失效或连不上），稍后再试'};
+    }
+
+    _liveLines = deduped;
+    final cards = [
+      for (var i = 0; i < deduped.length; i++)
+        AiResultItem(
+          index: i + 1,
+          kind: AiResultKind.live,
+          title: deduped[i].channel,
+          subtitle: '延迟 ${deduped[i].latencyMs}ms',
+          sourceName: deduped[i].host,
+          liveUrl: deduped[i].url,
+          latencyMs: deduped[i].latencyMs,
+          sourceHost: deduped[i].host,
+        ),
+    ];
+    _setResults(cards, onResults);
+    return {
+      'ok': true,
+      'count': cards.length,
+      'channel': query,
+      'results': [
+        for (var i = 0; i < deduped.length; i++) {...cards[i].toToolJson(), 'origin': deduped[i].origin},
+      ],
+      'message':
+          '「$query」找到 ${cards.length} 条可用线路，已按延迟从低到高排序（第 1 条最快）。'
+          '告诉用户选第几条，不要自动播放；用户选后用 play_live_stream 按编号播放',
+    };
+  }
+
+  /// 播放选中的直播源：全部线路作 episodes（选中条为起始），
+  /// 同时以 servers 暴露线路供播放页左右切线/线路面板切换，
+  /// resolve 按 serverId（线路下标）或 episode 下标返回对应直链。
+  /// 不加订阅、不切直播首页。
+  Map<String, dynamic> _playLiveStream(BuildContext ctx, Map<String, dynamic> args, void Function(String) onStatus) {
+    final card = _cardAt(args);
+    if (card == null) return {'ok': false, 'error': '没有这个编号的卡片，先用 find_live_streams 找源'};
+    if (!card.isLive) return {'ok': false, 'error': '这张是影视卡片，用 play_media 播放'};
+    final lines = _liveLines;
+    final picked = card.index - 1;
+    if (lines.isEmpty || picked < 0 || picked >= lines.length || lines[picked].url != card.liveUrl) {
+      return {'ok': false, 'error': '这批直播源已失效，重新用 find_live_streams 找一次'};
+    }
+    if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
+    onStatus('正在打开直播「${card.title}」…');
+    String lineLabel(int i) => '线路${i + 1} · ${lines[i].latencyMs}ms';
+    // servers 以选中线路打头：播放页初始 _serverId 为空时
+    // 面板高亮首项，正好是正在播的这条。
+    final serverOrder = [
+      picked,
+      for (var i = 0; i < lines.length; i++)
+        if (i != picked) i,
+    ];
+    unawaited(
+      Navigator.of(ctx).push(
+        VodPageRoute(
+          builder: (_) => VodPlayerPage(
+            title: card.title,
+            isLive: true,
+            episodes: [
+              for (var i = 0; i < lines.length; i++) VodEpisode(id: 'live-$i', label: lineLabel(i), index: i + 1, title: lines[i].channel),
+            ],
+            initialIndex: picked,
+            resolve: (index, serverId, {refresh = false}) async {
+              final i = (int.tryParse(serverId ?? '') ?? index).clamp(0, lines.length - 1);
+              return VodPlayback(
+                streams: [VodStream(url: lines[i].url, format: 'hls', live: true, label: lineLabel(i))],
+                servers: [for (final s in serverOrder) (id: '$s', label: lineLabel(s))],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    return {
+      'ok': true,
+      'playing': card.title,
+      'index': card.index,
+      'host': card.sourceHost,
+      'latencyMs': card.latencyMs,
+      'lines': lines.length,
+      'message': '已开始播放「${card.title}」第 ${card.index} 条线路（延迟 ${card.latencyMs}ms），播放中可左右切换线路',
+    };
+  }
+
+  /// 频道名归一：大写、去分隔符、去画质/频道后缀。
+  static String _normChannel(String s) => s.toUpperCase().replaceAll(RegExp(r'[\s\-_·]'), '').replaceAll(RegExp(r'(高清|超清|HD|4K|频道)$'), '');
+
+  /// 频道名变体：央视五套/中央五套 → CCTV-5，央视 → CCTV 前缀。
+  static List<String> _channelVariants(String name) {
+    final variants = <String>{name};
+    const numerals = {
+      '一': 1,
+      '二': 2,
+      '三': 3,
+      '四': 4,
+      '五': 5,
+      '六': 6,
+      '七': 7,
+      '八': 8,
+      '九': 9,
+      '十': 10,
+      '十一': 11,
+      '十二': 12,
+      '十三': 13,
+      '十四': 14,
+      '十五': 15,
+      '十六': 16,
+      '十七': 17,
+    };
+    final setMatch = RegExp(r'^(?:央视|中央)(.+?)套$').firstMatch(name.trim());
+    if (setMatch != null) {
+      final n = numerals[setMatch.group(1)] ?? int.tryParse(setMatch.group(1) ?? '');
+      if (n != null) variants.add('CCTV-$n');
+    }
+    if (name.contains('央视')) variants.add(name.replaceAll('央视', 'CCTV'));
+    return variants.toList();
+  }
+
+  /// 频道匹配分：0 精确、1 包含、-1 不匹配（任一变体命中即可）。
+  static int _channelScore(String channel, List<String> variants) {
+    final c = _normChannel(channel);
+    if (c.isEmpty) return -1;
+    var best = -1;
+    for (final v in variants) {
+      final q = _normChannel(v);
+      if (q.isEmpty) continue;
+      if (c == q) return 0;
+      if (c.contains(q) || q.contains(c)) best = 1;
+    }
+    return best;
+  }
+
+  static bool _isM3u8Url(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null && uri.path.toLowerCase().endsWith('.m3u8');
+  }
+
+  static bool _looksLikeLiveListUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return false;
+    final path = uri.path.toLowerCase();
+    return path.endsWith('.m3u') || path.endsWith('.txt');
+  }
+
+  /// 清洗列表里的线路地址：去空白与 $线路名 后缀（m3u8 之后的部分）。
+  static String _cleanStreamUrl(String raw) {
+    var url = raw.trim();
+    final dollar = url.indexOf(r'$');
+    if (dollar > 0 && url.substring(0, dollar).toLowerCase().contains('.m3u8')) {
+      url = url.substring(0, dollar);
+    }
+    return url;
+  }
+
+  // ---- 续播 / 收藏 ----
+
+  Future<Map<String, dynamic>> _continueWatching(void Function(List<AiResultItem>) onResults, void Function(String) onStatus) async {
+    final entries = PlaybackHistory.all().take(_maxCards).toList();
+    if (entries.isEmpty) return {'ok': true, 'count': 0, 'message': '还没有观看记录'};
+    onStatus('正在整理观看记录…');
+    final cards = await _cardsFromEntries(
+      entries.map(
+        (e) => (
+          sourceId: e.sourceId,
+          sourceName: e.sourceName,
+          mediaId: e.mediaId,
+          title: e.title,
+          cover: e.cover,
+          coverHeaders: e.coverHeaders,
+          coverTransform: e.coverTransform,
+          subtitle: [
+            if (e.episodeLabel.isNotEmpty) e.episodeLabel,
+            if (e.finished) '已看完' else if (e.durationSec > 0) '看到 ${(e.progress * 100).round()}%',
+          ].join(' · '),
+          subscriptionUrl: '',
+        ),
+      ),
+    );
+    _setResults(cards, onResults);
+    return {'ok': true, 'count': cards.length, 'results': cards.map((e) => e.toToolJson()).toList()};
+  }
+
+  Future<Map<String, dynamic>> _listFavorites(void Function(List<AiResultItem>) onResults, void Function(String) onStatus) async {
+    final entries = VodFavorites.all().take(_maxCards).toList();
+    if (entries.isEmpty) return {'ok': true, 'count': 0, 'message': '还没有收藏'};
+    onStatus('正在整理收藏…');
+    final cards = await _cardsFromEntries(
+      entries.map(
+        (e) => (
+          sourceId: e.sourceId,
+          sourceName: e.sourceName,
+          mediaId: e.mediaId,
+          title: e.title,
+          cover: e.cover,
+          coverHeaders: e.coverHeaders,
+          coverTransform: e.coverTransform,
+          subtitle: '',
+          subscriptionUrl: e.subscriptionUrl,
+        ),
+      ),
+    );
+    _setResults(cards, onResults);
+    return {'ok': true, 'count': cards.length, 'results': cards.map((e) => e.toToolJson()).toList()};
+  }
+
+  /// 收藏/历史条目转卡片：跨订阅找源（成人不可见/已关闭的源跳过，
+  /// 与首页口径一致），临时开会话；源已删除的条目不展示。
+  Future<List<AiResultItem>> _cardsFromEntries(
+    Iterable<
+      ({
+        String sourceId,
+        String sourceName,
+        String mediaId,
+        String title,
+        String cover,
+        Map<String, String> coverHeaders,
+        VodImageTransform? coverTransform,
+        String subtitle,
+        String subscriptionUrl,
+      })
+    >
+    entries,
+  ) async {
+    final cards = <AiResultItem>[];
+    final sessionsBySourceId = <String, VodSourceSession>{};
+    for (final entry in entries) {
+      final lookup = PluginStore.lookupSource(entry.sourceId, preferredSubscriptionUrl: entry.subscriptionUrl);
+      if (lookup == null || !lookup.enabled || !lookup.visible) continue;
+      var session = sessionsBySourceId[entry.sourceId];
+      if (session == null) {
+        try {
+          session = await VodSourceSession.open(lookup.info).timeout(_searchTimeout);
+        } catch (e) {
+          LogUtil.v('AI 打开源 ${lookup.info.name} 失败: $e');
+          continue;
+        }
+        sessionsBySourceId[entry.sourceId] = session;
+      }
+      cards.add(
+        AiResultItem(
+          index: cards.length + 1,
+          title: entry.title,
+          subtitle: entry.subtitle,
+          cover: entry.cover,
+          sourceName: entry.sourceName.isNotEmpty ? entry.sourceName : session.name,
+          session: session,
+          item: VodItem(
+            id: entry.mediaId,
+            title: entry.title,
+            cover: entry.cover,
+            coverHeaders: entry.coverHeaders,
+            coverTransform: entry.coverTransform,
+          ),
+        ),
+      );
+    }
+    return cards;
+  }
+
+  // ---- 联网找源 ----
+
+  /// 发现候选订阅地址：只在 GitHub 找项目，不走 Tavily/DuckDuckGo。
+  /// 本质是找项目——四协议的订阅源都托管在 GitHub 项目里，订阅
+  /// 链接写在项目描述/README，订阅文件放在仓库文件树。检索词用
+  /// 项目圈内真实叫法的短词（长串多词 AND 实测多为 0 结果），
+  /// 按协议优先级分组；项目按相关性+星数+最近推送排序后，
+  /// 逐个抽描述/README/文件树里的订阅链接。找不到只会是
+  /// 检索方式问题，不存在「没有项目」。
+  /// [title] 不再拼进检索词：找的是订阅项目，不是作品本身。
+  /// [subscriptionOnly] 订阅管理专用：只查 hghub-plugin 与 LibreTV
+  /// 两组项目、每组按排名各取前若干个项目抽链接，供上层各校验出
+  /// 前 2 条；为具体作品找临时源时仍走四协议优先级全查。
+  Future<({AiWebSearch web, List<String> urls, Map<String, String> repoByUrl})> _discoverSourceUrls(
+    void Function(String) onStatus, {
+    String title = '',
+    bool subscriptionOnly = false,
+  }) async {
+    final web = AiWebSearch(tavilyKey: config.tavilyKey);
+    final candidateUrls = <String>[];
+    final seenUrls = <String>{};
+    final repoByUrl = <String, String>{};
+    final inspectedRepos = <String>{};
+
+    Future<void> inspectProjects(List<AiWebResult> projects, {required int limit, int? perGroupLimit}) async {
+      // 协议组优先，组内按项目质量（相关性/星数/更新时间）排。
+      final ranked = projects.where((r) => r.origin == 'github' && !inspectedRepos.contains(r.url)).toList()
+        ..sort((a, b) {
+          final byGroup = a.queryRank.compareTo(b.queryRank);
+          if (byGroup != 0) return byGroup;
+          return AiWebSearch.githubProjectScore(b).compareTo(AiWebSearch.githubProjectScore(a));
+        });
+      // 订阅管理要两协议各出前 2：按组各取排名靠前的项目，
+      // 不能让第一组项目把检查名额占满、第二组根本没被抽链接。
+      final List<AiWebResult> batch;
+      if (perGroupLimit == null) {
+        batch = ranked.take(limit).toList();
+      } else {
+        final takenPerGroup = <int, int>{};
+        batch = [
+          for (final project in ranked)
+            if ((takenPerGroup[project.queryRank] = (takenPerGroup[project.queryRank] ?? 0) + 1) <= perGroupLimit) project,
+        ].take(limit).toList();
+      }
+      // 分批并行抽链接（README raw + 文件树），并发 4 防撞
+      // GitHub 未登录限额；结果保持项目排序入池。
+      final perProject = <List<String>>[];
+      for (var start = 0; start < batch.length; start += 4) {
+        perProject.addAll(
+          await Future.wait(
+            batch.skip(start).take(4).map((project) async {
+              try {
+                return await web.githubProjectCandidateUrls(project);
+              } catch (e) {
+                LogUtil.v('AI 抽 GitHub 项目订阅链接失败 ${project.title}: $e');
+                return <String>[];
+              }
+            }),
+          ),
+        );
+      }
+      for (var i = 0; i < batch.length; i++) {
+        inspectedRepos.add(batch[i].url);
+        for (final url in perProject[i]) {
+          // 记住链接出自哪个 GitHub 项目（作者/仓库名），
+          // 订阅长条展示作者信息靠它，外部链接也不丢归属。
+          repoByUrl.putIfAbsent(url, () => batch[i].title);
+          if (seenUrls.add(url)) candidateUrls.add(url);
+        }
+      }
+    }
+
+    onStatus('正在 GitHub 寻找影视订阅项目…');
+    await inspectProjects(
+      await web.searchGithub(
+        subscriptionOnly
+            ? const ['hghub-plugin', 'libretv-sources']
+            : const ['hghub-plugin', 'libretv-sources', '点播源 订阅', 'tvbox 配置', '影视仓 接口', '采集接口 订阅'],
+        sorts: subscriptionOnly ? const ['stars', 'stars'] : const ['stars', 'stars', 'updated', 'stars', 'updated', 'updated'],
+      ),
+      limit: subscriptionOnly ? 16 : 14,
+      perGroupLimit: subscriptionOnly ? 8 : null,
+    );
+    if (candidateUrls.length < (subscriptionOnly ? 8 : 6)) {
+      // 换一组同义叫法再找一轮项目（仍只在 GitHub）。
+      onStatus('正在 GitHub 换一组叫法继续寻找订阅项目…');
+      await inspectProjects(
+        await web.searchGithub(
+          subscriptionOnly
+              ? const ['HGhub 插件', 'LibreTV 影视源']
+              : const ['HGhub 插件', 'LibreTV 影视源', '视频源 订阅', 'tvbox 接口', '影视仓 配置', 'sources cms 影视'],
+          sorts: subscriptionOnly ? const ['stars', 'stars'] : const ['stars', 'stars', 'updated', 'stars', 'stars', 'updated'],
+        ),
+        limit: 12,
+        perGroupLimit: subscriptionOnly ? 6 : null,
+      );
+    }
+    final existing = {
+      for (final sub in PluginStore.loadSubscriptions()) AiWebSearch.canonicalSubscriptionUrl(sub.url).replaceFirst(RegExp(r'/$'), ''),
+    };
+    final urls = _protocolFirst(
+      candidateUrls.where((url) => AiWebSearch.isPublicHttpUrl(url) && !existing.contains(url.replaceFirst(RegExp(r'/$'), ''))),
+      // 订阅管理要两协议各校验出前 2，候选池放宽，避免第二协议
+      // 链接形态猜测优先级低被截断在池外。
+    ).take(subscriptionOnly ? 36 : 18).toList();
+    LogUtil.v('AI GitHub 找订阅项目：检查 ${inspectedRepos.length} 个项目，候选 ${urls.length} 条');
+    return (web: web, urls: urls, repoByUrl: repoByUrl);
+  }
+
+  /// GitHub 仓库标识（owner/repo），非 GitHub 地址返回空。
+  /// 订阅候选按项目排名取前 2 时用它去重，同一仓库只占一个名额。
+  String _githubRepoKey(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return '';
+    final host = uri.host.toLowerCase();
+    if (host != 'raw.githubusercontent.com' && host != 'github.com' && host != 'gist.githubusercontent.com') return '';
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.length < 2) return '';
+    return '${segments[0].toLowerCase()}/${segments[1].toLowerCase()}';
+  }
+
+  ({String owner, String repo}) _repoPartsOf(String ownerRepo) {
+    final parts = ownerRepo.split('/');
+    if (parts.length < 2) return (owner: '', repo: '');
+    return (owner: parts[0], repo: parts.sublist(1).join('/'));
+  }
+
+  /// 订阅管理：只找源、校验、展示候选，不搜影片、不自动添加。
+  /// 固定 4 条：hghub-plugin 前 2 + LibreTV 前 2（按项目排名）。
+  Future<Map<String, dynamic>> _findSubscriptionSources(
+    Map<String, dynamic> args,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭'};
+    // 固定 4 条：hghub-plugin（manifest/plugin）前 2 +
+    // LibreTV（sourceList）前 2，按 GitHub 项目排名顺序校验，
+    // 某协议不足 2 条也不拿其他协议凑数。
+    final discovered = await _discoverSourceUrls(onStatus, subscriptionOnly: true);
+    if (discovered.urls.isEmpty) {
+      _tempCandidates = [];
+      _setResults([], onResults);
+      return {'ok': true, 'count': 0, 'message': '没有找到新的可用订阅候选（已添加的已排除），可稍后重试'};
+    }
+    final pluginCandidates = <_TempCandidate>[];
+    final sourceListCandidates = <_TempCandidate>[];
+    // 同一 GitHub 项目只取一条，避免前 2 被同一仓库的两个链接占满。
+    final takenRepos = <String>{};
+    for (final url in discovered.urls) {
+      if (pluginCandidates.length >= 2 && sourceListCandidates.length >= 2) break;
+      onStatus('正在校验订阅候选（插件源 ${pluginCandidates.length}/2，源列表 ${sourceListCandidates.length}/2）…');
+      _TempCandidate? candidate;
+      try {
+        candidate = await _validateCandidate(discovered.web, url);
+      } catch (e) {
+        LogUtil.v('AI 订阅候选校验失败 $url: $e');
+      }
+      if (candidate == null) continue;
+      final isPlugin = candidate.kind == 'manifest' || candidate.kind == 'plugin';
+      final isSourceList = candidate.kind == 'sourceList';
+      if (!isPlugin && !isSourceList) continue;
+      if (isPlugin && pluginCandidates.length >= 2) continue;
+      if (isSourceList && sourceListCandidates.length >= 2) continue;
+      final repoKey = _githubRepoKey(candidate.url);
+      if (repoKey.isNotEmpty && !takenRepos.add('${candidate.kind}|$repoKey')) continue;
+      (isPlugin ? pluginCandidates : sourceListCandidates).add(candidate);
+    }
+    // 插件前 2 在前、源列表前 2 在后，组内保持项目排名顺序。
+    final validated = [...pluginCandidates, ...sourceListCandidates];
+    _tempCandidates = [
+      for (var i = 0; i < validated.length; i++)
+        _TempCandidate(
+          index: i + 1,
+          url: validated[i].url,
+          name: validated[i].name,
+          kind: validated[i].kind,
+          sources: validated[i].sources,
+        ),
+    ];
+    final cards = [
+      for (final c in _tempCandidates)
+        AiResultItem(
+          index: c.index,
+          kind: AiResultKind.subscription,
+          title: c.name,
+          sourceName: c.name,
+          tempSourceUrl: c.url,
+          sourceKind: c.kind,
+          repoOwner: _repoPartsOf(discovered.repoByUrl[c.url] ?? _githubRepoKey(c.url)).owner,
+          repoName: _repoPartsOf(discovered.repoByUrl[c.url] ?? _githubRepoKey(c.url)).repo,
+        ),
+    ];
+    _setResults(cards, onResults);
+    return {
+      'ok': true,
+      'count': cards.length,
+      'candidates': [
+        for (final c in _tempCandidates)
+          {
+            'index': c.index,
+            'name': c.name,
+            'kind': c.kind,
+            'priority': _sourcePriority(c.kind),
+            // 协议内排名（1 起）：插件源前 2、源列表前 2。
+            'rankInProtocol': _sourcePriority(c.kind) == 1 ? c.index : c.index - pluginCandidates.length,
+            'sourceCount': c.sources.length,
+            'host': Uri.tryParse(c.url)?.host ?? '',
+          },
+      ],
+      'message': cards.isEmpty
+          ? '候选链接校验都没通过，暂时没有可添加的订阅源'
+          : '已按排名校验 ${cards.length} 条订阅候选（插件源 ${pluginCandidates.length} 条、源列表 ${sourceListCandidates.length} 条），尚未添加。'
+                '播报名称、源类型与协议内排名，问用户添加哪几条或是否全部添加；确认后 save_temp_source。不要搜索影片。',
+    };
+  }
+
+  Future<Map<String, dynamic>> _findSourcesOnline(
+    String query,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    final q = query.trim();
+    if (q.isEmpty) return {'ok': false, 'error': '作品名为空'};
+    if (_isGenericQuery(q)) return _genericQueryError;
+    if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭'};
+    final discovered = await _discoverSourceUrls(onStatus, title: q);
+    final web = discovered.web;
+    final urls = discovered.urls;
+    if (urls.isEmpty) return {'ok': true, 'count': 0, 'message': '检索结果里没有像订阅源的链接'};
+
+    // 联网候选同样按顺序逐个来：校验一个、在其源里检索，
+    // 找到即停，不再校验/检索后面的候选。
+    final variants = _queryVariants(q);
+    final validated = <_TempCandidate>[];
+    for (final url in urls) {
+      onStatus('正在校验候选源（第 ${validated.length + 1} 个）…');
+      _TempCandidate? candidate;
+      try {
+        candidate = await _validateCandidate(web, url);
+      } catch (e) {
+        LogUtil.v('AI 候选源校验失败 $url: $e');
+      }
+      if (candidate == null) continue;
+      final indexed = _TempCandidate(
+        index: validated.length + 1,
+        url: candidate.url,
+        name: candidate.name,
+        kind: candidate.kind,
+        sources: candidate.sources,
+      );
+      validated.add(indexed);
+      onStatus('正在「${indexed.name}」里搜索「$q」…');
+      final searched = await _searchSourcesWithFallback(
+        indexed.sources,
+        variants,
+        tempUrlBySourceId: {for (final src in indexed.sources) src.id: indexed.url},
+        tempKindBySourceId: {for (final src in indexed.sources) src.id: indexed.kind},
+        maxSources: 12,
+        onStatus: onStatus,
+      );
+      final cards = _toCards(searched.hits, query: q, queries: variants);
+      if (cards.isNotEmpty) {
+        _tempCandidates = validated;
+        _setResults(cards, onResults);
+        return {
+          'ok': true,
+          'count': cards.length,
+          'results': cards.map((e) => e.toToolJson()).toList(),
+          'candidates': [
+            for (final c in _tempCandidates)
+              {
+                'index': c.index,
+                'name': c.name,
+                'kind': c.kind,
+                'priority': _sourcePriority(c.kind),
+                'sourceCount': c.sources.length,
+                'host': Uri.tryParse(c.url)?.host ?? '',
+              },
+          ],
+          'searchedQueries': searched.attempted,
+          'matchedQuery': searched.matchedQuery,
+          'message':
+              '在候选源「${indexed.name}」以「${searched.matchedQuery}」搜到 ${cards.length} 条（找到即停，未再查后续候选），可直接 play_media；想长期用提醒用户 save_temp_source 保存对应源',
+        };
+      }
+    }
+    _tempCandidates = validated;
+    _setResults([], onResults);
+    return {
+      'ok': true,
+      'count': 0,
+      'candidates': [
+        for (final c in _tempCandidates)
+          {
+            'index': c.index,
+            'name': c.name,
+            'kind': c.kind,
+            'priority': _sourcePriority(c.kind),
+            'sourceCount': c.sources.length,
+            'host': Uri.tryParse(c.url)?.host ?? '',
+          },
+      ],
+      'searchedQueries': variants,
+      'matchedQuery': '',
+      'message': validated.isEmpty
+          ? '候选链接校验都没通过（不是可用影视源或已失效）'
+          : '按顺序校验了 ${validated.length} 个可用候选源并逐个多轮搜索，都没命中「$q」；用户想留着可用 save_temp_source 保存',
+    };
+  }
+
+  /// 按 URL 形态推测协议优先级：manifest/插件 > sources 源列表 >
+  /// sites/站点配置 > 采集接口 > 未知。同级保持项目质量顺序。
+  int _guessedPriority(String url) {
+    final lower = url.toLowerCase();
+    if (lower.contains('manifest') || lower.contains('plugin') || lower.endsWith('.js')) return 1;
+    if (lower.contains('sources')) return 2;
+    if (lower.contains('tvbox') || lower.contains('sites') || lower.contains('config')) return 3;
+    if (isCmsApiUrl(url) || lower.contains('cms') || lower.contains('api.php')) return 4;
+    return 5;
+  }
+
+  List<String> _protocolFirst(Iterable<String> urls) {
+    final list = urls.toList();
+    final order = {for (var i = 0; i < list.length; i++) list[i]: i};
+    list.sort((a, b) {
+      final byPriority = _guessedPriority(a).compareTo(_guessedPriority(b));
+      if (byPriority != 0) return byPriority;
+      // 同协议内保持发现顺序（项目质量排序），不再二次打乱。
+      return order[a]!.compareTo(order[b]!);
+    });
+    return list;
+  }
+
+  /// GitHub 地址稳定排前，其余保持原序。
+  List<String> _githubFirst(Iterable<String> urls) {
+    final github = <String>[];
+    final rest = <String>[];
+    for (final url in urls) {
+      (GithubProxy.isGithubUrl(url) ? github : rest).add(url);
+    }
+    return [...github, ...rest];
+  }
+
+  /// 轻量校验候选（只验不存）：下载内容判形态——插件清单/单插件/
+  /// 采集清单/单采集接口；直播列表与普通网页拒绝。
+  /// 成人源过滤：采集源看 isAdult 标记；插件源下载读 meta 确认
+  /// mature/kind（未确认不放行，与 allSources 口径一致），解析器剔除。
+  Future<_TempCandidate?> _validateCandidate(AiWebSearch web, String url) async {
+    if (isCmsApiUrl(url)) {
+      final parse = singleCmsSubscription(url);
+      final categories = await CmsCollectionClient(parse.sources.first).categories().timeout(_searchTimeout);
+      if (categories.isEmpty) return null;
+      return _TempCandidate(index: -1, url: url, name: parse.name, kind: 'cmsApi', sources: _cmsSources(parse));
+    }
+    final content = await web.fetchText(url);
+    final head = content.trimLeft();
+    // 单插件 JS
+    if (head.contains('export const meta') || head.contains('export default')) {
+      final meta = PluginRuntime.readMeta(content);
+      if (meta.mature || meta.kind == 'resolver') return null;
+      return _TempCandidate(
+        index: -1,
+        url: url,
+        name: meta.name,
+        kind: 'plugin',
+        sources: [
+          PluginSourceInfo(
+            id: meta.id,
+            name: meta.name,
+            version: meta.version,
+            url: url,
+            mature: false,
+            matureKnown: true,
+            kind: meta.kind,
+            kindKnown: true,
+          ),
+        ],
+      );
+    }
+    if (!head.startsWith('{') && !head.startsWith('[')) return null;
+    // 采集源清单
+    final cms = parseCmsSubscription(content, baseUrl: url);
+    if (cms != null) {
+      final sources = _cmsSources(cms);
+      if (sources.isEmpty) return null;
+      // 按清单形态分协议种类：sources 源列表优先于 sites 站点配置，
+      // 裸数组等其余采集清单按最低档。
+      final kind = RegExp(r'"sources"\s*:').hasMatch(content)
+          ? 'sourceList'
+          : RegExp(r'"sites"\s*:').hasMatch(content)
+          ? 'siteList'
+          : 'cmsList';
+      return _TempCandidate(
+        index: -1,
+        url: url,
+        name: cms.name.isNotEmpty ? cms.name : (Uri.tryParse(url)?.host ?? url),
+        kind: kind,
+        sources: sources,
+      );
+    }
+    // 插件清单
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(content);
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! Map || decoded['plugins'] is! List) return null;
+    final base = Uri.parse(url);
+    final declared = <PluginSourceInfo>[];
+    for (final entry in (decoded['plugins'] as List).whereType<Map>()) {
+      final id = entry['id']?.toString().trim() ?? '';
+      final rawUrl = entry['url']?.toString().trim() ?? '';
+      if (id.isEmpty || rawUrl.isEmpty) continue;
+      final resolved = base.resolve(rawUrl).toString();
+      if (!AiWebSearch.isPublicHttpUrl(resolved)) continue;
+      declared.add(
+        PluginSourceInfo(
+          id: id,
+          name: entry['name']?.toString().trim().isNotEmpty == true ? entry['name'].toString().trim() : id,
+          version: entry['version']?.toString() ?? '',
+          url: resolved,
+        ),
+      );
+      if (declared.length >= 6) break;
+    }
+    if (declared.isEmpty) return null;
+    // 逐源下载插件读 meta 确认成人/kind，未确认或成人的不进临时搜索。
+    final confirmed = <PluginSourceInfo>[];
+    await Future.wait(
+      declared.map((source) async {
+        try {
+          final js = await web.fetchText(source.url);
+          final meta = PluginRuntime.readMeta(js);
+          if (meta.mature || meta.kind == 'resolver') return;
+          confirmed.add(
+            source.copyWith(
+              name: meta.name.isNotEmpty ? meta.name : source.name,
+              mature: false,
+              matureKnown: true,
+              kind: meta.kind,
+              kindKnown: true,
+            ),
+          );
+        } catch (e) {
+          LogUtil.v('AI 临时源插件 meta 读取失败 ${source.name}: $e');
+        }
+      }),
+    );
+    if (confirmed.isEmpty) return null;
+    final name = (decoded['name'] ?? decoded['title'])?.toString().trim() ?? '';
+    return _TempCandidate(
+      index: -1,
+      url: url,
+      name: name.isNotEmpty ? name : (Uri.tryParse(url)?.host ?? url),
+      kind: 'manifest',
+      sources: confirmed,
+    );
+  }
+
+  List<PluginSourceInfo> _cmsSources(CmsSubscriptionParse parse) => [
+    for (final s in parse.sources)
+      if (!s.isAdult && AiWebSearch.isPublicHttpUrl(s.apiUrl))
+        PluginSourceInfo(
+          id: s.stableId,
+          name: s.name,
+          url: s.apiUrl,
+          mature: false,
+          matureKnown: true,
+          kind: 'source',
+          kindKnown: true,
+          engine: 'cms',
+          detailUrl: s.detailUrl,
+          apiFormat: s.format == CmsApiFormat.xml ? 'xml' : 'json',
+        ),
+  ];
+
+  Future<Map<String, dynamic>> _saveTempSource(
+    Map<String, dynamic> args,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
+    final indexes = <int>{
+      if (args['index'] is num) (args['index'] as num).toInt(),
+      if (int.tryParse('${args['index'] ?? ''}') != null) int.parse('${args['index']}'),
+      if (args['indexes'] is List)
+        for (final value in args['indexes'] as List)
+          if (value is num) value.toInt(),
+    }.toList()..sort();
+    if (indexes.isEmpty) return {'ok': false, 'error': '缺少编号'};
+    final saved = <String>[];
+    final failed = <int>[];
+    var skipped = 0;
+    for (final index in indexes) {
+      String? url;
+      var name = '';
+      final at = index - 1;
+      if (at >= 0 && at < lastResults.length && lastResults[at].tempSourceUrl != null) {
+        url = lastResults[at].tempSourceUrl;
+        name = lastResults[at].isSubscription ? lastResults[at].title : lastResults[at].sourceName;
+      } else if (at >= 0 && at < _tempCandidates.length) {
+        url = _tempCandidates[at].url;
+        name = _tempCandidates[at].name;
+      }
+      if (url == null || !AiWebSearch.isPublicHttpUrl(url)) {
+        failed.add(index);
+        continue;
+      }
+      onStatus('正在添加订阅源（${saved.length + failed.length + 1}/${indexes.length}）…');
+      final result = await PluginStore.tryAddVodSubscription(url);
+      if (result < 0) {
+        failed.add(index);
+      } else {
+        skipped += result;
+        saved.add(name.isEmpty ? '第 $index 条' : name);
+        // 订阅卡原地更新已添加状态，不退场消失。
+        if (at >= 0 && at < lastResults.length && lastResults[at].isSubscription) {
+          lastResults[at].added = true;
+        }
+      }
+    }
+    if (saved.isEmpty) return {'ok': false, 'error': '没有添加成功，候选可能已失效'};
+    PluginStore.subscriptionsVersion.value++;
+    if (lastResults.isNotEmpty && lastResults.first.isSubscription) {
+      onResults(List.of(lastResults));
+    }
+    return {
+      'ok': true,
+      'saved': saved,
+      'savedCount': saved.length,
+      'failedIndexes': failed,
+      'skipped': skipped,
+      'message': '已添加 ${saved.length} 条影视订阅：${saved.join('、')}。不要顺带搜索影片。',
+    };
+  }
+
+  // ---- 应用配置 ----
+
+  Future<Map<String, dynamic>> _appConfig(BuildContext ctx, String action, dynamic value, void Function(String) onStatus) async {
+    ThemeProvider? theme;
+    try {
+      theme = ctx.read<ThemeProvider>();
+    } catch (_) {
+      theme = null;
+    }
+    switch (action) {
+      case 'get_settings':
+        return {
+          'ok': true,
+          'themeColor': theme?.themeColor.name ?? AppTheme.current.name,
+          'themeColorId': theme?.themeColorId ?? AppTheme.current.id,
+          'fontScale': theme?.textScaleFactor ?? 1.0,
+          'fontFamily': theme?.fontFamily ?? 'system',
+          'dataProxy': GithubProxy.mode.name,
+          'themeColors': [
+            for (final c in AppTheme.colors) {'id': c.id, 'name': c.name},
+          ],
+        };
+      case 'list_subscriptions':
+        return {
+          'ok': true,
+          'vod': [
+            for (final s in PluginStore.loadSubscriptions())
+              {
+                'name': s.name,
+                'url': s.url,
+                'sourceCount': s.sources.length,
+                'active': PluginStore.isVodActive && PluginStore.activeVodUrl == s.url,
+              },
+          ],
+          'live': [
+            for (final s in M3uUtil.liveSubscriptionsSync())
+              {'name': Uri.tryParse(s.link ?? '')?.host ?? '', 'url': s.link ?? '', 'selected': s.selected == true},
+          ],
+        };
+      case 'set_theme_color':
+        final wanted = value?.toString().trim() ?? '';
+        final color = AppTheme.colors.where((c) => c.id == wanted || c.name == wanted).firstOrNull;
+        if (color == null) {
+          return {'ok': false, 'error': '没有这个主题色，可选：${AppTheme.colors.map((c) => c.name).join('、')}'};
+        }
+        if (theme != null) {
+          theme.setThemeColor(color.id);
+        } else {
+          AppTheme.apply(color.id);
+        }
+        return {'ok': true, 'themeColor': color.name};
+      case 'set_font_scale':
+        final scale = switch (value) {
+          num n => n.toDouble(),
+          '大' || '大一点' || '放大' => (theme?.textScaleFactor ?? 1.0) + 0.1,
+          '小' || '小一点' || '缩小' => (theme?.textScaleFactor ?? 1.0) - 0.1,
+          '默认' || '恢复默认' => 1.0,
+          _ => double.tryParse('${value ?? ''}'),
+        };
+        if (scale == null) return {'ok': false, 'error': '字号请给倍数（如 1.1）或大/小/默认'};
+        final clamped = scale.clamp(0.8, 1.4);
+        theme?.setTextScale(clamped);
+        return {'ok': true, 'fontScale': clamped};
+      case 'set_data_proxy':
+        final mode = switch (value?.toString().trim()) {
+          'off' || '关' || '关闭' => DataProxyMode.off,
+          'auto' || '自动' || '开' || '开启' => DataProxyMode.auto,
+          _ => null,
+        };
+        if (mode == null) return {'ok': false, 'error': '数据代理只能设 auto（自动）或 off（关）'};
+        if (theme != null) {
+          theme.setDataProxyMode(mode);
+        } else {
+          GithubProxy.setMode(mode);
+        }
+        return {'ok': true, 'dataProxy': mode.name};
+      case 'set_font_system':
+        theme?.setFontFamily('system');
+        return {'ok': true, 'fontFamily': 'system', 'message': '已切回系统字体'};
+      case 'add_subscription':
+        final url = value?.toString().trim() ?? '';
+        if (!AiWebSearch.isPublicHttpUrl(url)) return {'ok': false, 'error': '订阅链接不是公网 http(s) 地址'};
+        onStatus('正在添加订阅…');
+        final isFirst = !SubscriptionAddUtil.hasAnySubscription;
+        final result = await SubscriptionAddUtil.addOnlineSubscriptionQuiet(url, selectLive: isFirst);
+        switch (result.outcome) {
+          case SubscriptionAddOutcome.addedVod:
+            if (isFirst) await PluginStore.activateVod(url);
+            PluginStore.subscriptionsVersion.value++;
+            return {'ok': true, 'added': 'vod', 'skipped': result.skipped};
+          case SubscriptionAddOutcome.addedLive:
+            if (isFirst) await PluginStore.activateLive();
+            PluginStore.subscriptionsVersion.value++;
+            return {'ok': true, 'added': 'live'};
+          case SubscriptionAddOutcome.exists:
+            return {'ok': true, 'added': 'exists', 'message': '这个订阅已经添加过了'};
+          case SubscriptionAddOutcome.invalid:
+            return {'ok': false, 'error': '链接无效'};
+        }
+      case 'delete_subscription':
+        final wanted = value?.toString().trim() ?? '';
+        if (wanted.isEmpty) return {'ok': false, 'error': '请指明要删除的订阅（名称或链接）'};
+        final vod = PluginStore.loadSubscriptions().where((s) => s.url == wanted || s.name == wanted).firstOrNull;
+        if (vod != null) {
+          await PluginStore.removeSubscription(vod.url);
+          await SubscriptionAddUtil.reconcileActiveAfterDelete();
+          PluginStore.subscriptionsVersion.value++;
+          return {'ok': true, 'deleted': vod.name, 'kind': 'vod'};
+        }
+        final live = M3uUtil.liveSubscriptionsSync().where((s) => s.link == wanted).firstOrNull;
+        if (live?.link != null) {
+          final error = await SubscriptionAddUtil.deleteSubscriptionLink(live!.link!);
+          if (error != null) return {'ok': false, 'error': error};
+          PluginStore.subscriptionsVersion.value++;
+          return {'ok': true, 'deleted': live.link, 'kind': 'live'};
+        }
+        return {'ok': false, 'error': '没找到这个订阅，先 list_subscriptions 看看'};
+      default:
+        return {'ok': false, 'error': '未知 action: $action'};
+    }
+  }
+}

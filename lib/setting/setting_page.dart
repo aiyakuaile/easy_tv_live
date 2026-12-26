@@ -22,6 +22,9 @@ import 'package:easy_tv_live/util/check_version_util.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../ai/ai_config.dart';
+import '../ai/ai_home_page.dart';
+import '../ai/ai_setting_page.dart';
 import '../generated/l10n.dart';
 import '../widget/adaptive_sub_page.dart';
 import '../provider/theme_provider.dart';
@@ -427,6 +430,13 @@ class _SettingPageState extends State<SettingPage> {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdaptiveSubPage(child: SettingFontPage())));
   }
 
+  /// AI 配置入口（非 TV）：回来刷新分组副标题的配置状态。
+  Future<void> _openAiSettings(BuildContext context) async {
+    // AI 配置页背景铺满全屏，仅内容限宽居中，不走 AdaptiveSubPage 面板约束。
+    await Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiSettingPage()));
+    if (mounted) setState(() {});
+  }
+
   List<_SettingGroupDef> _buildGroups(
     BuildContext context,
     ThemeProvider theme, {
@@ -434,6 +444,10 @@ class _SettingPageState extends State<SettingPage> {
     required bool twoPane,
     required bool phonePortrait,
   }) {
+    // AI 文案走中英双语小 helper，不进 arb（与 AI 页同一套路）。
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    String t(String zhText, String enText) => zh ? zhText : enText;
+    final aiConfig = AiConfig.loadSync();
     return [
       // 双栏时赞赏/订阅管理在左栏滚动列表、主页在返回栏右侧 GitHub
       // 图标，本组只在单列（竖屏/桌面窄窗口）出现，入口不丢。
@@ -578,6 +592,32 @@ class _SettingPageState extends State<SettingPage> {
           ),
         ],
       ),
+      // AI 助手仅非 TV（手机/桌面）：打开主页与配置都在这一组，
+      // 直播首页没有功能区入口时也能从这里进。
+      if (!EnvUtil.isTV())
+        _SettingGroupDef(
+          title: t('AI 助手', 'AI Assistant'),
+          icon: Icons.auto_awesome_outlined,
+          rows: [
+            _SettingRow(
+              icon: Icons.smart_toy_outlined,
+              title: t('打开 AI 助手', 'Open AI Assistant'),
+              subtitle: aiConfig.isReady
+                  ? t('已配置 ${AiConfig.templateById(aiConfig.providerId).name} · ${aiConfig.model}', 'Configured · ${aiConfig.model}')
+                  : t('还没配置，点开按引导填 Key', 'Not set up yet — tap to add your key'),
+              onTap: () {
+                // AI 主页全屏沉浸，不走 AdaptiveSubPage 的大屏居中面板约束。
+                Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiHomePage()));
+              },
+            ),
+            _SettingRow(
+              icon: Icons.tune_outlined,
+              title: t('AI 配置', 'AI Settings'),
+              subtitle: t('服务商、API Key、模型与联网找源', 'Provider, API key, model and online search'),
+              onTap: () => _openAiSettings(context),
+            ),
+          ],
+        ),
       _SettingGroupDef(
         title: S.current.setUpdate,
         icon: Icons.update_outlined,

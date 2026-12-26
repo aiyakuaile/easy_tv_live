@@ -60,6 +60,10 @@ dependencies:
   html: ^0.15.8
   crypto: ^3.0.8
   encrypt: ^5.0.3
+  openai_dart: ^14.0.0
+  speech_to_text: ^7.5.0
+  record: ^7.2.0
+  sherpa_onnx: ^2.0.4
 
 dev_dependencies:
   flutter_test:
@@ -86,6 +90,7 @@ flutter:
   assets:
     - assets/images/
     - assets/audio/
+    - assets/models/
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware.
   # For details regarding adding assets from package dependencies, see

@@ -10,6 +10,9 @@ import android.media.SoundPool
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import androidx.core.content.FileProvider
 import java.io.File
 import kotlin.math.hypot
@@ -26,6 +29,12 @@ class MainActivity : FlutterActivity() {
     private var focusTickStream = 0
     private var focusEdgeStream = 0
     private val focusSoundsReady = mutableSetOf<Int>()
+
+    // AI 播报 TTS：系统 TextToSpeech，speak 的 result 在播完/被停时回。
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var ttsPending: MethodChannel.Result? = null
+    private var ttsUtterance = 0
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -54,6 +63,90 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "easy_tv_live/tts")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "speak" -> speakTts(call.argument<String>("text") ?: "", call.argument<String>("lang") ?: "zh-CN", call.argument<String>("voice") ?: "", result)
+                    "voices" -> listTtsVoices(result)
+                    "stop" -> {
+                        tts?.stop()
+                        finishTts()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun finishTts() {
+        val pending = ttsPending
+        ttsPending = null
+        runOnUiThread { pending?.success(true) }
+    }
+
+    private fun speakTts(text: String, lang: String, voiceId: String, result: MethodChannel.Result) {
+        if (text.isEmpty()) {
+            result.success(true)
+            return
+        }
+        finishTts()
+        ttsPending = result
+        val speakNow = {
+            val engine = tts
+            if (engine == null) {
+                finishTts()
+            } else {
+                val chosen = if (voiceId.isNotEmpty()) engine.voices?.firstOrNull { it.name == voiceId } else null
+                if (chosen != null) {
+                    engine.voice = chosen
+                } else {
+                    engine.language = if (lang.startsWith("en")) Locale.US else Locale.SIMPLIFIED_CHINESE
+                }
+                engine.setSpeechRate(1.05f)
+                engine.setPitch(1.05f)
+                val id = "ai-${++ttsUtterance}"
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) = finishTts()
+                    @Deprecated("deprecated")
+                    override fun onError(utteranceId: String?) = finishTts()
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) = finishTts()
+                })
+                if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) finishTts()
+            }
+        }
+        if (tts != null && ttsReady) {
+            speakNow()
+        } else if (tts == null) {
+            tts = TextToSpeech(this) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) speakNow() else finishTts()
+            }
+        } else {
+            // 引擎初始化中：等就绪回调里的 speakNow 不会触发本次，
+            // 直接放弃本次播报，避免悬挂。
+            finishTts()
+        }
+    }
+
+    /** 枚举系统 TTS 音色（id=Voice.name），引擎未就绪先初始化。 */
+    private fun listTtsVoices(result: MethodChannel.Result) {
+        val reply = {
+            val list = tts?.voices?.map {
+                mapOf("id" to it.name, "name" to it.name, "locale" to it.locale.toLanguageTag())
+            } ?: emptyList()
+            runOnUiThread { result.success(list) }
+        }
+        if (tts != null && ttsReady) {
+            reply()
+        } else if (tts == null) {
+            tts = TextToSpeech(this) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                reply()
+            }
+        } else {
+            result.success(emptyList<Map<String, String>>())
+        }
     }
 
     /**
@@ -113,6 +206,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        tts?.shutdown()
+        tts = null
         focusSoundPool?.release()
         focusSoundPool = null
         super.onDestroy()
