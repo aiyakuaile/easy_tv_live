@@ -74,6 +74,10 @@ class AiResultItem {
   /// 只在本地使用，不回传给 LLM。
   final String? tempSourceUrl;
 
+  /// 本地影视卡所属订阅地址：播放时把该订阅设为使用中、
+  /// 首页切到影视首页。临时源卡为空，播放时先添加再激活。
+  final String subscriptionUrl;
+
   /// 临时源协议种类（manifest/plugin/sourceList/siteList/cmsApi/cmsList），
   /// 回传 LLM 供播报源类型；本地源为空。
   final String sourceKind;
@@ -112,6 +116,7 @@ class AiResultItem {
     this.session,
     this.item,
     this.tempSourceUrl,
+    this.subscriptionUrl = '',
     this.sourceKind = '',
     this.liveUrl,
     this.latencyMs,
@@ -1142,7 +1147,9 @@ class AiTools {
     ),
     Tool.function(
       name: 'play_media',
-      description: '播放最近一次结果卡片中的一部（按 index 编号，1 起）。用户说「播第X个/就这个」时用。',
+      description:
+          '播放最近一次结果卡片中的一部（按 index 编号，1 起）。用户说「播第X个/就这个」时用。'
+          '播放时自动把该片所属影视订阅设为使用中，当前是直播首页时首页自动切到影视首页（联网临时源会先添加该订阅再设为使用中），直播播放器随之释放，不与影视叠播。',
       parameters: const {
         'type': 'object',
         'properties': {
@@ -1355,9 +1362,43 @@ class AiTools {
     // 工具层统一换根 Navigator context，两个入口同路。
     final rootContext = AppToast.navigatorKey.currentContext;
     final effectiveCtx = rootContext != null && rootContext.mounted ? rootContext : ctx;
+    // 直播播放中 AI 一调用播放（继续播放/换台/切线路，或播
+    // 影视/直播频道），对话立即缩回悬浮状态露出画面，不等
+    // 播报结束的 _afterTurn 条件缩回——那条会被回复提问、
+    // 卡片在场、同轮找片等条件挡住，视频已经在播、对话还
+    // 全屏盖着。执行前先记下是不是直播在播：播影视后播放
+    // 上下文会换成影视页，执行完再看就分不清了。
+    final wasLivePlaying = AiPlaybackBus.context?.kind == 'live';
     final result = await _executeInner(effectiveCtx, name, args, onResults: onResults, onStatus: onStatus);
     _recordTurnTool(name, args, result);
+    if (result['ok'] == true && _startedPlayback(name, args, result, wasLivePlaying: wasLivePlaying)) {
+      AiAssistantOverlay.instance.closeConversation();
+    }
     return result;
+  }
+
+  /// 本次工具调用是否已经让视频播起来（该缩回悬浮露出画面）：
+  /// 播影视卡、播直播频道成功即算；直播播放中的继续播放/
+  /// 换台/切线路同理。暂停、查询、没找到频道不算，对话保留。
+  /// play_media/play_live 内部本就缩回，这里在入口再兜一层，
+  /// 所有播放路径口径一致、不靠各分支自觉。
+  bool _startedPlayback(String name, Map<String, dynamic> args, Map<String, dynamic> result, {required bool wasLivePlaying}) {
+    switch (name) {
+      case 'play_media':
+        return true;
+      case 'play_live':
+      case 'find_live_streams':
+      case 'play_live_channel':
+      case 'play_live_stream':
+        return result['playing'] != null;
+      case 'playback_control':
+        if (!wasLivePlaying) return false;
+        final action = args['action']?.toString() ?? '';
+        if (action == 'toggle') return result['isPlaying'] == true;
+        return const {'resume', 'play', 'switch_channel', 'next_channel', 'previous_channel', 'switch_server'}.contains(action);
+      default:
+        return false;
+    }
   }
 
   Future<Map<String, dynamic>> _executeInner(
@@ -1765,6 +1806,9 @@ class AiTools {
           session: hit.session,
           item: hit.item,
           tempSourceUrl: hit.tempSourceUrl,
+          // 本地命中记下所属订阅，播放时设为使用中切影视首页；
+          // 临时源未入库，播放时先添加该订阅再激活。
+          subscriptionUrl: hit.tempSourceUrl == null ? PluginStore.lookupSource(hit.session.info.id)?.subscriptionUrl ?? '' : '',
           sourceKind: hit.sourceKind,
         ),
       );
@@ -1919,12 +1963,42 @@ class AiTools {
       final coverRef = detail.cover.isNotEmpty
           ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
           : item.coverRef;
+      // 播放影视先把该片所属订阅设为使用中：当前是直播首页
+      // 时首页随之切到影视首页，直播页销毁、直播播放器释放，
+      // 不与影视播放器同时存在；返回也落到影视首页。
+      final wasVodHome = PluginStore.isVodActive;
+      var subscriptionUrl = card.subscriptionUrl;
+      if (subscriptionUrl.isEmpty) {
+        subscriptionUrl = PluginStore.lookupSource(session.info.id)?.subscriptionUrl ?? '';
+      }
+      final tempUrl = card.tempSourceUrl ?? '';
+      if (subscriptionUrl.isEmpty && tempUrl.isNotEmpty) {
+        // 联网临时源还没入库：先添加该订阅才能设为使用中、
+        // 切影视首页。添加失败不挡播放，直播互斥挂起兜底。
+        try {
+          final added = await PluginStore.tryAddVodSubscription(tempUrl);
+          if (added >= 0) {
+            subscriptionUrl = tempUrl;
+            PluginStore.subscriptionsVersion.value++;
+          }
+        } catch (e) {
+          LogUtil.v('AI 播放前添加临时订阅失败 $tempUrl: $e');
+        }
+      }
+      if (subscriptionUrl.isNotEmpty && !(PluginStore.isVodActive && PluginStore.activeVodUrl == subscriptionUrl)) {
+        await PluginStore.activateVod(subscriptionUrl);
+      }
+      // 首页切影视后直播页将销毁；推播放页前先挂起并等直播
+      // 控制器释放完成，严格互斥，不靠销毁的异步释放兜底。
+      await AiPlaybackBus.suspendLiveHome();
+      if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
       // 不 await push：播放页生命周期不该堵住工具循环。
       unawaited(
         Navigator.of(ctx).push(
           VodPageRoute(
             builder: (_) => VodPlayerPage(
               session: session,
+              subscriptionUrl: subscriptionUrl,
               title: title,
               episodes: playlist.episodes,
               initialIndex: episodeIndex,
@@ -1950,10 +2024,10 @@ class AiTools {
           ),
         ),
       );
-      // 播放页已推进路由栈：对话缩成小悬浮按钮露出画面，回复照常念完。
+      // 播放页已推进路由栈：结束对话缩成小悬浮按钮露出画面。
       // 缩回失败不代表播放源失败，不能因此剔除已打开的源。
       try {
-        AiAssistantOverlay.instance.minimize();
+        AiAssistantOverlay.instance.closeConversation();
       } catch (e) {
         LogUtil.v('AI 打开播放后缩回对话失败: $e');
       }
@@ -1962,6 +2036,9 @@ class AiTools {
         'playing': title,
         'episode': playlist.episodes[episodeIndex].label,
         if (resume != null) 'resumedAtSec': resume.inSeconds,
+        'subscriptionActivated': subscriptionUrl.isNotEmpty,
+        'switchedHome': !wasVodHome && subscriptionUrl.isNotEmpty,
+        if (!wasVodHome && subscriptionUrl.isNotEmpty) 'message': '已把该片所属影视订阅设为使用中，首页已切到影视，正在播放「$title」。一句话告诉用户即可',
       };
     } catch (e) {
       LogUtil.v('AI 打开播放源失败 ${card.sourceName}「${card.title}」: $e');
@@ -2002,7 +2079,7 @@ class AiTools {
       return fail('「${card.title}」这个源打开失败');
     }
     try {
-      AiAssistantOverlay.instance.minimize();
+      AiAssistantOverlay.instance.closeConversation();
     } catch (e) {
       LogUtil.v('AI 打开详情后缩回对话失败: $e');
     }
@@ -2822,7 +2899,7 @@ class AiTools {
     onStatus(wasVodHome ? '正在把直播源设为使用中，切到直播首页…' : '正在打开直播…');
     await PluginStore.activateLive();
     navigator.popUntil((route) => route.isFirst);
-    AiAssistantOverlay.instance.minimize();
+    AiAssistantOverlay.instance.closeConversation();
     // 等直播首页挂载并加载频道表，确认切到目标频道；
     // 预播台号已定位时它一加载就播该频道，这里再切一次兜底
     // （已在直播首页同源时靠这一步换台）。
@@ -3037,6 +3114,7 @@ class AiTools {
           cover: entry.cover,
           sourceName: entry.sourceName.isNotEmpty ? entry.sourceName : session.name,
           session: session,
+          subscriptionUrl: lookup.subscriptionUrl,
           item: VodItem(
             id: entry.mediaId,
             title: entry.title,
@@ -3724,7 +3802,7 @@ class AiTools {
   Future<Map<String, dynamic>> _openPage(BuildContext ctx, String page) async {
     final navigator = Navigator.of(ctx);
     // 目标页走路由栈：对话缩成小悬浮按钮露出它。
-    AiAssistantOverlay.instance.minimize();
+    AiAssistantOverlay.instance.closeConversation();
     switch (page) {
       case 'settings':
         navigator.push(MaterialPageRoute(builder: (_) => const SettingPage()));
@@ -3825,7 +3903,7 @@ class AiTools {
         if (entity == null) return {'ok': true, 'hasUpdate': false, 'version': AppVersion.version, 'message': '已是最新版'};
         if (ctx.mounted) {
           // 更新弹窗走路由层：先缩对话露出它。
-          AiAssistantOverlay.instance.minimize();
+          AiAssistantOverlay.instance.closeConversation();
           unawaited(CheckVersionUtil.checkVersion(ctx, false, false));
         }
         return {'ok': true, 'hasUpdate': true, 'latestVersion': entity.latestVersion, 'updateLog': entity.latestMsg ?? ''};

@@ -514,6 +514,7 @@
   },
   "downloadFailedCheckNetwork": "Download failed. Check network/proxy.",
   "vodErrorLoginRequired": "Needs sign-in or blocked",
+  "vodErrorForbidden": "Source blocked access (hotlink/region). Try another line/source.",
   "vodErrorRateLimited": "Too many requests. Wait a bit.",
   "vodErrorParseFailed": "Couldn't read this source.",
   "vodErrorUnsupported": "Not supported. Try another line/source.",

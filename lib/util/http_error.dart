@@ -3,15 +3,19 @@ import 'package:dio/dio.dart';
 import '../generated/l10n.dart';
 
 /// HTTP 请求失败的统一分类：状态码是服务端明确答复，不能一律按
-/// 网络错误处理——404/410 是资源不存在/已失效，403 是无权限，
+/// 网络错误处理——404/410 是资源不存在/已失效，401 是需要登录，
+/// 403 多为防盗链/地区限制拒绝访问（不是没登录），
 /// 5xx 是服务异常，只有超时/连接失败才是网络问题。
 /// [code] 给界面层（vodFriendlyError）再分类，[message] 可直接展示。
 ({String code, String message}) httpStatusClassification(int? status) {
   if (status == 404 || status == 410) {
     return (code: 'NOT_FOUND', message: S.current.vodErrorResourceNotFound);
   }
-  if (status == 401 || status == 403) {
-    return (code: 'FORBIDDEN', message: S.current.vodErrorLoginRequired);
+  if (status == 401) {
+    return (code: 'AUTH_REQUIRED', message: S.current.vodErrorLoginRequired);
+  }
+  if (status == 403) {
+    return (code: 'FORBIDDEN', message: S.current.vodErrorForbidden);
   }
   if (status == 429) {
     return (code: 'RATE_LIMIT', message: S.current.vodErrorRateLimited);

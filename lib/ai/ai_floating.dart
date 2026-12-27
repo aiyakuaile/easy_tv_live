@@ -353,8 +353,9 @@ class _AiFloatingOverlayState extends State<AiFloatingOverlay> with TickerProvid
 
   void _openFromButton() {
     // 直接展开：转场本身从小条/bot 当前位置扩散到全屏，
-    // 不再先滑出完整 bot 等 380ms 才硬切全屏。
-    _overlay.show();
+    // 不再先滑出完整 bot 等 380ms 才硬切全屏。展开后延时
+    // 自动启动监听（对话页等转场落稳再开麦，见 AiHomePage）。
+    _overlay.show(autoStartCall: true);
   }
 
   @override

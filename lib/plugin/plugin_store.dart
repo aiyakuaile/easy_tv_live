@@ -113,6 +113,44 @@ class PluginStore {
     activeNotifier.value++;
   }
 
+  /// 插件用户设置（meta.settings 声明项的值），按插件 id 存一份 JSON Map。
+  /// 未存过的键不在 Map 里，插件 hg.settings.get 时回落 meta 声明的
+  /// default；所以保存时只写用户实际改过/填了的键，清空的键直接移除，
+  /// 不把默认值固化进存储（插件更新改默认值时能跟上）。
+  static String _pluginSettingsKey(String pluginId) => 'plugin_settings_$pluginId';
+
+  static Map<String, dynamic> loadPluginSettings(String pluginId) {
+    if (pluginId.isEmpty) return {};
+    final raw = SpUtil.getString(_pluginSettingsKey(pluginId));
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return decoded.cast<String, dynamic>();
+    } catch (_) {}
+    return {};
+  }
+
+  /// 保存插件用户设置并通知首页重建会话：协议要求改设置后宿主重建
+  /// 插件（hg.settings 是加载时快照，没有变更钩子），这里递增代次 +
+  /// 激活信号，影视首页连同各源会话一起重建吃到新值。
+  static Future<void> savePluginSettings(String pluginId, Map<String, dynamic> values) async {
+    if (pluginId.isEmpty) return;
+    if (values.isEmpty) {
+      await SpUtil.remove(_pluginSettingsKey(pluginId));
+    } else {
+      await SpUtil.putString(_pluginSettingsKey(pluginId), jsonEncode(values));
+    }
+    notifyPluginRuntimeChanged();
+  }
+
+  /// 插件运行时状态变化（设置保存、登录/退出、ui 动作完成）后
+  /// 通知首页重建源会话：工厂可能把设置/令牌缓存在闭包里，
+  /// 不重建就吃不到新状态。
+  static void notifyPluginRuntimeChanged() {
+    subscriptionsRevision++;
+    activeNotifier.value++;
+  }
+
   /// 每订阅独立的成人内容开关，默认关闭；旧全局开关不迁移继承，
   /// 安全默认关闭，用户在各订阅源设置里逐个打开。
   static Map<String, bool> _showMatureBySubscription() {

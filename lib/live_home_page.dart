@@ -9,9 +9,9 @@ import 'package:easy_tv_live/widget/focus_button.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:sp_util/sp_util.dart';
 import 'package:dpad/dpad.dart';
 import 'package:video_player/video_player.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'ai/ai_overlay_controller.dart';
 import 'ai/ai_playback_bus.dart';
@@ -66,6 +66,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   bool _drawerIsOpen = false;
 
+  /// 横屏频道抽屉每次打开递增，列表据此定位正在播放处。
+  int _drawerRevealEpoch = 0;
+
   int _channelSerialNum = 1;
   int _playGeneration = 0;
   bool _errorHandling = false;
@@ -74,8 +77,14 @@ class _LiveHomePageState extends State<LiveHomePage> {
   bool _fvpFallbackTried = false;
   bool _forceFvp = false;
 
+  /// 影视播放页叠在直播首页上期间为 true：直播控制器已释放，
+  /// 一切起播入口（频道表加载完、失败重试、回首页恢复）都不
+  /// 能再起播与影视叠播；影视退出后恢复当前频道重播。
+  bool _suspendedForVod = false;
+  Future<void>? _suspendFuture;
+
   Future<void> _playVideo(String entMsg) async {
-    if (!widget.active) return;
+    if (!widget.active || _suspendedForVod) return;
     if (_currentChannel == null || (_currentChannel!.urls?.isEmpty ?? true)) {
       return;
     }
@@ -126,7 +135,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
           webOptions: const VideoPlayerWebOptions(controls: VideoPlayerWebOptionsControls.enabled()),
         ),
         httpHeaders: httpHeader,
-      )..setVolume(1.0);
+      );
+      unawaited(_playerController!.setVolume(1.0).catchError((_) {}));
       final controller = _playerController!;
       await controller.initialize().timeout(
         Duration(seconds: timeoutNum),
@@ -157,7 +167,7 @@ class _LiveHomePageState extends State<LiveHomePage> {
         await controller.pause();
         return;
       }
-      unawaited(controller.play());
+      unawaited(controller.play().catchError((_) {}));
       setState(() {
         isPlaying = controller.value.isPlaying;
         isBuffering = controller.value.isBuffering;
@@ -275,8 +285,68 @@ class _LiveHomePageState extends State<LiveHomePage> {
   @override
   void initState() {
     super.initState();
-    AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
+    // 影视播放期间才挂载（播放中切使用中的直播源）：先挂起，
+    // 频道表照常加载，影视退出后再起播，不在影视页后台出声。
+    _suspendedForVod = AiPlaybackBus.vodPlayerActive;
+    // 挂起期间命令总线归影视播放页，不能在这里抢注册；
+    // 影视退出恢复时再注册回来。
+    if (!_suspendedForVod) {
+      AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
+    }
+    AiPlaybackBus.registerLiveHome(this, suspend: _suspendForVod, resume: _resumeAfterVod);
     Future.delayed(Duration.zero, _loadData);
+  }
+
+  /// 影视播放页起播前挂起直播：作废在途初始化/失败重试，
+  /// 静音、暂停、释放控制器并等释放完成，影视才建自己的
+  /// 控制器（两边共用播放内核切换，叠着会互相抢内核）。
+  /// 重复调用返回同一次释放，影视起播 await 它才算真互斥。
+  Future<void> _suspendForVod() {
+    if (_suspendedForVod && _suspendFuture != null) return _suspendFuture!;
+    _suspendedForVod = true;
+    _playGeneration++;
+    final controller = _playerController;
+    _playerController = null;
+    if (mounted) {
+      setState(() {
+        isPlaying = false;
+        isBuffering = false;
+      });
+    }
+    final future = () async {
+      if (controller == null) return;
+      controller.removeListener(_videoListener);
+      try {
+        await controller.setVolume(0);
+      } catch (_) {}
+      try {
+        await controller.pause();
+      } catch (_) {}
+      try {
+        await controller.dispose();
+      } catch (_) {}
+    }();
+    _suspendFuture = future;
+    return future;
+  }
+
+  /// 影视播放页退出后恢复：等挂起释放真正结束再重播当前
+  /// 频道（线路下标保留）。设置/订阅页在前台时只解除挂起，
+  /// 回首页走 didUpdateWidget 的恢复分支起播。
+  Future<void> _resumeAfterVod() async {
+    if (!_suspendedForVod) return;
+    _suspendedForVod = false;
+    final suspending = _suspendFuture;
+    _suspendFuture = null;
+    if (suspending != null) await suspending;
+    if (!mounted || _suspendedForVod) return;
+    // 影视页退出时已注销自己的命令注册，直播把总线接回来，
+    // 回直播后 AI 换台/暂停才有播放页响应。
+    AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
+    if (!widget.active) return;
+    if (_currentChannel != null) {
+      unawaited(_playVideo('影视播放结束恢复直播'));
+    }
   }
 
   Future<void> _loadData() async {
@@ -295,11 +365,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
       // 设置/订阅页到前台：只静音保活不暂停，暂停会让直播流
       // 回首页时重新拉流，看起来像首页重新获取数据。
       unawaited(_playerController?.setVolume(0).catchError((_) {}));
-    } else if (!oldWidget.active && widget.active) {
+    } else if (!oldWidget.active && widget.active && !_suspendedForVod) {
       final controller = _playerController;
       if (controller != null && controller.value.isInitialized) {
         unawaited(controller.setVolume(1).catchError((_) {}));
-        if (!controller.value.isPlaying) unawaited(controller.play());
+        if (!controller.value.isPlaying) unawaited(controller.play().catchError((_) {}));
       } else if (_currentChannel != null) {
         unawaited(_playVideo('回首页恢复播放'));
       }
@@ -309,20 +379,34 @@ class _LiveHomePageState extends State<LiveHomePage> {
   @override
   void dispose() {
     AiPlaybackBus.unregister(this);
+    AiPlaybackBus.unregisterLiveHome(this);
     // 切到影视首页时作废在途初始化，并先静音/暂停再释放；
     // 只 dispose 的话，释放完成前声音还在，内核切换后还可能停不掉。
     _playGeneration++;
     // 竖屏/横屏按钮锁的方向随直播页离开一并释放，
     // 不能把影视首页钉死在一个方向。
     SystemUiUtil.restoreAutoOrientation();
-    unawaited(WakelockPlus.disable());
+    // 常亮是 main 启动时全局开启的，直播页离开不能关：切影视
+    // 首页播影视时本页 dispose 关掉后没人再开，影视播放中就
+    // 会按系统超时息屏。
     final controller = _playerController;
     _playerController = null;
     if (controller != null) {
       controller.removeListener(_videoListener);
-      unawaited(controller.setVolume(0).catchError((_) {}));
-      unawaited(controller.pause().catchError((_) {}));
-      unawaited(controller.dispose().catchError((_) {}));
+      // pause 必须 await 完再 dispose：video_player 播放中每 100ms
+      // 定时查 position，pause 先取消定时器；pause/dispose 并发时
+      // 在途的 getCurrentPosition 会撞上已释放的通道抛 channel-error。
+      unawaited(() async {
+        try {
+          await controller.setVolume(0);
+        } catch (_) {}
+        try {
+          await controller.pause();
+        } catch (_) {}
+        try {
+          await controller.dispose();
+        } catch (_) {}
+      }());
     }
     super.dispose();
   }
@@ -330,6 +414,11 @@ class _LiveHomePageState extends State<LiveHomePage> {
   Future<void> _parseData([bool isSkipRestSerialNum = false]) async {
     if (!mounted) return;
     if (!_isRequesting) setState(() => _isRequesting = true);
+    // 拉取前记下当前在播的源链接，拉完与新源比对：换了新
+    // 直播源就重置到第 1 组第一个频道，不沿用旧源的台号
+    // 落到新源的任意频道。冷启动时内存里没有旧链接，靠持久
+    // 化的上次在播链接比对（同源冷启动仍续播上次频道）。
+    final previousLink = M3uUtil.currentPlayChannelLink ?? '';
     final PlayChannelListModel? resMap;
     try {
       resMap = await M3uUtil.getDefaultM3uData();
@@ -343,14 +432,34 @@ class _LiveHomePageState extends State<LiveHomePage> {
     if (!mounted) return;
     _channelListModel = resMap;
     _sourceIndex = 0;
-    if (mounted && !isSkipRestSerialNum) {
+    final currentLink = M3uUtil.currentPlayChannelLink ?? '';
+    final lastPlayedLink = SpUtil.getString('last_play_live_link', defValue: '') ?? '';
+    final sourceChanged =
+        currentLink.isNotEmpty &&
+        ((previousLink.isNotEmpty && previousLink != currentLink) || (lastPlayedLink.isNotEmpty && lastPlayedLink != currentLink));
+    if (currentLink.isNotEmpty) {
+      await SpUtil.putString('last_play_live_link', currentLink);
+      if (!mounted) return;
+    }
+    // 新直播源（或订阅变更后重拉）自动定位重置：第 0 组
+    // 第 0 个频道，即用户看到的第 1 组第一个频道。
+    final resetToFirst = !isSkipRestSerialNum || sourceChanged;
+    if (resetToFirst) {
       context.read<ThemeProvider>().setPrePlaySerialNum(1);
     }
     if ((_channelListModel?.playList?.isNotEmpty) ?? false) {
       if (mounted) {
-        final preNum = context.read<ThemeProvider>().prePlaySerialNum;
-        final channel = M3uUtil.serialNumMap[preNum.toString()];
-        _onTapChannel(channel ?? M3uUtil.serialNumMap['1']);
+        Channel? channel;
+        if (resetToFirst) {
+          _channelListModel!.playGroupIndex = 0;
+          _channelListModel!.playChannelIndex = 0;
+          final firstGroup = _channelListModel!.playList!.first;
+          channel = (firstGroup.channel?.isNotEmpty ?? false) ? firstGroup.channel!.first : M3uUtil.serialNumMap['1'];
+        } else {
+          final preNum = context.read<ThemeProvider>().prePlaySerialNum;
+          channel = M3uUtil.serialNumMap[preNum.toString()] ?? M3uUtil.serialNumMap['1'];
+        }
+        _onTapChannel(channel);
         if (_channelListModel!.type == PlayListType.m3u) {
           if (_channelListModel?.epgUrl != null && _channelListModel?.epgUrl != '') {
             unawaited(EpgUtil.loadEPGXML(_channelListModel!.epgUrl!));
@@ -364,8 +473,15 @@ class _LiveHomePageState extends State<LiveHomePage> {
         _playerController = null;
         if (old != null) {
           old.removeListener(_videoListener);
-          unawaited(old.pause().catchError((_) {}));
-          unawaited(old.dispose().catchError((_) {}));
+          // 同 dispose：先 await pause 取消 position 定时器再释放。
+          unawaited(() async {
+            try {
+              await old.pause();
+            } catch (_) {}
+            try {
+              await old.dispose();
+            } catch (_) {}
+          }());
         }
         isPlaying = false;
         isBuffering = false;
@@ -427,12 +543,19 @@ class _LiveHomePageState extends State<LiveHomePage> {
               }
             },
             child: Scaffold(
-              drawer: ChannelDrawerPage(channelListModel: _channelListModel, onTapChannel: _onTapChannel, isLandscape: true),
+              drawer: ChannelDrawerPage(
+                channelListModel: _channelListModel,
+                onTapChannel: _onTapChannel,
+                isLandscape: true,
+                revealEpoch: _drawerRevealEpoch,
+              ),
               drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.3,
               drawerScrimColor: Colors.transparent,
               onDrawerChanged: (bool isOpened) {
                 setState(() {
                   _drawerIsOpen = isOpened;
+                  // 每次打开频道列表都定位到正在播放的分组/频道。
+                  if (isOpened) _drawerRevealEpoch++;
                 });
               },
               body: Builder(
@@ -851,13 +974,13 @@ class _LiveHomePageState extends State<LiveHomePage> {
 
   Future<void> _pushSettingPage(BuildContext context) async {
     LogUtil.v('设置：：：：');
-    _playerController?.setVolume(0);
+    unawaited(_playerController?.setVolume(0).catchError((_) {}) ?? Future<void>.value());
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
     if (isChange) {
       unawaited(_parseData());
     } else {
-      _playerController?.setVolume(1);
+      unawaited(_playerController?.setVolume(1).catchError((_) {}) ?? Future<void>.value());
     }
   }
 

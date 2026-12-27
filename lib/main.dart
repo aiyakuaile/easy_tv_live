@@ -62,6 +62,8 @@ Future<void> main() async {
       ..show()
       ..focus();
   }
+  // 全局常亮：任何页面 dispose 都不要 disable，关掉后没人
+  // 重开，播放中会按系统超时息屏（直播切影视曾因此息屏）。
   unawaited(WakelockPlus.enable());
   // 双内核：桌面 fvp，安卓/iOS 默认原生，播放时按源协议动态切换（见 PlayerKernelUtil）
   PlayerKernelUtil.registerInitial();

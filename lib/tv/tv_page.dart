@@ -98,6 +98,9 @@ class _TvPageState extends State<TvPage> {
 
   bool _drawerIsOpen = false;
 
+  /// 频道抽屉每次打开递增，列表据此定位正在播放的分组/频道。
+  int _drawerRevealEpoch = 0;
+
   /// 切台/选台提示：结构化数据（频道号 + 名称）渲染成玻璃胶囊，
   /// 不再拼【号】名称大字。visible 单独控制淡入淡出：
   /// 先淡出再移除数据，避免消失时硬切。
@@ -141,13 +144,13 @@ class _TvPageState extends State<TvPage> {
     if (_busy) return;
     _busy = true;
     try {
-      widget.controller?.setVolume(0);
+      unawaited(widget.controller?.setVolume(0).catchError((_) {}) ?? Future<void>.value());
       await M3uUtil.openAddSource(context, openSubscriptionManagement: openSubscriptionManagement);
       // 只有订阅链接真变了才重新拉数据，进出设置本身不触发。
       if (await M3uUtil.isChangeChannelLink()) {
         widget.onChangeSubSource?.call();
       } else {
-        widget.controller?.setVolume(1);
+        unawaited(widget.controller?.setVolume(1).catchError((_) {}) ?? Future<void>.value());
       }
     } finally {
       _busy = false;
@@ -205,7 +208,7 @@ class _TvPageState extends State<TvPage> {
     final value = widget.controller?.value;
     LogUtil.v('按了确认键:::isPlaying:${widget.isPlaying}:::video:value:$value');
     if (value != null && value.isInitialized && !value.isPlaying && !value.isBuffering) {
-      widget.controller?.play();
+      unawaited(widget.controller?.play().catchError((_) {}) ?? Future<void>.value());
       return;
     }
     LogUtil.v('确认键:::打开频道列表');
@@ -284,12 +287,18 @@ class _TvPageState extends State<TvPage> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: Colors.black,
-      drawer: TVChannelDrawerPage(channelListModel: widget.channelListModel, onTapChannel: widget.onTapChannel),
+      drawer: TVChannelDrawerPage(
+        channelListModel: widget.channelListModel,
+        onTapChannel: widget.onTapChannel,
+        revealEpoch: _drawerRevealEpoch,
+      ),
       drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.3,
       drawerScrimColor: Colors.transparent,
       onDrawerChanged: (bool isOpen) {
         setState(() {
           _drawerIsOpen = isOpen;
+          // 每次打开频道列表都定位到正在播放的分组/频道。
+          if (isOpen) _drawerRevealEpoch++;
         });
         if (!isOpen) {
           // 抽屉不是路由、没有自动焦点恢复，关闭后显式把焦点还给视频面

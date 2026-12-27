@@ -732,6 +732,10 @@ class S {
     return Intl.message('该源需要登录或暂无访问权限', name: 'vodErrorLoginRequired', desc: '', args: []);
   }
 
+  String get vodErrorForbidden {
+    return Intl.message('源站拒绝访问（防盗链或地区限制），可换线路或换源重试', name: 'vodErrorForbidden', desc: '', args: []);
+  }
+
   String get vodErrorRateLimited {
     return Intl.message('请求过于频繁，请稍后再试', name: 'vodErrorRateLimited', desc: '', args: []);
   }

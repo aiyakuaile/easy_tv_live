@@ -283,6 +283,25 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   int _listenSeq = 0;
   bool _listenActive = false;
   bool _listenStarting = false;
+
+  /// 本轮聆听是 AI 执行结束自动触发的：8 秒没回答就停止
+  /// 对话回悬浮；手动点麦克风/唤醒触发的不受此限。
+  bool _autoListenRound = false;
+
+  /// 悬浮展开后的延时自动开听：等 Hero 转场落稳再开麦，
+  /// 展开途中说话不丢句首；延时内关闭/打字/已手动开听
+  /// 都取消这次自动触发。
+  Timer? _autoStartTimer;
+  int _autoStartSeq = 0;
+
+  /// 没说话倒计时：聆听开始后 8 秒内没有任何对话（没开口、
+  /// 没转写），页面显示剩余秒数，到期停止对话回悬浮。
+  /// 开口/出字/提交/关闭等任一对话发生即销毁定时器，
+  /// 不留后台计时占状态。
+  static const _noSpeechTimeout = Duration(seconds: 8);
+  Timer? _noSpeechTimer;
+  int _noSpeechRemaining = 8;
+  bool get _noSpeechCounting => _noSpeechTimer != null;
   String _partial = '';
   Timer? _stopFallback;
   Timer? _quietHintTimer;
@@ -293,6 +312,17 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   double _soundLevel = 0;
   double _maxSoundLevel = 0;
   DateTime? _listenStartedAt;
+
+  /// 本轮电平是否真波动过（近 1.2 秒峰谷差 ≥1 格≈6dB）：
+  /// 「声音有点小」只在真有人出声尝试（电平在动）但峰值
+  /// 太低时提示；没人说话电平是平的，不误报、只走倒计时。
+  bool _heardFluctuation = false;
+  final List<({DateTime at, double level})> _levelWindow = [];
+  DateTime? _lastLevelUiAt;
+
+  /// 误触发清段重倒计时的连续次数：一直没有有效对话就
+  /// 不无限续命，到上限直接结束对话回悬浮。
+  int _noiseResetCount = 0;
 
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
   String _t(String zh, String en) => _zh ? zh : en;
@@ -325,8 +355,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   /// overlay 展开/缩回：展开刷新配置（缩着时可能在设置里改过
-  /// 供应商）并处理唤醒自动聆听；缩回停聆听让出麦克风（唤醒
-  /// 恢复常听），思考/说话的回复允许在目标页面上念完。
+  /// 供应商），悬浮点击/唤醒进来的延时自动开听；一切回悬浮
+  /// （关闭按钮/系统返回/去模型配置/工具导航/自动缩回）都走
+  /// 结束对话，停思考、播报与聆听，状态复位待机不占后台。
   void _onOverlayChanged() {
     if (!mounted) return;
     if (AiAssistantOverlay.instance.isOpen) {
@@ -334,9 +365,15 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       unawaited(_loadConfig());
     } else {
       _pulse.stop();
+      _cancelAutoStart();
       // 缩下去收键盘，别让输入法留在目标页面上。
       FocusManager.instance.primaryFocus?.unfocus();
+      if (AiAssistantOverlay.instance.consumeCloseConversation()) {
+        _endCall();
+        return;
+      }
       _inCall = false;
+      _autoListenRound = false;
       unawaited(_cancelListenSession());
       if (_phase == _Phase.listening) {
         setState(() {
@@ -348,12 +385,83 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     }
   }
 
+  void _cancelAutoStart() {
+    _autoStartSeq++;
+    _autoStartTimer?.cancel();
+    _autoStartTimer = null;
+  }
+
+  /// 启动没说话倒计时（与语音层 pauseFor 同为 8 秒，页面
+  /// 计时到期主动收尾，语音层静默判定作兜底）。[seq] 绑
+  /// 本轮聆听会话，旧轮次的计时不误杀新一轮。
+  void _startNoSpeechCountdown(int seq) {
+    _cancelNoSpeechCountdown();
+    _noSpeechRemaining = _noSpeechTimeout.inSeconds;
+    final deadline = DateTime.now().add(_noSpeechTimeout);
+    _noSpeechTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      if (!mounted || seq != _listenSeq || _phase != _Phase.listening) {
+        _cancelNoSpeechCountdown();
+        return;
+      }
+      final leftMs = deadline.difference(DateTime.now()).inMilliseconds;
+      if (leftMs <= 0) {
+        _expireNoSpeechCountdown(seq);
+        return;
+      }
+      final remaining = (leftMs / 1000).ceil();
+      if (remaining != _noSpeechRemaining) {
+        setState(() => _noSpeechRemaining = remaining);
+      }
+    });
+  }
+
+  /// 销毁没说话倒计时定时器：对话已发生或聆听已结束时调用。
+  void _cancelNoSpeechCountdown() {
+    _noSpeechTimer?.cancel();
+    _noSpeechTimer = null;
+  }
+
+  /// 倒计时结束仍没有任何对话：先销毁定时器，再停止对话
+  /// 回到悬浮状态（结束对话通道复位全部状态）。
+  void _expireNoSpeechCountdown(int seq) {
+    _cancelNoSpeechCountdown();
+    if (!mounted || seq != _listenSeq || _phase != _Phase.listening) return;
+    if (_partial.trim().isNotEmpty || _typing) return;
+    _autoListenRound = false;
+    _inCall = false;
+    unawaited(_cancelListenSession());
+    setState(() {
+      _phase = _Phase.idle;
+      _subtitleFromUser = false;
+      _subtitle = '';
+      _clearExecLines();
+    });
+    AiAssistantOverlay.instance.closeConversation();
+  }
+
+  /// 延时自动开听：Hero 转场 860ms 落稳后再开麦。延时内
+  /// 关闭、切打字、手动开听、或一轮还在思考/说话，
+  /// 都不再叠加开听。
+  void _scheduleAutoStart() {
+    _cancelAutoStart();
+    final seq = _autoStartSeq;
+    _autoStartTimer = Timer(const Duration(milliseconds: 950), () {
+      _autoStartTimer = null;
+      if (!mounted || seq != _autoStartSeq) return;
+      if (!AiAssistantOverlay.instance.isOpen || !_ready || _typing || _cardActionInProgress) return;
+      if (_phase != _Phase.idle) return;
+      _startCall();
+    });
+  }
+
   @override
   void dispose() {
     AiAssistantOverlay.instance.removeListener(_onOverlayChanged);
     _turnSeq++;
     _listenSeq++;
     _stopFallback?.cancel();
+    _autoStartTimer?.cancel();
+    _cancelNoSpeechCountdown();
     _quietHintTimer?.cancel();
     _execTimer?.cancel();
     _reasoningTimer?.cancel();
@@ -373,8 +481,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _client = config.isReady ? AiClient(config) : null;
       _loading = false;
     });
-    if (AiAssistantOverlay.instance.isOpen && AiAssistantOverlay.instance.consumeAutoStart() && config.isReady && !_inCall) {
-      _startCall();
+    if (AiAssistantOverlay.instance.isOpen && AiAssistantOverlay.instance.consumeAutoStart() && config.isReady) {
+      _scheduleAutoStart();
     }
   }
 
@@ -580,7 +688,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   // —— 通话轮转 ——
 
   void _startCall() {
-    if (!_ready) return;
+    if (!_ready || _phase == _Phase.thinking || _phase == _Phase.speaking || _phase == _Phase.listening) return;
     setState(() {
       _inCall = true;
       _typing = false;
@@ -590,6 +698,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   void _endCall() {
+    _cancelAutoStart();
+    _autoListenRound = false;
     _turnSeq++;
     _client?.cancelCurrent();
     unawaited(_voice.stopSpeak());
@@ -605,9 +715,14 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 主聆听一轮：转写实时上字幕，说完（final/静默）自动提交。
   /// 每轮都新开会话：思考/说话期不开麦，没有打断监听会话
   /// 可转换，上一轮残留状态不会污染这一轮。
-  Future<void> _listenTurn() async {
+  Future<void> _listenTurn({bool auto = false}) async {
     // 缩成小按钮时不聆听：麦克风让给唤醒词常听。
     if (!mounted || !_ready || !AiAssistantOverlay.instance.isOpen) return;
+    // 全屏聆听统一口径：8 秒没说话就停止对话回悬浮。
+    // 展开自动开听、手动点麦克风、AI 执行结束续听都一样，
+    // 不再区分入口（旧实现展开/手动入口 auto=false，超时
+    // 只回待机留在全屏，用户看到的就是不自动回悬浮）。
+    _autoListenRound = true;
     setState(() {
       _phase = _Phase.listening;
       _subtitleFromUser = true;
@@ -623,16 +738,22 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       if (!mounted || !_inCall || _phase != _Phase.listening) return;
     }
     if (_listenActive && _voice.isListening) {
-      // 残留会话整段重置后继续用同一订阅，不带上一轮状态。
-      if (_voice.convertToMainListen()) return;
+      // 残留会话不能直接复用：它的 onDone/onResult 回调绑的
+      // 是上一轮的 seq，超时回调会被 seq 守卫吞掉，8 秒没
+      // 说话永远等不到 _onListenDone 回悬浮。先取消再新开
+      // 会话，回调与本轮 seq 对齐。
+      await _cancelListenSession();
+      if (!mounted || !_inCall || _phase != _Phase.listening) return;
     }
     _listenActive = false;
     await _startListenSession();
   }
 
-  /// 提交一句话：思考（可语音/点按打断）→ 说话（可打断）→ 回待机，
-  /// 不自动监听，用户点麦克风手动触发下一轮聆听。
+  /// 提交一句话：思考（可语音/点按打断）→ 说话（可打断）→
+  /// 自动触发下一轮聆听，8 秒没回答停止对话回悬浮。
   Future<void> _submit(String raw) async {
+    _cancelNoSpeechCountdown();
+    _autoListenRound = false;
     final text = raw.trim();
     final client = _client;
     if (text.isEmpty || client == null) return;
@@ -758,10 +879,24 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
 
   /// 一轮结束：命令类指令（播放控制/打开页面/改设置等）执行完
   /// 播报确认后自动缩回悬浮按钮；找片选卡等长任务、纯聊天、
-  /// 工具失败、回复在提问等确认的，保留对话回待机。执行完
-  /// 不自动监听，用户点麦克风手动触发下一轮聆听。
+  /// 工具失败、回复在提问等确认的，保留对话并自动触发聆听，
+  /// 8 秒没回答停止对话回悬浮。打字输入打开时不抢麦。
   void _afterTurn(int seq, {String replyText = '', bool allowAutoMinimize = true}) {
     if (!mounted || seq != _turnSeq) return;
+    if (!AiAssistantOverlay.instance.isOpen) {
+      // 防御分支：回悬浮已结束对话并取消本轮，正常到不了这里；
+      // 万一到了也复位待机，不自动开听（麦克风归唤醒常听），
+      // 阶段不停在「说话中」占状态。
+      _inCall = false;
+      _autoListenRound = false;
+      unawaited(_cancelListenSession());
+      setState(() {
+        _phase = _Phase.idle;
+        _subtitle = '';
+        _clearExecLines();
+      });
+      return;
+    }
     final trimmed = replyText.trim();
     final asksQuestion = trimmed.endsWith('？') || trimmed.endsWith('?');
     // 订阅卡片全加完后卡片还留在画面上显示已添加状态，不挡缩回；
@@ -780,16 +915,21 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         _phase = _Phase.idle;
         _clearExecLines();
       });
-      AiAssistantOverlay.instance.minimize();
+      AiAssistantOverlay.instance.closeConversation();
       return;
     }
-    unawaited(_cancelListenSession());
-    setState(() {
-      _phase = _Phase.idle;
-      _subtitleFromUser = false;
-      _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
-      _clearExecLines();
-    });
+    if (_typing) {
+      unawaited(_cancelListenSession());
+      setState(() {
+        _phase = _Phase.idle;
+        _subtitleFromUser = false;
+        _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
+        _clearExecLines();
+      });
+      return;
+    }
+    _inCall = true;
+    unawaited(_listenTurn(auto: true));
   }
 
   // —— 打断 ——
@@ -848,21 +988,52 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     _listenStarting = true;
     final seq = ++_listenSeq;
     _partial = '';
+    if (mounted) setState(() => _startNoSpeechCountdown(seq));
     final ok = await _voice.startListen(
-      pauseFor: const Duration(milliseconds: 3500),
+      // 页面 8 秒倒计时为准到期回悬浮；语音层静默判定多留
+      // 2 秒作兜底，不抢先触发让倒计时显示对不上。
+      pauseFor: _noSpeechTimeout + const Duration(seconds: 2),
       contextPhrases: _asrContextPhrases(),
       onSoundLevel: (level) => _onSoundLevel(seq, level),
       onTranscribing: () {
         if (!mounted || seq != _listenSeq) return;
+        // 已开口在转写：对话已发生，倒计时销毁。
+        _cancelNoSpeechCountdown();
         _pushExecLine(_t('正在识别…', 'Transcribing…'));
+      },
+      onSpeechStart: () {
+        // VAD 判到开口：对话已发生，倒计时销毁，不再回悬浮。
+        if (!mounted || seq != _listenSeq) return;
+        if (_noSpeechCounting) setState(_cancelNoSpeechCountdown);
+      },
+      onListenReset: () {
+        // 误触发清段继续听：重新开始 8 秒倒计时并显示。
+        // 但连续清段一直没有有效对话（环境声反复误触发）
+        // 不无限续命：第 3 次直接结束对话回悬浮。
+        if (!mounted || seq != _listenSeq || _phase != _Phase.listening || !_listenActive) return;
+        _noiseResetCount++;
+        if (_noiseResetCount >= 3) {
+          _partial = '';
+          _expireNoSpeechCountdown(seq);
+          return;
+        }
+        setState(() {
+          _maxSoundLevel = 0;
+          _heardFluctuation = false;
+          _levelWindow.clear();
+          _listenStartedAt = DateTime.now();
+          _startNoSpeechCountdown(seq);
+        });
       },
       onResult: (text, isFinal) => _onListenResult(seq, text, isFinal),
       onDone: () => _onListenDone(seq),
       onError: (failure, detail) {
         if (!mounted || seq != _listenSeq) return;
+        _cancelNoSpeechCountdown();
         if (_partial.trim().isEmpty) {
           // 云端识别失败不自动重听刷请求：结束本轮，提示后
           // 用户修好配置/网络再点麦克风。
+          _autoListenRound = false;
           setState(() {
             _inCall = false;
             _phase = _Phase.idle;
@@ -881,6 +1052,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     }
     if (!ok) {
       _listenActive = false;
+      _cancelNoSpeechCountdown();
+      _autoListenRound = false;
       setState(() {
         _inCall = false;
         _phase = _Phase.idle;
@@ -892,10 +1065,13 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     _listenActive = true;
     if (mounted) {
       // 重置电平统计。
+      _noiseResetCount = 0;
       setState(() {
         _clearExecLines();
         _soundLevel = 0;
         _maxSoundLevel = 0;
+        _heardFluctuation = false;
+        _levelWindow.clear();
         _listenStartedAt = DateTime.now();
       });
       _quietHintTimer?.cancel();
@@ -906,6 +1082,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   Future<void> _cancelListenSession() async {
+    _cancelNoSpeechCountdown();
     _listenSeq++;
     _listenActive = false;
     _partial = '';
@@ -915,6 +1092,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
 
   void _onListenResult(int seq, String text, bool isFinal) {
     if (!mounted || seq != _listenSeq) return;
+    if (text.trim().isNotEmpty) _cancelNoSpeechCountdown();
     _partial = text;
     setState(() {
       _subtitleFromUser = true;
@@ -922,30 +1100,60 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     });
     if (isFinal && text.trim().isNotEmpty) {
       _listenActive = false;
+      _noiseResetCount = 0;
       unawaited(_submit(text));
     }
   }
 
-  /// 电平回调：主聆听显示电平条。
+  /// 电平回调：主聆听显示电平条，并记录波动供「声音小」
+  /// 提示判定。刷新阈值 0.15 格（旧 0.6 格太粗，说话时
+  /// 条看着基本不动），80ms 节流防回调刷爆重建。
   void _onSoundLevel(int seq, double level) {
     if (!mounted || seq != _listenSeq) return;
     if (_phase != _Phase.listening) return;
     if (level > _maxSoundLevel) _maxSoundLevel = level;
-    // 只在变化明显时刷新，避免电平回调刷爆重建。
-    if ((level - _soundLevel).abs() >= 0.6) setState(() => _soundLevel = level);
+    final now = DateTime.now();
+    _levelWindow.add((at: now, level: level));
+    _levelWindow.removeWhere((sample) => now.difference(sample.at) > const Duration(milliseconds: 1200));
+    if (!_heardFluctuation && _levelWindow.length >= 3) {
+      var peak = 0.0;
+      var valley = 10.0;
+      for (final sample in _levelWindow) {
+        if (sample.level > peak) peak = sample.level;
+        if (sample.level < valley) valley = sample.level;
+      }
+      if (peak - valley >= 1.0) _heardFluctuation = true;
+    }
+    if ((level - _soundLevel).abs() < 0.15) return;
+    final lastUi = _lastLevelUiAt;
+    if (lastUi != null && now.difference(lastUi) < const Duration(milliseconds: 80)) return;
+    _lastLevelUiAt = now;
+    setState(() => _soundLevel = level);
   }
 
   void _onListenDone(int seq) {
     if (!mounted || seq != _listenSeq) return;
+    _cancelNoSpeechCountdown();
     _listenActive = false;
     if (_phase != _Phase.listening) return;
     final text = _partial.trim();
     // 静默超时提交 partial 前过噪音门限，动静碎片不提交。
     if (text.isNotEmpty && !AiVoice.isNoiseFragment(text)) {
       unawaited(_submit(text));
+    } else if (_autoListenRound && !_typing) {
+      // AI 执行结束自动聆听，8 秒没回答：停止对话回悬浮。
+      _autoListenRound = false;
+      _inCall = false;
+      setState(() {
+        _phase = _Phase.idle;
+        _subtitleFromUser = false;
+        _subtitle = '';
+        _clearExecLines();
+      });
+      AiAssistantOverlay.instance.closeConversation();
     } else {
-      // 没说话/只有噪音：回待机不自动续听，用户点麦克风
-      // 手动触发再听。
+      // 手动聆听没说话/只有噪音：回待机，点麦克风再听。
+      _autoListenRound = false;
       setState(() {
         _phase = _Phase.idle;
         _subtitleFromUser = false;
@@ -1049,13 +1257,20 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     } finally {
       _cardActionInProgress = false;
       if (mounted) {
-        setState(() {
-          _phase = _Phase.idle;
-          _clearExecLines();
-          _subtitleFromUser = false;
-          _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
-        });
-        // 点卡执行完不自动监听，用户点麦克风手动触发。
+        if (AiAssistantOverlay.instance.isOpen && !_typing) {
+          // 点卡执行完对话还在（失败剔源重上屏/推荐出源卡等）：
+          // 自动触发聆听，8 秒没回答回悬浮。播放已打开时
+          // 对话已缩回悬浮，不开麦。
+          _inCall = true;
+          unawaited(_listenTurn(auto: true));
+        } else {
+          setState(() {
+            _phase = _Phase.idle;
+            _clearExecLines();
+            _subtitleFromUser = false;
+            _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
+          });
+        }
       }
     }
   }
@@ -1107,8 +1322,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   Future<void> _openSettings() async {
-    // 配置页走路由栈：先缩成小按钮露出它，回来展开时自动刷新配置。
-    AiAssistantOverlay.instance.minimize();
+    // 配置页走路由栈：先结束对话缩成小按钮露出它，回来
+    // 展开时自动刷新配置并延时开听。
+    AiAssistantOverlay.instance.closeConversation();
     await AppToast.navigatorKey.currentState?.push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiSettingPage()));
   }
 
@@ -1155,7 +1371,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints.tightFor(width: 40, height: 40),
             tooltip: _t('关闭', 'Close'),
-            onPressed: () => AiAssistantOverlay.instance.minimize(),
+            onPressed: () => AiAssistantOverlay.instance.closeConversation(),
             icon: const Icon(Icons.close_rounded, color: Colors.white),
           ),
           Expanded(child: Center(child: _buildPhasePill(layout))),
@@ -1172,7 +1388,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   Widget _buildPhasePill(_AiLayout layout) {
     final (label, color) = switch (_phase) {
       _Phase.listening => (
-        '${_t('聆听中', 'Listening')} · ${(_config?.useWhisper ?? false) ? _t('本地识别', 'Local') : _t('云端识别', 'Cloud')}',
+        '${_t('聆听中', 'Listening')} · ${(_config?.useWhisper ?? false) ? _t('本地识别', 'Local') : _t('云端识别', 'Cloud')}${_noSpeechCounting ? ' · ${_noSpeechRemaining}s' : ''}',
         const Color(0xFF3DDC84),
       ),
       _Phase.thinking => (_t('思考中', 'Thinking'), AppTheme.bright),
@@ -2092,7 +2308,10 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                 tooltip: _typing ? _t('收起键盘', 'Hide keyboard') : _t('打字输入', 'Type instead'),
                 icon: _typing ? Icons.keyboard_hide_rounded : Icons.keyboard_rounded,
                 active: _typing,
-                onTap: () => setState(() => _typing = !_typing),
+                onTap: () => setState(() {
+                  _typing = !_typing;
+                  if (_typing) _cancelNoSpeechCountdown();
+                }),
               ),
               SizedBox(width: layout.compactHeight ? 20 : 30),
               _buildMicButton(layout),
@@ -2137,11 +2356,22 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
             Text(
               switch (_phase) {
                 _Phase.listening =>
-                  _partial.trim().isEmpty &&
+                  // 「声音有点小」只在电平真波动过（有人出声尝试）
+                  // 但峰值太低时提示；没人说话电平是平的，只显示
+                  // 倒计时，不误报。倒计时中附带剩余秒数。
+                  _heardFluctuation &&
+                          _partial.trim().isEmpty &&
                           _listenStartedAt != null &&
-                          DateTime.now().difference(_listenStartedAt!).inSeconds >= 4 &&
+                          DateTime.now().difference(_listenStartedAt!).inSeconds >= 2 &&
                           _maxSoundLevel < 2.5
-                      ? _t('声音有点小，靠近麦克风再说', 'Too quiet — move closer to the mic')
+                      ? _noSpeechCounting
+                            ? _t(
+                                '声音有点小，靠近麦克风再说 · $_noSpeechRemaining 秒后回到悬浮',
+                                'Too quiet — move closer to the mic · back in ${_noSpeechRemaining}s',
+                              )
+                            : _t('声音有点小，靠近麦克风再说', 'Too quiet — move closer to the mic')
+                      : _noSpeechCounting
+                      ? _t('$_noSpeechRemaining 秒内没说话，自动回到悬浮', 'No speech in ${_noSpeechRemaining}s — back to the floating button')
                       : _t('说完自动发送 · 识别错了点重说', 'Auto-sends when you finish · tap replay if misheard'),
                 _Phase.thinking => _t('点打断按钮可以打断', 'Tap the interrupt button to interrupt'),
                 _Phase.speaking => _t('点打断按钮可以打断', 'Tap the interrupt button to interrupt'),
@@ -2307,7 +2537,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints.tightFor(width: 40, height: 40),
                     tooltip: _t('关闭', 'Close'),
-                    onPressed: () => AiAssistantOverlay.instance.minimize(),
+                    onPressed: () => AiAssistantOverlay.instance.closeConversation(),
                     icon: const Icon(Icons.close_rounded, color: Colors.white),
                   ),
                 ),

@@ -12,7 +12,10 @@ class TVChannelDrawerPage extends StatefulWidget {
   final PlayChannelListModel? channelListModel;
   final Function(Channel? newChannel)? onTapChannel;
 
-  const TVChannelDrawerPage({super.key, this.channelListModel, this.onTapChannel});
+  /// 抽屉每次打开递增，面板据此定位正在播放的分组/频道。
+  final int revealEpoch;
+
+  const TVChannelDrawerPage({super.key, this.channelListModel, this.onTapChannel, this.revealEpoch = 0});
 
   @override
   State<TVChannelDrawerPage> createState() => _TVChannelDrawerPageState();
@@ -44,6 +47,7 @@ class _TVChannelDrawerPageState extends State<TVChannelDrawerPage> {
             onTapChannel: widget.onTapChannel,
             autofocusPlaying: true,
             glassStyle: true,
+            revealEpoch: widget.revealEpoch,
             onEpgVisibilityChanged: (visible) {
               if (visible != _showEpg && mounted) {
                 setState(() => _showEpg = visible);

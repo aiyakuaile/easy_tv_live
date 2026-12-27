@@ -258,6 +258,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodAutoNextCancelled": MessageLookupByLibrary.simpleMessage("已取消自动连播"),
     "vodBack": MessageLookupByLibrary.simpleMessage("返回"),
     "vodErrorLoginRequired": MessageLookupByLibrary.simpleMessage("该源需要登录或暂无访问权限"),
+    "vodErrorForbidden": MessageLookupByLibrary.simpleMessage("源站拒绝访问（防盗链或地区限制），可换线路或换源重试"),
     "vodErrorRateLimited": MessageLookupByLibrary.simpleMessage("请求过于频繁，请稍后再试"),
     "vodErrorParseFailed": MessageLookupByLibrary.simpleMessage("内容解析失败，该源可能已失效"),
     "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("暂不支持此内容或格式，请切换线路或源重试"),

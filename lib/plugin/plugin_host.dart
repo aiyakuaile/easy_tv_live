@@ -11,6 +11,12 @@ import 'package:flutter_qjs_next/flutter_qjs.dart';
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:intl/intl.dart';
+import 'package:pointycastle/api.dart' show Digest, PublicKeyParameter;
+import 'package:pointycastle/asymmetric/api.dart' show RSAPublicKey;
+import 'package:pointycastle/asymmetric/pkcs1.dart' show PKCS1Encoding;
+import 'package:pointycastle/asymmetric/rsa.dart' show RSAEngine;
+import 'package:pointycastle/digests/sha1.dart' show SHA1Digest;
+import 'package:pointycastle/digests/sha256.dart' show SHA256Digest;
 import 'package:sp_util/sp_util.dart';
 
 import '../generated/l10n.dart';
@@ -18,6 +24,77 @@ import '../util/app_version.dart';
 import '../util/http_error.dart';
 import '../util/log_util.dart';
 import 'plugin_models.dart';
+import 'plugin_text_codec.dart';
+import 'plugin_webview_page.dart';
+
+/// 宿主实际支持的可选能力：注入 hg.env.features，插件 meta.requires
+/// 也按同一份清单判定（另含基础方法名与别名，见 [_unsupportedRequires]）。
+/// 只写真正实现的。webview 按平台动态判断：webview_flutter 只支持
+/// Android/iOS/macOS，Windows/Linux 不报（插件应自行降级/提示）。
+List<String> get hgHostFeatures => <String>[
+  if (pluginWebViewSupported) 'webview',
+  'charset.legacy',
+  'crypto.rsaEncrypt',
+  'codec.decodeText',
+  'auth.form',
+  'settings.form',
+];
+
+/// requires 里可接受的基础宿主方法（默认就有，不进 env.features）。
+const _hgBasicFeatures = <String>{
+  'http.fetch',
+  'storage',
+  'storage.get',
+  'storage.set',
+  'storage.delete',
+  'storage.keys',
+  'storage.clear',
+  'cookies',
+  'cookies.get',
+  'cookies.set',
+  'cookies.clear',
+  'settings.get',
+  'settings.getall',
+  'endpoint',
+  'log',
+  'codec.base64encode',
+  'codec.base64decode',
+  'codec.hexencode',
+  'codec.hexdecode',
+  'codec.utf8encode',
+  'codec.utf8decode',
+  'crypto.digest',
+  'crypto.hmac',
+  'crypto.aesencrypt',
+  'crypto.aesdecrypt',
+  'crypto.randombytes',
+  'crypto.randomuuid',
+  'html.parse',
+};
+
+/// requires 写法别名 → 规范名（插件可能写 rsaEncrypt / authForm 等短名）。
+const _hgFeatureAliases = <String, String>{
+  'rsaencrypt': 'crypto.rsaencrypt',
+  'decodetext': 'codec.decodetext',
+  'authform': 'auth.form',
+  'settingsform': 'settings.form',
+  'webview.open': 'webview',
+  'charsetlegacy': 'charset.legacy',
+  'legacycharset': 'charset.legacy',
+};
+
+/// meta.requires 中宿主不支持的项（原样返回插件写法，便于报错展示）。
+List<String> _unsupportedRequires(List<String> requires) {
+  final supported = <String>{...hgHostFeatures.map((e) => e.toLowerCase()), ..._hgBasicFeatures};
+  final unsupported = <String>[];
+  for (final raw in requires) {
+    var name = raw.trim().toLowerCase();
+    if (name.startsWith('hg.')) name = name.substring(3);
+    name = _hgFeatureAliases[name] ?? name;
+    if (name.isNotEmpty && !supported.contains(name)) unsupported.add(raw.trim());
+  }
+  return unsupported;
+}
 
 /// 插件调用失败（插件抛错、超时、宿主错误统一成这个）。
 class PluginCallException implements Exception {
@@ -92,6 +169,11 @@ class PluginRuntime {
       }
       if (meta.protocol > 1) {
         throw PluginCallException('UNSUPPORTED', S.current.pluginProtocolTooNew);
+      }
+      final unsupported = _unsupportedRequires(meta.requires);
+      if (unsupported.isNotEmpty) {
+        LogUtil.v('插件[${meta.id}] 需要宿主不支持的能力: ${unsupported.join(', ')}');
+        throw PluginCallException('UNSUPPORTED', '该源需要当前版本不支持的能力（${unsupported.join('、')}），请更新应用后再试');
       }
       return meta;
     } finally {
@@ -317,12 +399,12 @@ ${_transformModule(source)}
 
   static String _hostShim(PluginMeta meta, Map<String, dynamic> settings) {
     final env = {
-      'protocol': '1.0.0',
+      'protocol': '1.0.0-dev',
       'app': {'name': S.current.appName, 'version': AppVersion.version.isEmpty ? '0.0.0' : AppVersion.version},
       'plugin': {'id': meta.id, 'version': meta.version},
       'platform': Platform.operatingSystem,
       'locale': (Intl.defaultLocale ?? 'zh_CN').replaceAll('_', '-'),
-      'features': <String>[],
+      'features': hgHostFeatures,
       'media': {
         'codecs': ['h264', 'hevc'],
         'formats': ['hls', 'progressive'],
@@ -490,6 +572,11 @@ ${_transformModule(source)}
     http: {
       fetch(request) { return asyncCall('http.fetch', [request || {}]); },
     },
+    webview: {
+      // 前台网页视图（登录等）：完成条件命中 resolve {finalUrl}，
+      // 用户关闭/超时/平台不支持抛 PluginError（CANCELLED/TIMEOUT/UNSUPPORTED）。
+      open(params) { return asyncCall('webview.open', [params || {}]); },
+    },
     storage: {
       get(key) { return asyncCall('storage.get', [key]); },
       set(key, value, options) { return asyncCall('storage.set', [key, value, options || null]); },
@@ -534,6 +621,7 @@ ${_transformModule(source)}
       hmac(algorithm, key, data) { return syncCall('crypto.hmac', [algorithm, key, data]); },
       aesEncrypt(params, data) { return syncCall('crypto.aesEncrypt', [params, data]); },
       aesDecrypt(params, data) { return syncCall('crypto.aesDecrypt', [params, data]); },
+      rsaEncrypt(params, data) { return syncCall('crypto.rsaEncrypt', [params, data]); },
       randomBytes(length) { return syncCall('crypto.randomBytes', [length]); },
       randomUUID() { return syncCall('crypto.randomUUID', []); },
     },
@@ -657,14 +745,18 @@ class _HostBridge {
         return _bytesOf(args[0]).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
       case 'codec.hexDecode':
         final hex = args[0].toString().replaceAll(RegExp(r'\s'), '');
+        // 严格校验：奇数长度、带 +/- 号或非 hex 字符一律拒绝，
+        // 不让 int.parse 把 '+f' 之类悄悄吃掉。
+        if (hex.length.isOdd || !RegExp(r'^[0-9a-fA-F]*$').hasMatch(hex)) {
+          throw PluginCallException('INVALID_ARGUMENT', 'hexDecode 参数不是合法的十六进制字符串');
+        }
         return Uint8List.fromList([for (var i = 0; i + 1 < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
       case 'codec.utf8Encode':
         return Uint8List.fromList(utf8.encode(args[0].toString()));
       case 'codec.utf8Decode':
         return utf8.decode(_bytesOf(args[0]), allowMalformed: true);
       case 'codec.decodeText':
-        // 第一期只支持 UTF-8，其余字符集按 UTF-8 容错解码
-        return utf8.decode(_bytesOf(args[0]), allowMalformed: true);
+        return decodePluginText(_bytesOf(args[0]), args.length > 1 ? args[1]?.toString() : null);
       case 'crypto.digest':
         return Uint8List.fromList(_hash(args[0].toString()).convert(_bytesOf(args[1])).bytes);
       case 'crypto.hmac':
@@ -674,6 +766,8 @@ class _HostBridge {
         return _aes(args[0], _bytesOf(args[1]), encrypt: true);
       case 'crypto.aesDecrypt':
         return _aes(args[0], _bytesOf(args[1]), encrypt: false);
+      case 'crypto.rsaEncrypt':
+        return _rsaEncrypt(args.isNotEmpty ? args[0] : null, args.length > 1 ? args[1] : null);
       case 'crypto.randomBytes':
         final length = (args[0] as num).toInt().clamp(0, 65536);
         final random = Random.secure();
@@ -726,6 +820,8 @@ class _HostBridge {
     switch (method) {
       case 'http.fetch':
         return _httpFetch((args[0] as Map).cast<String, dynamic>());
+      case 'webview.open':
+        return _webviewOpen((args[0] as Map).cast<String, dynamic>());
       case 'storage.get':
         return _storageGet(args[0].toString());
       case 'storage.set':
@@ -833,12 +929,16 @@ class _HostBridge {
         if (request['credentials'] != 'omit') {
           await _saveSetCookies(uri, setCookies);
         }
+        // charset：请求显式指定优先，省略取响应头 content-type 的
+        // charset，再回退 UTF-8（HPP http.fetch 规范）。
+        final charset = _requestCharset(request, responseHeaders);
         dynamic data;
         if (responseType == 'bytes') {
           data = bytes;
         } else if (responseType == 'json') {
+          final text = decodePluginText(bytes, charset);
           try {
-            data = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+            data = jsonDecode(text);
           } catch (_) {
             // 非 2xx（如 404 的 HTML 页）不是解析问题：把原文和状态码
             // 交回插件判断，不冒充 UPSTREAM_CHANGED 更不冒充网络错误。
@@ -846,10 +946,10 @@ class _HostBridge {
             if (status >= 200 && status < 300) {
               throw PluginCallException('UPSTREAM_CHANGED', S.current.responseNotValidJson);
             }
-            data = utf8.decode(bytes, allowMalformed: true);
+            data = text;
           }
         } else {
-          data = utf8.decode(bytes, allowMalformed: true);
+          data = decodePluginText(bytes, charset);
         }
         return {
           'status': response.statusCode ?? 0,
@@ -878,6 +978,61 @@ class _HostBridge {
     // 超时单独一类，只有连接失败才是网络错误。
     final classified = dioErrorClassification(lastError);
     throw PluginCallException(classified.code, classified.message);
+  }
+
+  /// http.fetch 的解码字符集：request.charset 优先，其次响应头
+  /// content-type 的 charset 参数，都没有返回 null（回退 UTF-8）。
+  String? _requestCharset(Map<String, dynamic> request, Map<String, String> responseHeaders) {
+    final declared = request['charset']?.toString().trim() ?? '';
+    if (declared.isNotEmpty) return declared;
+    final contentType = responseHeaders['content-type'] ?? '';
+    final match = RegExp(r'charset\s*=\s*"?([^";\s]+)', caseSensitive: false).firstMatch(contentType);
+    return match?.group(1);
+  }
+
+  // ---- webview（前台网页视图，登录等） ----
+
+  /// hg.webview.open({url, title?, doneWhen:{urlPrefix?, cookieNames?},
+  /// timeoutSec?})：完成时把页面 document.cookie 存入本插件普通
+  /// cookie 罐（domain=finalUrl host），返回 {finalUrl}。
+  Future<Map<String, dynamic>> _webviewOpen(Map<String, dynamic> params) async {
+    final url = params['url']?.toString() ?? '';
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || uri.host.isEmpty) {
+      throw PluginCallException('INVALID_ARGUMENT', S.current.invalidRequestUrl);
+    }
+    final doneWhen = params['doneWhen'] is Map ? (params['doneWhen'] as Map).cast<String, dynamic>() : const <String, dynamic>{};
+    final cookieNames = ((doneWhen['cookieNames'] as List?) ?? const [])
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    // timeoutSec 默认 300、上限 600（HPP 规范），下限防误传 0 立即超时。
+    final timeoutSec = ((params['timeoutSec'] as num?)?.toInt() ?? 300).clamp(10, 600);
+    final PluginWebViewResult result;
+    try {
+      result = await openPluginWebView(
+        url: url,
+        title: params['title']?.toString(),
+        urlPrefix: doneWhen['urlPrefix']?.toString(),
+        cookieNames: cookieNames,
+        timeoutSec: timeoutSec,
+      );
+    } on PluginWebViewException catch (e) {
+      throw PluginCallException(e.code, e.message);
+    }
+    final finalUri = Uri.tryParse(result.finalUrl);
+    if (finalUri != null && finalUri.host.isNotEmpty && result.cookieHeader.isNotEmpty) {
+      for (final part in result.cookieHeader.split(';')) {
+        final eq = part.indexOf('=');
+        if (eq <= 0) continue;
+        await _cookiesSet({
+          'url': result.finalUrl,
+          'cookie': {'name': part.substring(0, eq).trim(), 'value': part.substring(eq + 1).trim(), 'domain': finalUri.host, 'path': '/'},
+        });
+      }
+    }
+    LogUtil.v('插件[${meta.id}] webview 完成: host=${finalUri?.host}');
+    return {'finalUrl': result.finalUrl};
   }
 
   // ---- storage（按插件 id 隔离，sp_util 持久化） ----
@@ -1045,6 +1200,192 @@ class _HostBridge {
     }
   }
 
+  /// hg.crypto.rsaEncrypt(params, data)：同步 RSA 公钥加密，返回密文字节。
+  /// params 兼容 {publicKey, padding} 对象与直接传公钥字符串/字节两种形态，
+  /// data 兼容 Uint8Array 与字符串（按 UTF-8）。padding 支持 pkcs1（默认）、
+  /// oaep-sha1、oaep-sha256（oaep 可另带 hash 字段指定）。
+  Uint8List _rsaEncrypt(dynamic params, dynamic data) {
+    var rawParams = params;
+    var rawData = data;
+    // 参数顺序写反的兼容：首参是字节、次参是参数对象时交换。
+    if ((rawParams is Uint8List || rawParams is List) && rawData is Map) {
+      final swap = rawParams;
+      rawParams = rawData;
+      rawData = swap;
+    }
+    dynamic publicKeyValue;
+    var padding = 'pkcs1';
+    String? hashName;
+    if (rawParams is Map) {
+      final map = rawParams.cast<String, dynamic>();
+      publicKeyValue = map['publicKey'] ?? map['public_key'] ?? map['key'] ?? map['pem'];
+      padding = (map['padding'] ?? map['pad'] ?? map['scheme'] ?? 'pkcs1').toString();
+      hashName = (map['hash'] ?? map['oaepHash'])?.toString();
+      rawData ??= map['data'];
+    } else {
+      publicKeyValue = rawParams;
+    }
+    if (publicKeyValue == null) {
+      throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 缺少 publicKey 参数');
+    }
+    final key = _parseRsaPublicKey(publicKeyValue);
+    final plain = _bytesOf(rawData);
+    final normalized = padding.toLowerCase().replaceAll(RegExp(r'[\s_]'), '-');
+    try {
+      if (normalized == 'pkcs1' || normalized == 'pkcs1-v1.5' || normalized == 'pkcs1v15' || normalized == 'rsaes-pkcs1-v1-5') {
+        final cipher = PKCS1Encoding(RSAEngine())..init(true, PublicKeyParameter<RSAPublicKey>(key));
+        if (plain.length > cipher.inputBlockSize) {
+          throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 待加密数据过长（上限 ${cipher.inputBlockSize} 字节）');
+        }
+        return cipher.process(plain);
+      }
+      if (normalized == 'oaep' || normalized == 'oaep-sha1' || normalized == 'oaep-sha256' || normalized == 'rsa-oaep') {
+        final useSha256 = normalized.endsWith('sha256') || (hashName?.toLowerCase().replaceAll('-', '') == 'sha256');
+        return _rsaOaepEncrypt(key, plain, useSha256 ? SHA256Digest() : SHA1Digest());
+      }
+    } on PluginCallException {
+      rethrow;
+    } catch (e) {
+      LogUtil.v('插件 RSA 加密失败详情: $e');
+      throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 加密失败，请检查公钥与数据长度');
+    }
+    throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 不支持的 padding：$padding');
+  }
+
+  /// 标准 RSAES-OAEP（RFC 8017）加密。
+  /// 不直接用 pointycastle 的 OAEPEncoding：它是旧版 RFC 2437 v2.0 格式
+  /// （EM 无前导 0x00、DB 长一字节），与 openssl/服务端标准 OAEP 不互通。
+  /// 这里用 pointycastle 的 RSAEngine + SHA 摘要按现行标准拼 EM。
+  Uint8List _rsaOaepEncrypt(RSAPublicKey key, Uint8List plain, Digest digest) {
+    final modulus = key.modulus!;
+    final k = (modulus.bitLength + 7) ~/ 8;
+    final hLen = digest.digestSize;
+    if (plain.length > k - 2 * hLen - 2) {
+      throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 待加密数据过长（上限 ${k - 2 * hLen - 2} 字节）');
+    }
+    final lHash = digest.process(Uint8List(0));
+    final db = Uint8List(k - hLen - 1);
+    db.setRange(0, hLen, lHash);
+    db[db.length - plain.length - 1] = 0x01;
+    db.setRange(db.length - plain.length, db.length, plain);
+    final random = Random.secure();
+    final seed = Uint8List.fromList(List.generate(hLen, (_) => random.nextInt(256)));
+    final dbMask = _mgf1(seed, db.length, digest);
+    final maskedDb = Uint8List.fromList([for (var i = 0; i < db.length; i++) db[i] ^ dbMask[i]]);
+    final seedMask = _mgf1(maskedDb, hLen, digest);
+    final maskedSeed = Uint8List.fromList([for (var i = 0; i < hLen; i++) seed[i] ^ seedMask[i]]);
+    // EM = 0x00 || maskedSeed || maskedDB；前导 0 不改变整数值，
+    // 喂给 RSAEngine 时从 offset 1 起送 k-1 字节。
+    final em = Uint8List(k)
+      ..setRange(1, 1 + hLen, maskedSeed)
+      ..setRange(1 + hLen, k, maskedDb);
+    final engine = RSAEngine()..init(true, PublicKeyParameter<RSAPublicKey>(key));
+    final out = Uint8List(engine.outputBlockSize);
+    final length = engine.processBlock(em, 1, k - 1, out, 0);
+    return out.sublist(0, length);
+  }
+
+  /// MGF1 掩码生成（计数器 4 字节大端，与 OAEP 的 hash 相同）。
+  Uint8List _mgf1(Uint8List seed, int length, Digest digest) {
+    final out = Uint8List(length);
+    final counter = Uint8List(4);
+    var offset = 0;
+    for (var i = 0; offset < length; i++) {
+      counter[0] = (i >> 24) & 0xff;
+      counter[1] = (i >> 16) & 0xff;
+      counter[2] = (i >> 8) & 0xff;
+      counter[3] = i & 0xff;
+      digest.reset();
+      digest.update(seed, 0, seed.length);
+      digest.update(counter, 0, counter.length);
+      final block = Uint8List(digest.digestSize);
+      digest.doFinal(block, 0);
+      final take = min(block.length, length - offset);
+      out.setRange(offset, offset + take, block);
+      offset += take;
+    }
+    return out;
+  }
+
+  /// 解析 RSA 公钥：PEM / base64 DER / 原始 DER 字节，
+  /// 结构兼容 SubjectPublicKeyInfo 与 PKCS#1 RSAPublicKey 裸格式。
+  RSAPublicKey _parseRsaPublicKey(dynamic value) {
+    final Uint8List der;
+    if (value is Uint8List) {
+      der = value;
+    } else if (value is List) {
+      der = _bytesOf(value);
+    } else {
+      var text = value.toString().trim();
+      // PEM：去掉头尾行后剩下的就是 base64 DER。
+      text = text.replaceAll(RegExp(r'-----BEGIN [^-]+-----'), '').replaceAll(RegExp(r'-----END [^-]+-----'), '');
+      text = text.replaceAll(RegExp(r'\s'), '').replaceAll('-', '+').replaceAll('_', '/');
+      if (text.isEmpty) {
+        throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 公钥为空');
+      }
+      try {
+        der = base64Decode(_padBase64(text));
+      } catch (_) {
+        throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 公钥不是合法的 PEM/base64');
+      }
+    }
+    try {
+      final outer = _readDer(der, 0);
+      if (outer.tag != 0x30) throw const FormatException('not a sequence');
+      final children = _derChildren(outer.content);
+      if (children.isEmpty) throw const FormatException('empty sequence');
+      final List<_DerNode> keyParts;
+      if (children.first.tag == 0x30) {
+        // SubjectPublicKeyInfo: SEQUENCE { SEQUENCE { OID, NULL? }, BIT STRING }
+        final algorithm = _derChildren(children.first.content);
+        if (algorithm.isEmpty || algorithm.first.tag != 0x06 || !_isRsaEncryptionOid(algorithm.first.content)) {
+          throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 仅支持 RSA 公钥');
+        }
+        if (children.length < 2 || children[1].tag != 0x03 || children[1].content.isEmpty || children[1].content.first != 0) {
+          throw const FormatException('bad bit string');
+        }
+        final inner = _readDer(children[1].content, 1);
+        if (inner.tag != 0x30) throw const FormatException('bad inner sequence');
+        keyParts = _derChildren(inner.content);
+      } else {
+        // PKCS#1 RSAPublicKey: SEQUENCE { INTEGER n, INTEGER e }
+        keyParts = children;
+      }
+      if (keyParts.length < 2 || keyParts[0].tag != 0x02 || keyParts[1].tag != 0x02) {
+        throw const FormatException('bad key integers');
+      }
+      final modulus = _derInteger(keyParts[0].content);
+      final exponent = _derInteger(keyParts[1].content);
+      if (modulus.bitLength < 512 || exponent < BigInt.from(3) || exponent.isEven) {
+        throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 公钥参数不合法');
+      }
+      return RSAPublicKey(modulus, exponent);
+    } on PluginCallException {
+      rethrow;
+    } catch (e) {
+      LogUtil.v('插件 RSA 公钥解析失败详情: $e');
+      throw PluginCallException('INVALID_ARGUMENT', 'rsaEncrypt 公钥解析失败');
+    }
+  }
+
+  /// rsaEncryption OID 1.2.840.113549.1.1.1 的 DER 内容字节。
+  bool _isRsaEncryptionOid(Uint8List content) {
+    const oid = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
+    if (content.length != oid.length) return false;
+    for (var i = 0; i < oid.length; i++) {
+      if (content[i] != oid[i]) return false;
+    }
+    return true;
+  }
+
+  BigInt _derInteger(Uint8List content) {
+    var value = BigInt.zero;
+    for (final byte in content) {
+      value = (value << 8) | BigInt.from(byte);
+    }
+    return value;
+  }
+
   Uint8List _bytesOf(dynamic value) {
     if (value is Uint8List) return value;
     if (value is List) return Uint8List.fromList(value.map((e) => (e as num).toInt() & 0xff).toList());
@@ -1056,4 +1397,50 @@ class _HostBridge {
     if (remainder == 0) return text;
     return text + '=' * (4 - remainder);
   }
+}
+
+/// 一个 DER 节点：tag + 内容字节（不含 tag/长度头）。
+class _DerNode {
+  final int tag;
+  final Uint8List content;
+  final int totalLength;
+  const _DerNode(this.tag, this.content, this.totalLength);
+}
+
+/// 从 [offset] 读一个 DER TLV（只支持单字节 tag 与短/长长度形式，
+/// 公钥结构用不到更多）。格式不对抛 [FormatException]。
+_DerNode _readDer(Uint8List bytes, int offset) {
+  if (offset + 2 > bytes.length) throw const FormatException('truncated der');
+  final tag = bytes[offset];
+  if ((tag & 0x1F) == 0x1F) throw const FormatException('multi-byte tag');
+  var cursor = offset + 1;
+  final firstLength = bytes[cursor++];
+  final int length;
+  if (firstLength < 0x80) {
+    length = firstLength;
+  } else {
+    final lengthBytes = firstLength & 0x7F;
+    if (lengthBytes == 0 || lengthBytes > 4 || cursor + lengthBytes > bytes.length) {
+      throw const FormatException('bad der length');
+    }
+    var value = 0;
+    for (var i = 0; i < lengthBytes; i++) {
+      value = (value << 8) | bytes[cursor++];
+    }
+    length = value;
+  }
+  if (cursor + length > bytes.length) throw const FormatException('truncated der content');
+  return _DerNode(tag, Uint8List.sublistView(bytes, cursor, cursor + length), cursor + length - offset);
+}
+
+/// 把 SEQUENCE 内容拆成子节点列表。
+List<_DerNode> _derChildren(Uint8List content) {
+  final children = <_DerNode>[];
+  var offset = 0;
+  while (offset < content.length) {
+    final node = _readDer(content, offset);
+    children.add(node);
+    offset += node.totalLength;
+  }
+  return children;
 }

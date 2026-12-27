@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:easy_tv_live/router_keys.dart';
@@ -60,14 +61,14 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
             onPressed: () async {
               // if (!EnvUtil.isMobile) {
               // }
-              widget.controller?.pause();
+              unawaited(widget.controller?.pause().catchError((_) {}) ?? Future<void>.value());
               await Navigator.of(context).pushNamed(RouterKeys.setting);
               // 扫一扫/添加订阅已迁移到设置页，返回时检查订阅是否变化
               final isChange = await M3uUtil.isChangeChannelLink();
               if (isChange) {
                 widget.onChangeSubSource.call();
               } else {
-                widget.controller?.play();
+                unawaited(widget.controller?.play().catchError((_) {}) ?? Future<void>.value());
               }
               // if (!EnvUtil.isMobile) {
               // }
@@ -101,7 +102,7 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
                 ? EmptyPage(
                     onRefresh: widget.onChangeSubSource,
                     onOpenSubscriptionManagement: () async {
-                      widget.controller?.pause();
+                      unawaited(widget.controller?.pause().catchError((_) {}) ?? Future<void>.value());
                       await M3uUtil.openAddSource(context, openSubscriptionManagement: true);
                       if (!mounted) return;
                       // 返回时检查订阅是否变化，变了才重拉，没变恢复播放。
@@ -109,7 +110,7 @@ class _MobileVideoWidgetState extends State<MobileVideoWidget> {
                       if (isChange) {
                         widget.onChangeSubSource.call();
                       } else {
-                        widget.controller?.play();
+                        unawaited(widget.controller?.play().catchError((_) {}) ?? Future<void>.value());
                       }
                     },
                   )

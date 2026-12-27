@@ -14,7 +14,16 @@ class ChannelDrawerPage extends StatefulWidget {
   final bool isLandscape;
   final Function(Channel? newChannel)? onTapChannel;
 
-  const ChannelDrawerPage({super.key, required this.channelListModel, required this.onTapChannel, this.isLandscape = true});
+  /// 横屏抽屉每次打开递增，面板据此定位正在播放的分组/频道。
+  final int revealEpoch;
+
+  const ChannelDrawerPage({
+    super.key,
+    required this.channelListModel,
+    required this.onTapChannel,
+    this.isLandscape = true,
+    this.revealEpoch = 0,
+  });
 
   @override
   State<ChannelDrawerPage> createState() => _ChannelDrawerPageState();
@@ -61,6 +70,7 @@ class _ChannelDrawerPageState extends State<ChannelDrawerPage> {
             onTapChannel: widget.onTapChannel,
             autofocusPlaying: EnvUtil.isTV(),
             glassStyle: true,
+            revealEpoch: widget.revealEpoch,
             onEpgVisibilityChanged: (visible) {
               if (visible != _showEpg && mounted) {
                 setState(() => _showEpg = visible);

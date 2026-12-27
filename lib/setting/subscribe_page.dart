@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_tv_live/util/app_theme.dart';
@@ -11,6 +12,7 @@ import 'package:easy_tv_live/util/subscription_add_util.dart';
 import 'package:easy_tv_live/setting/phone_assist_button.dart';
 import 'package:easy_tv_live/setting/phone_assist_page.dart';
 import 'package:easy_tv_live/setting/phone_assist_service.dart';
+import 'package:easy_tv_live/plugin/plugin_form_page.dart';
 import 'package:easy_tv_live/plugin/plugin_host.dart';
 import 'package:easy_tv_live/plugin/plugin_models.dart';
 import 'package:easy_tv_live/plugin/plugin_store.dart';
@@ -72,6 +74,13 @@ class _SubScribePageState extends State<SubScribePage> {
 
   /// 首次加载完成标记：未完成时列表为空不算无订阅，避免空状态闪现。
   bool _loaded = false;
+
+  /// 插件设置/登录入口预判结果（源 id|地址|版本 -> 有设置/有登录或操作）。
+  /// 打开源设置弹窗时异步逐源读 meta 预判，不在列表 build 里同步读；
+  /// 结果回来递增版本信号，弹窗列表随之补上入口按钮。
+  final Map<String, ({bool settings, bool auth})> _pluginFormEntries = {};
+  final Set<String> _pluginFormProbed = {};
+  final ValueNotifier<int> _pluginFormEntriesVersion = ValueNotifier(0);
 
   @override
   void initState() {
@@ -203,6 +212,7 @@ class _SubScribePageState extends State<SubScribePage> {
     if (_remoteIP != null) HttpUtil().postRequest('http://$_remoteIP:$_port/exit', data: {'ip': _ip}, isShowLoading: false);
     _appLifecycleListener?.dispose();
     _scrollController.dispose();
+    _pluginFormEntriesVersion.dispose();
     super.dispose();
   }
 
@@ -646,62 +656,140 @@ class _SubScribePageState extends State<SubScribePage> {
 
   /// 源设置开关行：自定义行高/间距，不用 SwitchListTile
   /// （其行高在弹窗里会与下一行叠在一起、开关被裁）。
+  /// 带插件设置/登录入口时整行不再是一个焦点（外层焦点会排除
+  /// 内层按钮焦点，遥控够不着按钮）：入口按钮与开关各自成焦点，
+  /// 点行面仍切换开关。
   Widget _sourceSwitchRow({
     required String title,
     String? subtitle,
     IconData? icon,
     required bool value,
     required ValueChanged<bool> onChanged,
+    String? pluginFormLabel,
+    IconData pluginFormIcon = Icons.tune,
+    VoidCallback? onPluginForm,
   }) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
-      child: TvFocusEffect(
-        focusRadius: 14,
-        focusScale: false,
-        highlight: _sourceRowHighlight,
-        onSelect: () => onChanged(!value),
-        child: Material(
-          color: Colors.white.withValues(alpha: 0.04),
-          borderRadius: BorderRadius.circular(14),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => onChanged(!value),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 64),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                children: [
-                  if (icon != null) ...[Icon(icon, size: 24), const SizedBox(width: 14)],
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 3),
-                          Text(subtitle, style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.6))),
-                        ],
-                      ],
+    final titleColumn = Expanded(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
+            Text(subtitle, style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.6))),
+          ],
+        ],
+      ),
+    );
+    final switchWidget = Switch(
+      activeTrackColor: AppTheme.bright,
+      activeThumbColor: Colors.white,
+      inactiveTrackColor: Colors.white24,
+      inactiveThumbColor: Colors.white70,
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      value: value,
+      onChanged: onChanged,
+    );
+    Widget rowContent({required bool withPluginForm}) {
+      return Material(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => onChanged(!value),
+          hoverColor: AppTheme.accent.withValues(alpha: 0.08),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 64),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                if (icon != null) ...[Icon(icon, size: 24), const SizedBox(width: 14)],
+                titleColumn,
+                if (withPluginForm) ...[
+                  const SizedBox(width: 8),
+                  TvFocusEffect(
+                    focusRadius: 13,
+                    onSelect: onPluginForm,
+                    child: TextButton.icon(
+                      style: _buttonStyle(compact: true),
+                      onPressed: onPluginForm,
+                      icon: Icon(pluginFormIcon, size: 18),
+                      label: Text(pluginFormLabel ?? ''),
                     ),
                   ),
+                  const SizedBox(width: 4),
+                  TvFocusEffect(focusRadius: 999, onSelect: () => onChanged(!value), child: switchWidget),
+                ] else ...[
                   const SizedBox(width: 12),
-                  Switch(
-                    activeTrackColor: AppTheme.bright,
-                    activeThumbColor: Colors.white,
-                    inactiveTrackColor: Colors.white24,
-                    inactiveThumbColor: Colors.white70,
-                    trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-                    value: value,
-                    onChanged: onChanged,
-                  ),
+                  switchWidget,
                 ],
-              ),
+              ],
             ),
           ),
         ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
+      child: onPluginForm == null
+          ? TvFocusEffect(
+              focusRadius: 14,
+              focusScale: false,
+              highlight: _sourceRowHighlight,
+              onSelect: () => onChanged(!value),
+              child: rowContent(withPluginForm: false),
+            )
+          : rowContent(withPluginForm: true),
+    );
+  }
+
+  static String _pluginFormKey(PluginSourceInfo source) => '${source.id}|${source.url}|${source.version}';
+
+  /// 预判哪些源有插件设置/登录入口：设置看 meta.settings；
+  /// auth/ui 能力不在 meta 里声明（协议靠执行工厂枚举），为
+  /// 判断入口逐个加载全部插件运行时太重（工厂 + 线路探测），
+  /// 这里用源码里必需方法名的特征预判入口显隐，点开表单页后
+  /// 以运行时 capabilities 为准。只探已缓存到本地的插件文件，
+  /// 未缓存的源等 meta 补齐后下次打开再探，不额外发下载请求。
+  Future<void> _probePluginFormEntries(List<PluginSourceInfo> sources) async {
+    final pending = sources.where((s) => !s.isCms && s.localPath.isNotEmpty && !_pluginFormProbed.contains(_pluginFormKey(s))).toList();
+    for (var start = 0; start < pending.length; start += 4) {
+      var changed = false;
+      await Future.wait([
+        for (final source in pending.skip(start).take(4))
+          () async {
+            final key = _pluginFormKey(source);
+            _pluginFormProbed.add(key);
+            try {
+              final text = await PluginStore.loadPluginSource(source);
+              final meta = PluginRuntime.readMeta(text);
+              final hasSettings = meta.settings.isNotEmpty;
+              final hasAuth =
+                  (RegExp(r'\bgetMethods\b').hasMatch(text) && RegExp(r'\bgetProfile\b').hasMatch(text)) ||
+                  RegExp(r'\bgetActions\b').hasMatch(text);
+              if (hasSettings || hasAuth) {
+                _pluginFormEntries[key] = (settings: hasSettings, auth: hasAuth);
+                changed = true;
+              }
+            } catch (e) {
+              LogUtil.v('插件设置入口预判失败 ${source.id}: $e');
+            }
+          }(),
+      ]);
+      if (changed && mounted) _pluginFormEntriesVersion.value++;
+    }
+  }
+
+  /// 打开插件设置/登录表单页（入口文案硬编码中英，待补 l10n）。
+  Future<void> _openPluginForm(PluginSourceInfo source) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AdaptiveSubPage(child: PluginFormPage(info: source)),
       ),
     );
+    if (mounted) await _getData();
   }
 
   /// 源设置：逐个开启/关闭订阅里的源；含成人内容时顶部有本订阅独立成人开关。
@@ -719,6 +807,9 @@ class _SubScribePageState extends State<SubScribePage> {
     }
     if (!mounted) return;
     final fresh = PluginStore.loadSubscriptions().where((e) => e.url == subscription.url).firstOrNull ?? subscription;
+    // 插件设置/登录入口异步预判，弹窗先开、按钮随后补上，
+    // 不让读全部插件 meta 挡住弹窗打开。
+    unawaited(_probePluginFormEntries(fresh.sources));
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -752,33 +843,49 @@ class _SubScribePageState extends State<SubScribePage> {
                       },
                     ),
                   Flexible(
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: fresh.sources.length,
-                      itemBuilder: (context, index) {
-                        final source = fresh.sources[index];
-                        // 已确认的成人源标题前拼 🔞，不加文字标签；未确认源不拼。
-                        final isMature = source.mature && source.matureKnown;
-                        // 成人源去掉子标题描述；未确认源在开关关闭时仍保留提示，
-                        // 说明它为何暂时不显示。
-                        final hiddenUnconfirmed = !PluginStore.showMatureFor(fresh.url) && !source.matureKnown;
-                        return _sourceSwitchRow(
-                          title: isMature ? '🔞 ${source.name}' : source.name,
-                          // 解析器在源设置里可见可开关（关掉就不参与解析），
-                          // 但不作为影视源出现在首页源列表。
-                          subtitle: source.isResolver
-                              ? S.current.setResolverPlugin
-                              : hiddenUnconfirmed
-                              ? S.current.setAdultHiddenTip
-                              : null,
-                          value: PluginStore.isSourceEnabled(fresh.url, source.id),
-                          onChanged: (value) async {
-                            await PluginStore.setSourceEnabled(fresh.url, source.id, value);
-                            setSheetState(() {});
-                            setState(() {});
-                          },
-                        );
-                      },
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _pluginFormEntriesVersion,
+                      builder: (context, _, _) => ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: fresh.sources.length,
+                        itemBuilder: (context, index) {
+                          final source = fresh.sources[index];
+                          // 已确认的成人源标题前拼 🔞，不加文字标签；未确认源不拼。
+                          final isMature = source.mature && source.matureKnown;
+                          // 成人源去掉子标题描述；未确认源在开关关闭时仍保留提示，
+                          // 说明它为何暂时不显示。
+                          final hiddenUnconfirmed = !PluginStore.showMatureFor(fresh.url) && !source.matureKnown;
+                          // 插件声明了设置或有登录/操作能力才显示入口
+                          // （预判结果，见 _probePluginFormEntries）。
+                          final formEntry = _pluginFormEntries[_pluginFormKey(source)];
+                          final zh = Localizations.localeOf(context).languageCode == 'zh';
+                          return _sourceSwitchRow(
+                            title: isMature ? '🔞 ${source.name}' : source.name,
+                            // 解析器在源设置里可见可开关（关掉就不参与解析），
+                            // 但不作为影视源出现在首页源列表。
+                            subtitle: source.isResolver
+                                ? S.current.setResolverPlugin
+                                : hiddenUnconfirmed
+                                ? S.current.setAdultHiddenTip
+                                : null,
+                            value: PluginStore.isSourceEnabled(fresh.url, source.id),
+                            onChanged: (value) async {
+                              await PluginStore.setSourceEnabled(fresh.url, source.id, value);
+                              setSheetState(() {});
+                              setState(() {});
+                            },
+                            pluginFormLabel: formEntry == null
+                                ? null
+                                : formEntry.settings && formEntry.auth
+                                ? (zh ? '设置/登录' : 'Settings/Sign In')
+                                : formEntry.auth
+                                ? (zh ? '登录' : 'Sign In')
+                                : (zh ? '设置' : 'Settings'),
+                            pluginFormIcon: formEntry != null && formEntry.auth && !formEntry.settings ? Icons.login : Icons.tune,
+                            onPluginForm: formEntry == null ? null : () => _openPluginForm(source),
+                          );
+                        },
+                      ),
                     ),
                   ),
                   SizedBox(height: MediaQuery.of(context).padding.bottom + 12),

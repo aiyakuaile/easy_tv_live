@@ -1616,8 +1616,8 @@ abstract final class VodCoverPrecache {
 ///
 /// 只按错误类别输出本地化文案，绝不透传原始异常：插件内部错误码、
 /// 英文技术报错、URL、堆栈等只进日志，不上界面。分类顺序：
-/// 状态码（404/410 不存在 → 401/403 无权限 → 429 限流 → 5xx 服务异常）
-/// → 超时 → 登录 → 限流 → 解析 → 格式不支持 → 无可播放内容 →
+/// 状态码（404/410 不存在 → 401 需登录 → 403 拒绝访问 → 429 限流 → 5xx 服务异常）
+/// → 超时 → 登录 → 拒绝访问 → 限流 → 解析 → 格式不支持 → 无可播放内容 →
 /// 订阅无效 → 源不可用 → 服务异常 → 网络 → 内部断开 → 兜底。
 /// 状态码是服务端明确答复，必须先于解析/网络判定：
 /// 404 的 HTML 页既不是解析失败，更不是网络错误。
@@ -1628,14 +1628,17 @@ String vodFriendlyError(Object error) {
   bool hasStatus(String pattern) => RegExp('\\b(?:$pattern)\\b').hasMatch(lower);
 
   if (has(['NOT_FOUND']) || hasStatus('404|410')) return S.current.vodErrorResourceNotFound;
-  if (hasStatus('401|403')) return S.current.vodErrorLoginRequired;
+  if (hasStatus('401')) return S.current.vodErrorLoginRequired;
+  if (hasStatus('403')) return S.current.vodErrorForbidden;
   if (hasStatus('429')) return S.current.vodErrorRateLimited;
   if (hasStatus('5\\d\\d')) return S.current.vodErrorServer;
   // 超时先于网络：Dio 超时文案里也带 connection 字样。
   if (has(['TIMEOUT', 'timed out', 'timeout', '超时'])) return S.current.vodSourceTimeout;
-  if (has(['AUTH_REQUIRED', 'UNAUTHORIZED', 'FORBIDDEN', 'unauthorized', 'forbidden', '需要登录', '请先登录', '登录失效', '未登录'])) {
+  if (has(['AUTH_REQUIRED', 'UNAUTHORIZED', 'unauthorized', '需要登录', '请先登录', '登录失效', '未登录'])) {
     return S.current.vodErrorLoginRequired;
   }
+  // 403/FORBIDDEN 多为防盗链或地区限制，不是没登录，文案分开。
+  if (has(['FORBIDDEN', 'forbidden'])) return S.current.vodErrorForbidden;
   if (has(['RATE_LIMIT', 'too many requests', '请求过于频繁', '访问频繁'])) return S.current.vodErrorRateLimited;
   if (has(['RESOLVER_REQUIRED', 'RESOLVER_INVALID', '需要解析器'])) return S.current.vodErrorResolverNeeded;
   if (has([

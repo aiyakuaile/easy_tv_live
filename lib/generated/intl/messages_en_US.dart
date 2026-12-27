@@ -260,6 +260,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "vodAutoNextCancelled": MessageLookupByLibrary.simpleMessage("Auto-next off"),
     "vodBack": MessageLookupByLibrary.simpleMessage("Back"),
     "vodErrorLoginRequired": MessageLookupByLibrary.simpleMessage("Needs sign-in or blocked"),
+    "vodErrorForbidden": MessageLookupByLibrary.simpleMessage("Source blocked access (hotlink/region). Try another line/source."),
     "vodErrorRateLimited": MessageLookupByLibrary.simpleMessage("Too many requests. Wait a bit."),
     "vodErrorParseFailed": MessageLookupByLibrary.simpleMessage("Couldn't read this source."),
     "vodErrorUnsupported": MessageLookupByLibrary.simpleMessage("Not supported. Try another line/source."),

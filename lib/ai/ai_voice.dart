@@ -162,7 +162,7 @@ class AiVoice {
   StreamSubscription<AiAudioFrame>? _audioSub;
   int _sessionGen = 0;
   bool _sessionDoneFired = true;
-  Duration _pauseFor = const Duration(milliseconds: 3500);
+  Duration _pauseFor = const Duration(seconds: 8);
   Timer? _silenceTimer;
   DateTime _sessionStartedAt = DateTime.now();
   void Function(String text, bool isFinal)? _resultCb;
@@ -170,13 +170,47 @@ class AiVoice {
   void Function(AiVoiceFailure failure, String detail)? _onSessionError;
   void Function()? _onTranscribing;
 
+  /// VAD 判到开口：页面据此取消「没说话」倒计时。
+  void Function()? _speechStartCb;
+
+  /// 误触发清段继续听：页面据此重新开始「没说话」倒计时，
+  /// 与本层重置后的静默计时对齐。
+  void Function()? _listenResetCb;
+
   /// 开口前预滚（最近约 1.5 秒）：VAD 判开口后先把预滚
   /// 补送百炼，不丢句首；没开口不送流，不耗识别额度。
   final List<Float32List> _preRoll = [];
   int _preRollSamples = 0;
   DateTime? _lastSpeechAt;
-  DateTime? _lastAudibleAt;
   bool _speechSeen = false;
+
+  /// 最近约 1.2 秒帧电平窗口：判「有人说话」不能只信 VAD——
+  /// 门限放宽（0.35）后环境声被软件 AGC 抬高，VAD 会在没人
+  /// 说话、电平条纹丝不动时误判开口，取消没说话倒计时，
+  /// 转写为空再清段重倒计时，页面还误报「声音有点小」。
+  /// 真人声电平必然随音节起伏：峰谷差明显、峰值高出环境
+  /// 基线；持续底噪电平是平的，波动门直接挡下。
+  final List<({DateTime at, double db})> _levelWindow = [];
+
+  /// 电平波动是否像真人声：近 0.7 秒峰值够得着（≥-50dBFS，
+  /// 再低识别也听不清）、1.2 秒窗口峰谷差 ≥6dB、峰值高出
+  /// 环境基线（无基线时以窗口谷值代替）≥5dB。
+  bool get _levelFluctuating {
+    if (_levelWindow.length < 3) return false;
+    final now = _levelWindow.last.at;
+    var peak = -90.0;
+    var valley = 0.0;
+    for (final sample in _levelWindow) {
+      if (sample.db < valley) valley = sample.db;
+      if (now.difference(sample.at) <= const Duration(milliseconds: 700) && sample.db > peak) {
+        peak = sample.db;
+      }
+    }
+    if (peak < -50) return false;
+    final reference = vadGate.ambientBaselineDb ?? valley;
+    return peak - valley >= 6 && peak - reference >= 5;
+  }
+
   bool _transcribing = false;
   AiBailianAsrSession? _asr;
 
@@ -226,9 +260,11 @@ class AiVoice {
     void Function(AiVoiceFailure failure, String detail)? onError,
     void Function(double level)? onSoundLevel,
     void Function()? onTranscribing,
+    void Function()? onSpeechStart,
+    void Function()? onListenReset,
 
     /// 没开口多久判定本轮结束；开口后的断句由 VAD 静默判定。
-    Duration pauseFor = const Duration(milliseconds: 3500),
+    Duration pauseFor = const Duration(seconds: 8),
 
     /// 当前上下文短语（卡片片名/频道/正在播放等），保留入参
     /// 兼容页面调用；百炼热词需预建词表，暂不逐轮下发。
@@ -245,13 +281,15 @@ class AiVoice {
     _resultCb = onResult;
     _doneCb = onDone;
     _onTranscribing = onTranscribing;
+    _speechStartCb = onSpeechStart;
+    _listenResetCb = onListenReset;
     _pauseFor = pauseFor;
     _sessionDoneFired = false;
     _preRoll.clear();
     _preRollSamples = 0;
     _lastSpeechAt = null;
-    _lastAudibleAt = null;
     _speechSeen = false;
+    _levelWindow.clear();
     _transcribing = false;
     _transcribeGen++;
     _lastFrameAt = null;
@@ -338,13 +376,16 @@ class AiVoice {
     _lastFrameAt = DateTime.now();
     if (_transcribing) return;
     final now = DateTime.now();
-    final baseline = vadGate.ambientBaselineDb;
-    final audible = vadGate.speechActive || (baseline != null && frame.levelDb >= baseline + 6) || frame.levelDb >= -38;
+    _levelWindow.add((at: now, db: frame.levelDb));
+    _levelWindow.removeWhere((sample) => now.difference(sample.at) > const Duration(milliseconds: 1200));
     // VAD 起不来时电平兜底判开口（给它 1 秒启动时间，免得
-    // 启动瞬间把环境声当人声）；VAD 可用时只信 VAD，风扇不触发。
+    // 启动瞬间把环境声当人声）。两条路都必须过电平波动门：
+    // VAD 判人声但电平条纹丝不动（持续底噪被 AGC 抬高）
+    // 不是有人说话，不开口、不取消没说话倒计时。
     final speech =
-        vadGate.speechActive ||
-        (!vadGate.available && now.difference(_sessionStartedAt) > const Duration(seconds: 1) && frame.levelDb >= -38);
+        _levelFluctuating &&
+        (vadGate.speechActive ||
+            (!vadGate.available && now.difference(_sessionStartedAt) > const Duration(seconds: 1) && frame.levelDb >= -38));
     if (speech) {
       _lastSpeechAt = now;
       if (!_speechSeen) {
@@ -359,10 +400,10 @@ class AiVoice {
         }
         _preRoll.clear();
         _preRollSamples = 0;
+        _speechStartCb?.call();
         _resultCb?.call('', false);
       }
     }
-    if (audible) _lastAudibleAt = now;
     if (!_speechSeen) {
       _preRoll.add(frame.samples);
       _preRollSamples += frame.samples.length;
@@ -378,10 +419,13 @@ class AiVoice {
     } else {
       _asr?.addSamples(frame.samples);
     }
-    // 说完判定：真静默（无 VAD 人声、无可听活动）满 1.6s
-    // 才收尾，防句中停顿截断；录音上限 60s 强制收尾。
-    final lastActivity = [_lastSpeechAt, _lastAudibleAt].whereType<DateTime>().fold(_sessionStartedAt, (a, b) => a.isAfter(b) ? a : b);
-    if (now.difference(lastActivity) >= const Duration(milliseconds: 1600) ||
+    // 说完判定只看 VAD 人声：VAD 静默满 1750ms 收尾提交。
+    // 旧实现还要求无「可听活动」（电平高于基线+6 或 -38dB），
+    // 软件 AGC 把环境声/视频声抬高后电平长期达标，说完
+    // 很久都不提交。VAD 本身带 250ms 静默尾巴，合计约
+    // 2s；录音上限 60s 强制收尾。
+    final lastSpeech = _lastSpeechAt ?? _sessionStartedAt;
+    if (now.difference(lastSpeech) >= const Duration(milliseconds: 1750) ||
         now.difference(_sessionStartedAt) >= const Duration(seconds: 60)) {
       unawaited(_transcribeAndFinish(gen));
     }
@@ -475,8 +519,8 @@ class AiVoice {
     _preRoll.clear();
     _preRollSamples = 0;
     _lastSpeechAt = null;
-    _lastAudibleAt = null;
     _speechSeen = false;
+    _levelWindow.clear();
     _transcribing = false;
     _localChunks.clear();
     _lastPartialAt = null;
@@ -484,6 +528,7 @@ class AiVoice {
     vadGate.markSessionStart();
     if (!_useWhisper) _startAsrSession(_sessionGen, AiConfig.loadSync());
     _armSilenceTimer(_sessionGen);
+    _listenResetCb?.call();
   }
 
   /// 残留会话转新一轮主聆听：同一订阅不重启，但会话状态
@@ -496,7 +541,7 @@ class AiVoice {
   bool convertToMainListen() {
     if (_audioSub == null) return false;
     _transcribeGen++;
-    _pauseFor = const Duration(milliseconds: 3500);
+    _pauseFor = const Duration(seconds: 8);
     _resetSegment();
     LogUtil.v('AI 打断监听转主聆听（会话状态已重置）', tag: 'AiVoice');
     return true;
@@ -507,7 +552,7 @@ class AiVoice {
   /// 收尾，这里只兜没开口的会话，绝不截断正在说的话。
   void _armSilenceTimer(int gen) {
     _silenceTimer?.cancel();
-    _silenceTimer = Timer.periodic(const Duration(milliseconds: 300), (timer) {
+    _silenceTimer = Timer.periodic(const Duration(milliseconds: 150), (timer) {
       if (gen != _sessionGen || _audioSub == null) {
         timer.cancel();
         return;
@@ -524,6 +569,17 @@ class AiVoice {
       if (!_speechSeen && !_transcribing && DateTime.now().difference(_sessionStartedAt) >= _pauseFor) {
         timer.cancel();
         unawaited(_teardownSession(fireDone: true, gen: gen));
+        return;
+      }
+      // 说完兜底：帧流稀疏/停滞时 _onFrame 里的静默判定
+      // 不再被触发，靠计时器同样 1750ms 收尾提交，不干等。
+      final lastSpeech = _lastSpeechAt;
+      if (_speechSeen &&
+          !_transcribing &&
+          lastSpeech != null &&
+          DateTime.now().difference(lastSpeech) >= const Duration(milliseconds: 1750)) {
+        timer.cancel();
+        unawaited(_transcribeAndFinish(gen));
       }
     });
   }
@@ -561,6 +617,7 @@ class AiVoice {
     _preRollSamples = 0;
     _localChunks.clear();
     _speechSeen = false;
+    _levelWindow.clear();
     _transcribing = false;
     if (fireDone) _fireDone();
   }
@@ -803,57 +860,79 @@ class AiVoice {
       if (gen != _speakGen || !_speaking) return false;
       final done = Completer<void>();
       _edgePlayDone = done;
-      // 输出格式固定 48kbps，按字节数算的时长是准的；播放器
-      // 报的 duration 对无 Xing 头的 mp3 常为 0 或严重偏小。
+      // 输出格式固定 48kbps CBR，按字节数算的时长是精确值
+      // （实测与 ffprobe 时长一致，含约 0.55 秒尾部静音）；
+      // 播放器报的 duration 对无 Xing 头的 mp3 常偏小，
+      // isCompleted 随之误报。上一版用「墙钟满估算 80% 才认
+      // 完成」挡误报，误报的 isCompleted 一直挂着，80% 一到
+      // 立刻 dispose——听感就是每句念到八成突然断。完成判定
+      // 改为以估算全程为准，播放器信号只作旁证，绝不提前收尾。
       final estimated = Duration(milliseconds: (bytes.length * 8 / 48).round());
-      // 真正开播过才认完成：起播前 isPlaying=false、position=0，
-      // 不能被完成判定误触发把整段掐掉。
-      var started = false;
-      DateTime? startedAt;
-      void listener() {
-        final value = controller!.value;
-        if (!started && (value.isPlaying || value.position > const Duration(milliseconds: 200))) {
-          started = true;
-          startedAt = DateTime.now();
-        }
-        // video_player 内部 _updatePosition 把 position 钳到
-        // duration 并置 isCompleted=(position==duration)：duration
-        // 误报偏小（甚至 0）时刚开播就「完成」，旧判定立刻
-        // dispose 跳下一段，就是念一点就断。完成必须同时满足
-        // 实际播放墙钟已接近估算时长，误报的完成信号直接忽略，
-        // 真正播到文件尾时 completed 事件还会再来。
-        final playedLongEnough =
-            startedAt != null && DateTime.now().difference(startedAt!) >= Duration(milliseconds: (estimated.inMilliseconds * 0.8).round());
-        final finished =
-            started &&
-            playedLongEnough &&
-            (value.isCompleted ||
-                (value.duration > Duration.zero &&
-                    !value.isPlaying &&
-                    value.position >= value.duration - const Duration(milliseconds: 40)));
-        if ((finished || value.hasError) && !done.isCompleted) done.complete();
-      }
-
-      controller.addListener(listener);
       await controller.play();
       LogUtil.v('Edge TTS 播放 bytes=${bytes.length} estimated=$estimated reported=${controller.value.duration}', tag: 'AiVoice');
-      final reported = controller.value.duration;
-      final limit = (reported > estimated ? reported : estimated) + const Duration(seconds: 5);
-      await done.future.timeout(
-        limit,
-        onTimeout: () {
-          LogUtil.v(
-            'Edge TTS 播放超时兜底 bytes=${bytes.length} duration=${controller!.value.duration} position=${controller.value.position}',
-            tag: 'AiVoice',
-          );
-        },
-      );
-      controller.removeListener(listener);
-      // 完成判定在尾部 40ms 内触发，立刻 dispose 会掐掉最后
-      // 一个音节；没被打断时留一小段尾音再收尾。
-      if (gen == _speakGen && _speaking && !controller.value.hasError) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
+      final playCalledAt = DateTime.now();
+      DateTime? startedAt;
+      DateTime? stalledSince;
+      var resumeTries = 0;
+      var finishReason = 'interrupted';
+      while (gen == _speakGen && _speaking) {
+        final value = controller.value;
+        if (value.hasError) {
+          finishReason = 'error';
+          break;
+        }
+        final now = DateTime.now();
+        if (startedAt == null && (value.isPlaying || value.position > const Duration(milliseconds: 200))) {
+          startedAt = now;
+        }
+        if (startedAt == null) {
+          // 起播失败：3 秒还没真正开播，返回 false 回落系统。
+          if (now.difference(playCalledAt) > const Duration(seconds: 3)) {
+            finishReason = 'never-started';
+            break;
+          }
+        } else {
+          final wall = now.difference(startedAt);
+          // 位置走到估算尾部：真播完了（尾部静音也在估算内，
+          // 不会掐最后一个音节）。
+          if (value.position >= estimated - const Duration(milliseconds: 200)) {
+            finishReason = 'position-end';
+            break;
+          }
+          // 墙钟已走满全程且播放器已停/报完成：播完收尾。
+          if (wall >= estimated + const Duration(milliseconds: 600) && (value.isCompleted || !value.isPlaying)) {
+            finishReason = 'wall-end';
+            break;
+          }
+          // 硬上限：播放器状态卡死也别无限等。
+          if (wall >= estimated + const Duration(milliseconds: 2500)) {
+            finishReason = 'wall-cap';
+            break;
+          }
+          // 中途被暂停（音频焦点被抢等）：位置没到尾部却停了，
+          // 主动恢复播放，别把半句话当播完 dispose 掉。
+          if (!value.isPlaying && !value.isCompleted && value.position < estimated - const Duration(milliseconds: 500)) {
+            stalledSince ??= now;
+            if (now.difference(stalledSince) > const Duration(milliseconds: 700) && resumeTries < 3) {
+              resumeTries++;
+              stalledSince = null;
+              LogUtil.v('Edge TTS 中途暂停，恢复播放 try=$resumeTries position=${value.position}', tag: 'AiVoice');
+              unawaited(controller.play().catchError((_) {}));
+            }
+          } else {
+            stalledSince = null;
+          }
+        }
+        // 100ms 轮询；stopSpeak 完成 done 时立即醒来退出。
+        await Future.any([Future<void>.delayed(const Duration(milliseconds: 100)), done.future]);
       }
+      LogUtil.v(
+        'Edge TTS 播放结束 reason=$finishReason estimated=$estimated '
+        'position=${controller.value.position} duration=${controller.value.duration} '
+        'isPlaying=${controller.value.isPlaying} isCompleted=${controller.value.isCompleted}',
+        tag: 'AiVoice',
+      );
+      if (finishReason == 'never-started' || finishReason == 'error') return false;
       return !controller.value.hasError;
     } catch (e) {
       LogUtil.v('Edge TTS 播放失败: $e', tag: 'AiVoice');
@@ -861,15 +940,39 @@ class AiVoice {
     } finally {
       if (identical(_edgePlayer, controller)) _edgePlayer = null;
       _edgePlayDone = null;
-      if (controller != null) unawaited(controller.dispose().catchError((_) {}));
+      if (controller != null) {
+        // 先 await pause 取消 video_player 的 position 定时器再 dispose，
+        // 否则在途 getCurrentPosition 撞已释放通道抛 channel-error。
+        final retiring = controller;
+        unawaited(() async {
+          try {
+            await retiring.pause();
+          } catch (_) {}
+          try {
+            await retiring.dispose();
+          } catch (_) {}
+        }());
+      }
       if (file != null) unawaited(file.delete().catchError((_) => file!));
     }
   }
 
   Future<void> _speakOne(String segment, String lang, int gen) async {
+    // 看门狗：单段最多约 38 字，正常几秒念完。原生 TTS/
+    // 桌面进程偶发卡死不回调时，超时停掉整轮播报收尾，
+    // 不让页面一直停在「说话中」没人说话还占着状态。
+    final timeout = Duration(milliseconds: (6000 + segment.length * 450).clamp(8000, 25000));
     if (Platform.isAndroid || Platform.isIOS) {
       // 原生 speak 的 Future 在播完/被停时完成。
-      await _ttsChannel.invokeMethod('speak', {'text': segment, 'lang': lang, 'voice': selectedVoiceId});
+      try {
+        await _ttsChannel.invokeMethod('speak', {'text': segment, 'lang': lang, 'voice': selectedVoiceId}).timeout(timeout);
+      } on TimeoutException {
+        LogUtil.e('系统 TTS 播报超时，停掉本轮: $segment', tag: 'AiVoice');
+        try {
+          await _ttsChannel.invokeMethod('stop');
+        } catch (_) {}
+        throw TimeoutException('system tts timeout', timeout);
+      }
       return;
     }
     final process = await _startDesktopTts(segment, languageTag: lang);
@@ -878,8 +981,15 @@ class AiVoice {
       return;
     }
     _ttsProcess = process;
-    await process.exitCode;
-    if (identical(_ttsProcess, process)) _ttsProcess = null;
+    try {
+      await process.exitCode.timeout(timeout);
+    } on TimeoutException {
+      LogUtil.e('桌面 TTS 播报超时，停掉本轮: $segment', tag: 'AiVoice');
+      process.kill();
+      throw TimeoutException('desktop tts timeout', timeout);
+    } finally {
+      if (identical(_ttsProcess, process)) _ttsProcess = null;
+    }
   }
 
   Future<Process> _startDesktopTts(String text, {required String languageTag}) {

@@ -202,6 +202,21 @@ class PluginMeta {
   final Map<String, String> defaultHeaders;
   final List<Map<String, dynamic>> settings;
 
+  /// 插件声明必需的宿主能力（如 crypto.rsaEncrypt、codec.decodeText）。
+  /// 宿主不支持其中任一项时拒绝加载，见 plugin_host 的能力集判定。
+  final List<String> requires;
+
+  /// 插件声明会用到的宿主可选能力（HPP meta.features，如 webview、
+  /// charset.legacy）。仅提示宿主/界面参考，不做拦截：宿主没有的
+  /// 能力插件应自行降级（与非官方的 requires 拦截不同）。
+  final List<String> features;
+
+  /// 插件更新地址（新版插件文件或更新说明页），未声明为空。
+  final String updateUrl;
+
+  /// 插件声明会打开/跳转的链接域名（深链/外链白名单），未声明为空。
+  final List<String> linkDomains;
+
   /// 插件声明的调用超时（秒）：read 读类（首页/分类/搜索/详情/直播列表），
   /// playback 取流类（resolvePlayback/resolveLive/解析器）。0 表示未声明，
   /// 宿主用固定默认值。
@@ -220,6 +235,10 @@ class PluginMeta {
     this.allowInsecureHttp = false,
     this.defaultHeaders = const {},
     this.settings = const [],
+    this.requires = const [],
+    this.features = const [],
+    this.updateUrl = '',
+    this.linkDomains = const [],
     this.readTimeoutSec = 0,
     this.playbackTimeoutSec = 0,
   });
@@ -242,6 +261,10 @@ class PluginMeta {
     allowInsecureHttp: json['allowInsecureHttp'] == true,
     defaultHeaders: ((json['defaultHeaders'] as Map?) ?? const {}).map((k, v) => MapEntry(k.toString(), v.toString())),
     settings: ((json['settings'] as List?) ?? const []).whereType<Map>().map((e) => e.cast<String, dynamic>()).toList(),
+    requires: _exactStringList(json['requires']),
+    features: _exactStringList(json['features']),
+    updateUrl: (json['updateUrl'] ?? json['updateURL'] ?? '').toString(),
+    linkDomains: _exactStringList(json['linkDomains']),
     readTimeoutSec: _timeoutSec((json['timeouts'] as Map?)?['read']),
     playbackTimeoutSec: _timeoutSec((json['timeouts'] as Map?)?['playback']),
   );
@@ -445,6 +468,16 @@ class VodItem {
     if (subtitle.isNotEmpty) return subtitle;
     return [if (year > 0) '$year', typeLabel, statusLabel].where((e) => e.isNotEmpty).join(' · ');
   }
+}
+
+/// 字符串列表原样解析（不按 /、空格拆分，域名/能力名含点号不能拆）：
+/// 列表逐项转字符串，单字符串只按逗号拆。
+List<String> _exactStringList(dynamic value) {
+  if (value is List) return value.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+  if (value is String && value.isNotEmpty) {
+    return value.split(RegExp(r'[,，]')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  }
+  return const [];
 }
 
 List<String> _stringList(dynamic value) {
@@ -740,15 +773,56 @@ class VodStream {
   );
 }
 
+/// 一条外挂字幕轨。
+class VodSubtitle {
+  final String url;
+
+  /// 展示名（如「简体中文」），未给时界面可用 [language] 兜底。
+  final String label;
+
+  /// 语言代码（如 zh-CN、en），未声明为空。
+  final String language;
+
+  /// 字幕格式：srt / vtt / ass 等，未声明为空（按地址后缀猜）。
+  final String format;
+  const VodSubtitle({required this.url, this.label = '', this.language = '', this.format = ''});
+
+  factory VodSubtitle.fromJson(Map<String, dynamic> json) => VodSubtitle(
+    url: json['url']?.toString() ?? '',
+    label: (json['label'] ?? json['title'] ?? json['name'] ?? '').toString(),
+    language: (json['language'] ?? json['lang'] ?? '').toString(),
+    format: json['format']?.toString() ?? '',
+  );
+
+  /// 插件返回的字幕列表容错解析：字符串项视为纯地址，对象项按字段读，
+  /// 无地址的项丢弃。
+  static List<VodSubtitle> listFromValue(dynamic value) {
+    if (value is! List) return const [];
+    final out = <VodSubtitle>[];
+    for (final entry in value) {
+      if (entry is String && entry.isNotEmpty) {
+        out.add(VodSubtitle(url: entry));
+      } else if (entry is Map) {
+        final subtitle = VodSubtitle.fromJson(entry.cast<String, dynamic>());
+        if (subtitle.url.isNotEmpty) out.add(subtitle);
+      }
+    }
+    return out;
+  }
+}
+
 /// 播放解析结果。
 class VodPlayback {
   final List<VodStream> streams;
   final List<({String id, String label})> servers;
 
+  /// 外挂字幕轨，插件在播放结果层声明时由会话层填充。
+  final List<VodSubtitle> subtitles;
+
   /// 播放结果层声明的过期时间（毫秒 epoch，0 未声明）；
   /// 多数插件挂在这一层，个别挂在单条 stream 上，两层都认。
   final int expiresAt;
-  const VodPlayback({required this.streams, this.servers = const [], this.expiresAt = 0});
+  const VodPlayback({required this.streams, this.servers = const [], this.subtitles = const [], this.expiresAt = 0});
 
   /// 首选流的有效过期时间：stream 层优先，其次结果层。
   int get effectiveExpiresAt {

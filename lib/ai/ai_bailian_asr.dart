@@ -163,7 +163,7 @@ class AiBailianAsrSession {
             // Qwen-Audio-ASR-Flash 支持多语种提示，中英混说都认；
             // Fun-ASR 只认第一个，只给中文。
             'language_hints': _isQwenAudio ? ['zh', 'en'] : ['zh'],
-            'max_sentence_silence': 1300,
+            'max_sentence_silence': 1750,
             // 即时热词（权重 1-5）：应用专名优先识别，仅 Qwen-Audio
             // 支持即时词表，Fun-ASR 走预编译热词不传。热词仅主业务
             // 空间支持（官方文档）。

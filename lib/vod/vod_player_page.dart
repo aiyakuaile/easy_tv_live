@@ -10,13 +10,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../ai/ai_overlay_controller.dart';
 import '../ai/ai_playback_bus.dart';
 import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
-import '../plugin/plugin_service.dart' show VodSourceSession;
+import '../plugin/plugin_service.dart' show VodSourceSession, sniffPageStream;
+import '../plugin/plugin_store.dart';
 import '../util/env_util.dart';
 import '../util/http_error.dart';
 import '../util/log_util.dart';
@@ -56,6 +58,10 @@ class VodPlayerPage extends StatefulWidget {
   final VodSourceSession? session;
   final bool isLive;
 
+  /// 本片所属影视订阅地址：播放时设为使用中，直播首页随之
+  /// 切到影视首页。为空时按源 id 反查本地订阅。
+  final String subscriptionUrl;
+
   /// 切集（含自动下一集）时回调，详情页据此高亮当前集。
   final ValueChanged<int>? onEpisodeChanged;
 
@@ -73,6 +79,7 @@ class VodPlayerPage extends StatefulWidget {
     required this.resolve,
     this.session,
     this.isLive = false,
+    this.subscriptionUrl = '',
     this.onEpisodeChanged,
     this.startPosition,
     this.historyContext,
@@ -113,9 +120,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   bool _showControls = true;
   Timer? _hideTimer;
 
-  /// TV 暂停/缓冲/加载时控制层常显（pinned）；恢复播放后
-  /// 由此标记触发重新安排 4 秒自动隐藏。
-  bool _tvControlsPinned = false;
+  /// 缓冲/加载时控制层常显（pinned，TV 暂停亦然）；恢复正常
+  /// 播放后由此标记触发重新安排 4 秒自动隐藏。
+  bool _controlsPinned = false;
 
   /// TV 高亮瞬移标记：焦点从全屏视频面（highlight none，但 dpad
   /// 仍以全屏矩形为锚点）落到控件时，飞移会从大框突然缩到按钮，
@@ -155,6 +162,16 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   /// 当前落在控制条按钮上的焦点数；大于 0 时控制条不自动隐藏。
   int _controlsFocusCount = 0;
   VodStream? _currentStream;
+
+  /// 本次解析的备选线路队列（首选之外的 media/external/page 流，
+  /// 按 streams 顺序）与已试地址：起播失败时逐条自动换线，
+  /// page 线先内置嗅探转直链，全部试完才报错。
+  List<VodStream> _fallbackStreams = [];
+  final Set<String> _triedStreamUrls = {};
+
+  /// _onValue 报错触发的换线进行中（嗅探 page 线要等网络），
+  /// 期间重复的错误回调直接忽略，不重复弹出备选线路。
+  bool _switchingFallback = false;
 
   /// 已处理完播的代次，防止 isCompleted 反复触发自动切集。
   int _completedGeneration = -1;
@@ -344,6 +361,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
+    // 播放页再确保一次常亮：全局常亮在 main 开启，这里兜底
+    // 启动时开启失败/被系统回收的情况，影视播放中不息屏。
+    unawaited(WakelockPlus.enable());
     widget.session?.retain();
     _index = widget.initialIndex.clamp(0, widget.episodes.length - 1);
     // 桌面画面缩放恢复上次档位（非法值回 100%）；非桌面恒 100%。
@@ -362,6 +382,23 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (previous != null && !identical(previous, this)) {
       previous._retireReplaced();
     }
+    // 播放影视把本片所属订阅设为使用中：当前是直播首页时
+    // 首页随之切到影视首页，直播页销毁释放；手动从详情页
+    // 播放（详情叠在直播首页上）同样生效。AI 播放路径已在
+    // 推页前激活，这里同订阅直接跳过。
+    if (!widget.isLive) {
+      final url = widget.subscriptionUrl.isNotEmpty
+          ? widget.subscriptionUrl
+          : (widget.session == null ? '' : PluginStore.lookupSource(widget.session!.info.id)?.subscriptionUrl ?? '');
+      if (url.isNotEmpty && !(PluginStore.isVodActive && PluginStore.activeVodUrl == url)) {
+        unawaited(PluginStore.activateVod(url));
+      }
+    }
+    // 与直播首页互斥：本页叠在直播首页上时（如直播中让 AI
+    // 播影视），直播控制器必须释放，不能两个播放器同时存在。
+    // 先标记占用并立即挂起停声，建控制器前再 await 释放完成。
+    AiPlaybackBus.setVodPlayerActive(this);
+    unawaited(AiPlaybackBus.suspendLiveHome());
     AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
     _initDesktopWindow();
     if (_touchGestures) unawaited(_loadBrightnessVolume());
@@ -524,8 +561,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     // 已看完），这里不能再用片尾位置覆盖。
     if (_ownsPlayback && !_ended && _completedGeneration != _generation) _saveHistory();
     _restoreOrientation();
+    // 只有当前占用播放的本页退出才恢复直播；被新影视页接管
+    // 的旧页退出时新页还在播，不能把直播放出来叠播。
+    final wasActivePage = identical(_activePage, this);
+    AiPlaybackBus.clearVodPlayerActive(this);
     if (_stopped && _controller == null) {
       _releasePageToken();
+      if (wasActivePage) unawaited(AiPlaybackBus.resumeLiveHome());
       return;
     }
     _stopped = true;
@@ -533,9 +575,15 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     _hideTimer?.cancel();
     final controller = _controller;
     _controller = null;
-    if (controller != null) unawaited(_retireController(controller));
+    final retiring = controller != null ? _retireController(controller) : Future<void>.value();
+    unawaited(retiring);
     unawaited(_proxy.stop());
     _releasePageToken();
+    // 等影视控制器释放完成再恢复直播重播：直播起播会切播放
+    // 内核，影视控制器还没释放完就切，旧控制器会成孤儿。
+    if (wasActivePage) {
+      unawaited(retiring.then((_) => AiPlaybackBus.resumeLiveHome()));
+    }
   }
 
   void _releasePageToken() {
@@ -591,6 +639,17 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         unawaited(_startStream(_currentStream!, _generation, forceFvp: true));
         return;
       }
+      // 换线进行中（嗅探 page 线等网络）：重复错误回调忽略。
+      if (_switchingFallback) return;
+      // 还有未试过的备选线路：自动换下一条续播，不直接报错。
+      if (_fallbackStreams.isNotEmpty) {
+        _switchingFallback = true;
+        if (!widget.isLive) _keepPendingSeek(controller.value.position);
+        // 嗅探 page 线要等网络，先进加载态，不留冻结画面无提示。
+        setState(() => _loading = true);
+        unawaited(_tryFallbackStream(_generation, desc).whenComplete(() => _switchingFallback = false));
+        return;
+      }
       LogUtil.v('影视播放失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} desc=$desc ${_streamInfo()}');
       _setError(_playbackFriendlyError(desc));
       return;
@@ -639,17 +698,19 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         _saveHistory();
       }
     }
-    _syncTvControlsPin();
+    _syncControlsPin();
     setState(() {});
   }
 
-  /// TV 暂停或者缓冲（含加载）状态下 UI 层一直展示不要消失；
-  /// 恢复正常播放后重新安排 4 秒自动隐藏。非 TV 不受影响。
-  bool get _tvShouldPinControls {
-    if (!EnvUtil.isTV() || _error != null || _ended) return false;
+  /// 缓冲（含加载）状态下控制层一直展示不要消失，缓冲在控制层
+  /// 已隐藏后开始也要重新呼出；TV 暂停同样常显。恢复正常播放
+  /// 后重新安排 4 秒自动隐藏。非 TV 暂停保持原有显隐口径。
+  bool get _shouldPinControls {
+    if (_error != null || _ended) return false;
     if (_loading) return true;
     final value = _controller?.value;
-    return value != null && value.isInitialized && (!value.isPlaying || value.isBuffering);
+    if (value == null || !value.isInitialized) return false;
+    return value.isBuffering || (EnvUtil.isTV() && !value.isPlaying);
   }
 
   /// 缓冲扫光动画启停：缓冲且控制层展示时循环，余者停。
@@ -664,14 +725,13 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     }
   }
 
-  void _syncTvControlsPin() {
-    if (!EnvUtil.isTV()) return;
-    if (_tvShouldPinControls) {
-      _tvControlsPinned = true;
+  void _syncControlsPin() {
+    if (_shouldPinControls) {
+      _controlsPinned = true;
       _hideTimer?.cancel();
       _showControls = true;
-    } else if (_tvControlsPinned) {
-      _tvControlsPinned = false;
+    } else if (_controlsPinned) {
+      _controlsPinned = false;
       if (_showControls && !_panelOpen) _scheduleHide();
     }
   }
@@ -679,8 +739,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   /// 播放失败只展示分类文案；内核、原始报错、流地址等详情只进日志。
   /// 分类兜底（加载失败）换成播放语境文案，其余分类（网络/超时/格式等）沿用。
   String _playbackFriendlyError(Object error) {
-    // 上游明确回了状态码就按状态码定性：404 资源不存在、403 无权限、
-    // 5xx 服务异常，不被播放器笼统的 Source error 盖成网络/播放失败。
+    // 上游明确回了状态码就按状态码定性：404 资源不存在、401 需登录、
+    // 403 拒绝访问（防盗链/地区限制）、5xx 服务异常，
+    // 不被播放器笼统的 Source error 盖成网络/播放失败。
     final upstream = httpStatusFriendlyError(_proxy.lastUpstreamStatus);
     if (upstream != null) return upstream;
     final friendly = vodFriendlyError(error);
@@ -756,15 +817,15 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       }
       final value = _controller?.value;
       final paused = value != null && value.isInitialized && !value.isPlaying;
-      // TV 暂停/缓冲/加载：UI 层常显，不自动隐藏（恢复播放后
-      // _syncTvControlsPin 重新安排 4 秒隐藏）。
-      if (_tvShouldPinControls) {
-        _tvControlsPinned = true;
+      // 缓冲/加载（TV 含暂停）：控制层常显，不自动隐藏（恢复
+      // 播放后 _syncControlsPin 重新安排 4 秒隐藏）。
+      if (_shouldPinControls) {
+        _controlsPinned = true;
         if (!_showControls) setState(() => _showControls = true);
         _scheduleHide(const Duration(seconds: 2));
         return;
       }
-      if (_panelOpen || (!EnvUtil.isTV() && _loading) || _error != null || _scrubbing || _draggingSeek) {
+      if (_panelOpen || _error != null || _scrubbing || _draggingSeek) {
         _scheduleHide(const Duration(seconds: 2));
         return;
       }
@@ -802,6 +863,9 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     final generation = ++_generation;
     final index = _index;
     _errorRetried = false;
+    _fallbackStreams = [];
+    _triedStreamUrls.clear();
+    _switchingFallback = false;
     _expiryTimer?.cancel();
     _streamExpiresAt = 0;
     _expiryPending = false;
@@ -832,6 +896,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         LogUtil.v('影视解析无可播放流: streams=${playback.streams.length}');
         throw Exception(S.current.vodErrorNoPlayable);
       }
+      _setFallbackStreams(playback);
       await _startStream(stream, generation);
     } catch (e) {
       if (!_isCurrent(generation)) return;
@@ -850,11 +915,56 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     return task;
   }
 
+  /// 登记本次解析的备选线路：首选之外的 media/external/page 流
+  /// 按 streams 顺序排队，首选地址记为已试。
+  void _setFallbackStreams(VodPlayback playback) {
+    final first = playback.firstStream;
+    _triedStreamUrls
+      ..clear()
+      ..addAll([if (first != null) first.url]);
+    _fallbackStreams = playback.streams
+        .where((e) => e.url.isNotEmpty && !identical(e, first) && (e.kind == 'media' || e.kind == 'external' || e.kind == 'page'))
+        .toList();
+  }
+
+  /// 取下一条未试过的备选线路：page 线先内置嗅探转直链，
+  /// 嗅探不到或与已试地址重复就跳过继续下一条；没有了返回 null。
+  Future<VodStream?> _nextFallbackStream() async {
+    while (_fallbackStreams.isNotEmpty) {
+      final candidate = _fallbackStreams.removeAt(0);
+      if (!_triedStreamUrls.add(candidate.url)) continue;
+      if (candidate.kind != 'page') return candidate;
+      final sniffed = await sniffPageStream(candidate);
+      if (sniffed == null || !_triedStreamUrls.add(sniffed.url)) continue;
+      return sniffed;
+    }
+    return null;
+  }
+
+  /// _onValue 报错后的自动换线：取到备选线路就起播（新线路重新
+  /// 给一次原生→fvp 重试），全部试完才按原错误进报错态。
+  Future<void> _tryFallbackStream(int generation, String errorDesc) async {
+    final fallback = await _nextFallbackStream();
+    if (!_isCurrent(generation)) return;
+    if (fallback == null) {
+      LogUtil.v('影视播放失败详情: kernel=${_usingFvp ? 'fvp' : 'native'} desc=$errorDesc ${_streamInfo()}');
+      _setError(_playbackFriendlyError(errorDesc));
+      return;
+    }
+    _errorRetried = false;
+    LogUtil.v('影视播放失败，自动换线: kind=${fallback.kind} label=${fallback.label} url=${fallback.url}');
+    await _startStream(fallback, generation);
+  }
+
   Future<void> _startStreamLocked(VodStream stream, int generation, {bool forceFvp = false}) async {
     // 先停旧控制器，再切播放内核。顺序反了的话，旧控制器的暂停/释放
     // 会发给另一套内核实现，旧播放器无人能停，就在后台继续出声。
     await _stopCurrentController();
     _proxy.clearTargets();
+    if (!_isCurrent(generation)) return;
+    // 建影视控制器/切播放内核前，等直播首页控制器释放完成，
+    // 全局同一时刻只留一个视频播放器。无直播首页时立即返回。
+    await AiPlaybackBus.suspendLiveHome();
     if (!_isCurrent(generation)) return;
 
     _currentStream = stream;
@@ -918,6 +1028,18 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
         _keepPendingSeek(failedPosition);
         LogUtil.v('影视原生播放失败，切 fvp 重试: $e');
         await _startStreamLocked(stream, generation, forceFvp: true);
+        return;
+      }
+      // 还有未试过的备选线路：自动换下一条（page 线先嗅探），
+      // 不直接报错；新线路重新给一次原生→fvp 重试机会。
+      // 直接调 Locked 版：当前任务就在串行队列里，再走 _startStream 会自等死锁。
+      final fallback = await _nextFallbackStream();
+      if (!_isCurrent(generation)) return;
+      if (fallback != null) {
+        _errorRetried = false;
+        _keepPendingSeek(failedPosition);
+        LogUtil.v('影视起播失败，自动换线: kind=${fallback.kind} label=${fallback.label} url=${fallback.url}');
+        await _startStreamLocked(fallback, generation);
         return;
       }
       // 启动失败且流已过期（解析到启动之间到期/暂停久了回来）：
@@ -985,6 +1107,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       _servers = playback.servers;
       if (!widget.isLive) _keepPendingSeek(_controller?.value.position);
       _errorRetried = false;
+      _setFallbackStreams(playback);
       // 新链过期时间没前进（插件回了同一条旧链）时不再排期，
       // 防到期立刻再刷成环；播放真失败时走报错路径。
       final nextExpiresAt = playback.effectiveExpiresAt;
@@ -1153,15 +1276,15 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       return;
     }
     if (controller.value.isPlaying) {
-      controller.pause();
+      unawaited(controller.pause().catchError((_) {}));
       _saveHistory();
-      // TV 暂停状态 UI 层一直展示不要消失（见 _syncTvControlsPin）。
+      // TV 暂停状态 UI 层一直展示不要消失（见 _syncControlsPin）。
     } else if (_expiryPending || _streamExpired) {
       // 暂停期间流已过期：恢复播放先重解析换新链并续播当前位置，
       // 不拿过期地址硬播到报错。
       unawaited(_refreshStream(_generation));
     } else {
-      controller.play();
+      unawaited(controller.play().catchError((_) {}));
     }
     _pokeControls();
   }
@@ -1175,7 +1298,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (target < Duration.zero) target = Duration.zero;
     if (target > value.duration) target = value.duration;
     _setPendingSeek(null); // 用户手动 seek 优先，取消待续播定位
-    controller.seekTo(target);
+    unawaited(controller.seekTo(target).catchError((_) {}));
     _pokeControls();
   }
 
@@ -1235,7 +1358,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
 
   void _setSpeed(double speed) {
     setState(() => _speed = speed);
-    _controller?.setPlaybackSpeed(speed);
+    unawaited(_controller?.setPlaybackSpeed(speed).catchError((_) {}) ?? Future<void>.value());
     // 大屏毛玻璃倍速弹窗选完即关（TV 焦点回倍速钮）；竖屏抽屉保持原行为。
     if (_panelKind == _PanelKind.speed &&
         !(EnvUtil.isMobile && !EnvUtil.isTV() && MediaQuery.orientationOf(context) == Orientation.portrait)) {
@@ -1472,7 +1595,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (!_draggingSeek) return;
     _draggingSeek = false;
     _setPendingSeek(null);
-    _controller?.seekTo(_dragSeekTarget);
+    unawaited(_controller?.seekTo(_dragSeekTarget).catchError((_) {}) ?? Future<void>.value());
     _saveHistory(position: _dragSeekTarget);
     _hideHud();
     if (_showControls) _pokeControls();
@@ -1534,7 +1657,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (controller == null || !controller.value.isInitialized) return;
     _longPressSpeed = true;
     const temp = 2.0;
-    controller.setPlaybackSpeed(temp);
+    unawaited(controller.setPlaybackSpeed(temp).catchError((_) {}));
     _showHud(Icons.fast_forward, S.current.vodFastForwarding(temp));
   }
 
@@ -1543,7 +1666,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   void _endLongPressSpeed() {
     if (!_longPressSpeed) return;
     _longPressSpeed = false;
-    _controller?.setPlaybackSpeed(_speed);
+    unawaited(_controller?.setPlaybackSpeed(_speed).catchError((_) {}) ?? Future<void>.value());
     _hideHud();
   }
 
@@ -3410,7 +3533,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
                     onChangeEnd: (ratio) {
                       final target = Duration(milliseconds: (durationMs * ratio).round());
                       _setPendingSeek(null);
-                      _controller?.seekTo(target);
+                      unawaited(_controller?.seekTo(target).catchError((_) {}) ?? Future<void>.value());
                       _saveHistory(position: target);
                       setState(() {
                         _scrubbing = false;

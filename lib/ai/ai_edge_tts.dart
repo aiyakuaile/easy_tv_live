@@ -138,6 +138,12 @@ class AiEdgeTts {
       // 不校验就会播一半突然断。没收到 turn.end 一律算失败，
       // 走重试/回落系统 TTS，绝不把半截音频当成功。
       if (!turnEnded) throw StateError('Edge TTS 合成未完成（连接中断，${bytes.length} 字节）');
+      // 截断兜底：48kbps 下中文约 1100 字节/字、英文约
+      // 350 字节/字，低于 300 字节/字必是合成被截断，
+      // 按失败走重试/回落，绝不播半句话。
+      if (text.length >= 8 && bytes.length < text.length * 300) {
+        throw StateError('Edge TTS 合成疑似截断（${text.length} 字仅 ${bytes.length} 字节）');
+      }
       return bytes;
     } finally {
       unawaited(ws.close().catchError((_) => ws));

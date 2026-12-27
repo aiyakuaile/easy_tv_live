@@ -37,6 +37,11 @@ class ChannelListPanel extends StatefulWidget {
   /// 节目单列是否可见（宽屏三栏展开/收起由外层抽屉据此调宽）。
   final ValueChanged<bool>? onEpgVisibilityChanged;
 
+  /// 抽屉每次打开时由外层递增：面板据此把正在播放的分组与
+  /// 频道重新定位到视线内，不让用户自己滑动找。竖屏常驻
+  /// 列表不传（恒为 0），靠正在播放频道变化时定位。
+  final int revealEpoch;
+
   const ChannelListPanel({
     super.key,
     required this.channelListModel,
@@ -44,6 +49,7 @@ class ChannelListPanel extends StatefulWidget {
     this.autofocusPlaying = false,
     this.glassStyle = false,
     this.onEpgVisibilityChanged,
+    this.revealEpoch = 0,
   });
 
   @override
@@ -85,6 +91,21 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
   // 节点也不能在条目间搬家（会丢焦点），所以按频道缓存
   final _channelFocusNodes = <Channel, FocusNode>{};
 
+  /// 分组/频道两列各自的滚动定位：显示时把正在播放的组名与
+  /// 频道名滚到视线内（居中），不靠用户自己滑动。
+  final _groupScrollController = ScrollController();
+  final _channelScrollController = ScrollController();
+
+  /// 最近一次 build 的条目高（随形态变化），定位偏移按它算。
+  double _lastItemHeight = _itemHeight;
+
+  /// 上次已知的正在播放位置：外部切台（上下台/AI/数字选台/
+  /// 换直播源）改变它时重新定位；用户在面板里预览其他分组
+  /// 不改变它，不会被拽回。
+  int _lastPlayGroupIndex = 0;
+  int _lastPlayChannelIndex = 0;
+  bool _revealScheduled = false;
+
   FocusNode _focusNodeOf(Channel channel) =>
       _channelFocusNodes.putIfAbsent(channel, () => FocusNode(debugLabel: 'channel-${channel.title}'));
 
@@ -108,12 +129,89 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
   void initState() {
     super.initState();
     _previewGroupIndex = _playGroupIndex;
+    _lastPlayGroupIndex = _playGroupIndex;
+    _lastPlayChannelIndex = _playChannelIndex;
     _scheduleEpgLoad(_playingChannel, immediate: true);
+    // 首次显示就定位到正在播放的分组/频道，不停在列表头部。
+    _scheduleRevealPlaying();
+  }
+
+  @override
+  void didUpdateWidget(ChannelListPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final modelChanged = !identical(oldWidget.channelListModel, widget.channelListModel);
+    final playingChanged = _lastPlayGroupIndex != _playGroupIndex || _lastPlayChannelIndex != _playChannelIndex;
+    _lastPlayGroupIndex = _playGroupIndex;
+    _lastPlayChannelIndex = _playChannelIndex;
+    if (modelChanged) {
+      // 换了直播源（新模型）：预览回到正在播放的分组（新源
+      // 已重置为第 1 组第 1 个频道），旧频道的焦点节点作废，
+      // 节目单按新频道重拉，两列重新定位。
+      _previewGroupIndex = _playGroupIndex;
+      final staleNodes = _channelFocusNodes.values.toList();
+      _channelFocusNodes.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final node in staleNodes) {
+          node.dispose();
+        }
+      });
+      _epgChannel = null;
+      _scheduleEpgLoad(_playingChannel, immediate: true);
+      _scheduleRevealPlaying();
+    } else if (widget.revealEpoch != oldWidget.revealEpoch) {
+      // 抽屉重新打开：不管上次浏览停在哪，都回到正在播放处。
+      _scheduleRevealPlaying();
+    } else if (playingChanged) {
+      // 外部切台后正在播放位置变了：跟随定位（竖屏常驻列表
+      // 也靠这条），预览分组一并跟到新频道所在组。
+      _scheduleRevealPlaying(animate: true);
+    }
+  }
+
+  /// 下一帧把正在播放的分组与频道滚到各自列的视线内（居中）。
+  /// 预览分组不在播放组时先切回预览再定位，等频道列按新组
+  /// 重建后下一帧再滚，避免拿旧组条目数算偏移。
+  void _scheduleRevealPlaying({bool animate = false}) {
+    if (_revealScheduled) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (!mounted || _groups.isEmpty) return;
+      if (_previewGroupIndex != _playGroupIndex) {
+        setState(() => _previewGroupIndex = _playGroupIndex);
+        _scheduleRevealPlaying(animate: animate);
+        return;
+      }
+      _scrollToPlaying(animate: animate);
+    });
+  }
+
+  void _scrollToPlaying({bool animate = false}) {
+    void reveal(ScrollController controller, int index) {
+      if (!controller.hasClients || index < 0) return;
+      final position = controller.position;
+      final topPadding = widget.glassStyle ? 4.0 : 0.0;
+      final target = (topPadding + index * _lastItemHeight - position.viewportDimension / 2 + _lastItemHeight / 2).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if ((position.pixels - target).abs() < 1) return;
+      if (animate) {
+        unawaited(controller.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic));
+      } else {
+        controller.jumpTo(target);
+      }
+    }
+
+    reveal(_groupScrollController, _playGroupIndex);
+    reveal(_channelScrollController, _playChannelIndex);
   }
 
   @override
   void dispose() {
     _epgDebounce?.cancel();
+    _groupScrollController.dispose();
+    _channelScrollController.dispose();
     for (final node in _channelFocusNodes.values) {
       node.dispose();
     }
@@ -302,6 +400,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
           ],
         );
         final itemHeight = MediaQuery.sizeOf(context).height < 430 ? 46.0 : (tvGlass ? 56.0 : _itemHeight);
+        _lastItemHeight = itemHeight;
         final panelRow = Row(
           children: [
             SizedBox(
@@ -312,6 +411,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                 leftEdge: DpadEdgeBehavior.stop,
                 rightEdge: DpadEdgeBehavior.leave,
                 child: ListView.builder(
+                  controller: _groupScrollController,
                   itemExtent: itemHeight,
                   scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                   padding: widget.glassStyle ? const EdgeInsets.fromLTRB(16, 4, 8, 16) : const EdgeInsets.only(bottom: 100),
@@ -327,6 +427,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                         focusGlow: false,
                         focusScale: false,
                         highlight: itemHighlight,
+                        scrollAlignment: DpadRevealAlignment.center,
                         onFocusChange: (focused) {
                           if (focused) _onGroupFocused(index);
                         },
@@ -389,6 +490,7 @@ class _ChannelListPanelState extends State<ChannelListPanel> {
                         child: Text(S.current.vodGroupNoChannels, style: const TextStyle(color: Colors.white54)),
                       )
                     : ListView.builder(
+                        controller: _channelScrollController,
                         itemExtent: itemHeight,
                         scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                         padding: widget.glassStyle ? const EdgeInsets.fromLTRB(8, 4, 16, 16) : const EdgeInsets.only(bottom: 100),

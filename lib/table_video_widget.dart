@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easy_tv_live/util/env_util.dart';
 import 'package:easy_tv_live/util/log_util.dart';
 import 'package:easy_tv_live/util/m3u_util.dart';
@@ -95,13 +97,13 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
   }
 
   Future<void> _pushSettingPage(BuildContext context) async {
-    widget.controller?.pause();
+    unawaited(widget.controller?.pause().catchError((_) {}) ?? Future<void>.value());
     await M3uUtil.openAddSource(context);
     final isChange = await M3uUtil.isChangeChannelLink();
     if (isChange) {
       widget.onChangeSubSource.call();
     } else {
-      widget.controller?.play();
+      unawaited(widget.controller?.play().catchError((_) {}) ?? Future<void>.value());
     }
   }
 
@@ -146,9 +148,9 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
               : null,
           onDoubleTap: () {
             if (widget.isPlaying) {
-              widget.controller?.pause();
+              unawaited(widget.controller?.pause().catchError((_) {}) ?? Future<void>.value());
             } else {
-              widget.controller?.play();
+              unawaited(widget.controller?.play().catchError((_) {}) ?? Future<void>.value());
             }
           },
           onHover: (bool isHover) {
@@ -172,7 +174,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
                       if (!widget.isPlaying && !widget.isBuffering && !widget.drawerIsOpen)
                         GestureDetector(
                           onTap: () {
-                            widget.controller?.play();
+                            unawaited(widget.controller?.play().catchError((_) {}) ?? Future<void>.value());
                           },
                           child: const Icon(Icons.play_circle_outline, color: Colors.white, size: 50),
                         ),
@@ -185,7 +187,10 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
         if ((widget.isRequesting || widget.isBuffering) && !widget.drawerIsOpen)
           const Positioned(top: 20, left: 20, child: IgnorePointer(child: AppLoadingIndicator(size: 24))),
         if (_isShowOpView) ...[
-          if (widget.drawerIsOpen || (!widget.drawerIsOpen && _isShowMenuBar && widget.isLandscape)) const DatePositionWidget(glass: true),
+          // 缓冲/请求中控制层常显：isPlaying 缓冲时仍为 true，
+          // 不能只靠播放状态判断显隐，否则菜单收起后缓冲也看不到控制层。
+          if (widget.drawerIsOpen || (widget.isLandscape && (_isShowMenuBar || widget.isBuffering || widget.isRequesting)))
+            const DatePositionWidget(glass: true),
           if (widget.isLandscape)
             Builder(
               builder: (BuildContext context) {
@@ -257,7 +262,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
           if (widget.isLandscape)
             AnimatedPositioned(
               right: 28,
-              bottom: _isShowMenuBar || !widget.isPlaying || widget.drawerIsOpen ? 28 : -90,
+              bottom: _isShowMenuBar || !widget.isPlaying || widget.drawerIsOpen || widget.isBuffering || widget.isRequesting ? 28 : -90,
               duration: const Duration(milliseconds: 260),
               curve: Curves.easeOutCubic,
               child: LiveGlassPanel(

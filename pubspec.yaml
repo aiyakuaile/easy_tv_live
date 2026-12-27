@@ -60,9 +60,11 @@ dependencies:
   html: ^0.15.8
   crypto: ^3.0.8
   encrypt: ^5.0.3
+  pointycastle: ^3.9.1
   openai_dart: ^14.0.0
   record: ^7.2.0
   sherpa_onnx: ^2.0.4
+  webview_flutter: ^4.14.1
 
 dev_dependencies:
   flutter_test:

@@ -158,6 +158,22 @@ class AiAudioHub {
           echoCancel: true,
           noiseSuppress: false,
           autoGain: true,
+          // 采集绝不抢音频焦点：record 默认 audioInterruption=pause，
+          // 安卓端据此以 AUDIOFOCUS_GAIN 申请永久焦点，唤醒常听
+          // 一开就把正在播放的视频顶成焦点丢失自动暂停（同应用
+          // 两个焦点请求方也互抢）。唤醒/聆听只是旁路收音，
+          // 焦点归播放器；来电等真打断靠流断开+看门狗重启兜底。
+          audioInterruption: AudioInterruptionMode.none,
+          // iOS 同理：playAndRecord 带 mixWithOthers，
+          // 采集启动不打断视频声音（其余为插件默认项）。
+          iosConfig: IosRecordConfig(
+            categoryOptions: [
+              IosAudioCategoryOption.mixWithOthers,
+              IosAudioCategoryOption.defaultToSpeaker,
+              IosAudioCategoryOption.allowBluetooth,
+              IosAudioCategoryOption.allowBluetoothA2DP,
+            ],
+          ),
           // 安卓用语音识别专用音源：厂商为 ASR 调过增益/频响，
           // 默认音源正常音量远讲电平太低，要喊才判到人声。
           androidConfig: AndroidRecordConfig(audioSource: AndroidAudioSource.voiceRecognition),

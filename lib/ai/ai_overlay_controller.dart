@@ -18,6 +18,7 @@ class AiAssistantOverlay extends ChangeNotifier with WidgetsBindingObserver {
   /// 对话页是否已构建（首次展开后保活）。
   bool _built = false;
   bool _autoStartPending = false;
+  bool _closeConversationPending = false;
 
   bool get isOpen => _open;
   bool get isBuilt => _built;
@@ -49,17 +50,16 @@ class AiAssistantOverlay extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  /// 消费一次返回：收成小悬浮按钮。系统返回（didPopRoute）
-  /// 与借顶层路由的 PopEntry 共用。
-  void handleBack() {
-    if (!_open) return;
-    minimize();
-  }
+  /// 消费一次返回：用户主动关闭全屏对话，收成小悬浮按钮并
+  /// 结束本轮对话（停思考/播报/聆听），不留后台状态占用。
+  /// 系统返回（didPopRoute）与借顶层路由的 PopEntry 共用。
+  void handleBack() => closeConversation();
 
   /// 完整展开全屏对话。[autoStartCall] 为唤醒词招呼进来时自动
   /// 开始聆听。
   void show({bool autoStartCall = false}) {
     _built = true;
+    _closeConversationPending = false;
     if (autoStartCall) _autoStartPending = true;
     if (_open) {
       // 已在对话中被唤醒词再次招呼：只补自动聆听请求。
@@ -70,12 +70,30 @@ class AiAssistantOverlay extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// 缩回小悬浮按钮（对话保活）。工具导航到播放/详情/设置页时
-  /// 自动走这里，让目标页面露出来，对话随时可再展开。
-  void minimize() {
+  /// 缩回小悬浮按钮的内部动作，只由 [closeConversation] 调用。
+  /// 外部回悬浮一律走结束对话，不留思考/播报/聆听在后台占状态。
+  void _minimize() {
     if (!_open) return;
     _open = false;
     notifyListeners();
+  }
+
+  /// 回悬浮并结束对话：关闭按钮/系统返回/打开模型配置、工具
+  /// 导航到播放/详情/直播/页面、命令执行完自动缩回、聆听
+  /// 超时，全部走这里——停掉思考、播报与聆听，状态复位待机，
+  /// 不再被一轮没人听的回复占着。历史与卡片保活，再展开还在。
+  void closeConversation() {
+    if (!_open) return;
+    _autoStartPending = false;
+    _closeConversationPending = true;
+    _minimize();
+  }
+
+  /// 对话页取走待处理的主动关闭请求（只生效一次）。
+  bool consumeCloseConversation() {
+    final pending = _closeConversationPending;
+    _closeConversationPending = false;
+    return pending;
   }
 
   /// 对话页取走待处理的自动聆听请求（只生效一次）。

@@ -94,7 +94,7 @@ class AiVadGate {
             // 要大声才判人声）；风扇持续噪音 Silero 仍不判，
             // 靠神经判定而非电平。最短人声 0.1s 保短指令。
             threshold: 0.35,
-            minSilenceDuration: 0.4,
+            minSilenceDuration: 0.25,
             minSpeechDuration: 0.1,
             windowSize: 512,
             maxSpeechDuration: 30,

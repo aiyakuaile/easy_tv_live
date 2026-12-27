@@ -47,10 +47,68 @@ class AiPlaybackContext {
 typedef AiPlaybackHandler = Future<Map<String, dynamic>> Function(String action, Map<String, dynamic> args);
 typedef AiPlaybackContextProvider = AiPlaybackContext? Function();
 
+/// 直播首页挂起/恢复：影视播放页叠在直播首页上时，直播控制器
+/// 必须先释放、影视退出后再恢复重播，全局同一时刻只留一个
+/// 视频播放器（两边还共用播放内核切换，叠播会互相抢内核）。
+typedef LiveHomeSuspend = Future<void> Function();
+typedef LiveHomeResume = Future<void> Function();
+
 abstract final class AiPlaybackBus {
   static Object? _owner;
   static AiPlaybackHandler? _handler;
   static AiPlaybackContextProvider? _contextProvider;
+
+  static Object? _liveHomeOwner;
+  static LiveHomeSuspend? _suspendLiveHome;
+  static LiveHomeResume? _resumeLiveHome;
+
+  /// 最近一次挂起释放的 Future：直播页被切首页销毁注销后，
+  /// 影视起播再问挂起仍要等这次释放完成，不能当已释放。
+  static Future<void>? _liveSuspendFuture;
+
+  /// 当前占用播放的影视播放页。直播首页在影视播放期间才挂载
+  /// （如播放中切了使用中的直播源）时据此先挂起，不后台自播。
+  static Object? _vodPlayerOwner;
+  static bool get vodPlayerActive => _vodPlayerOwner != null;
+
+  static void setVodPlayerActive(Object owner) => _vodPlayerOwner = owner;
+
+  static void clearVodPlayerActive(Object owner) {
+    if (identical(_vodPlayerOwner, owner)) _vodPlayerOwner = null;
+  }
+
+  static void registerLiveHome(Object owner, {required LiveHomeSuspend suspend, required LiveHomeResume resume}) {
+    _liveHomeOwner = owner;
+    _suspendLiveHome = suspend;
+    _resumeLiveHome = resume;
+  }
+
+  static void unregisterLiveHome(Object owner) {
+    if (!identical(_liveHomeOwner, owner)) return;
+    _liveHomeOwner = null;
+    _suspendLiveHome = null;
+    _resumeLiveHome = null;
+  }
+
+  /// 挂起直播首页并等其控制器释放完成；无直播首页时立即返回。
+  static Future<void> suspendLiveHome() async {
+    try {
+      final suspend = _suspendLiveHome;
+      if (suspend != null) {
+        _liveSuspendFuture = suspend();
+      }
+      await _liveSuspendFuture;
+    } catch (_) {}
+  }
+
+  /// 影视播放页退出后恢复直播首页播放当前频道。
+  /// 首页已切影视、直播页已销毁时无注册，直接返回不恢复。
+  static Future<void> resumeLiveHome() async {
+    _liveSuspendFuture = null;
+    try {
+      await _resumeLiveHome?.call();
+    } catch (_) {}
+  }
 
   static void register(Object owner, AiPlaybackHandler handler, AiPlaybackContextProvider contextProvider) {
     _owner = owner;
