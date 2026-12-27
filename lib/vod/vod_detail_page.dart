@@ -23,9 +23,9 @@ import '../widget/app_focusable.dart';
 /// 竖屏：沉浸式——横版大图全幅铺到状态栏下，悬浮返回钮，
 /// 标题/评分压在底部渐变上，上滑大图视差收缩、顶栏渐变实底；
 /// 横屏/TV：大图打底渐变 + 左右分栏，播放按钮与选集可遥控聚焦。
-/// 背景淡淡磨砂玻璃：轻模糊 + 一层极淡白罩，压在大图上、
-/// 渐变罩之下，只柔化背景不抢内容。RepaintBoundary 隔离，
-/// 内容滚动/焦点变化不带动背景重绘。
+/// 横屏/TV/桌面背景淡淡磨砂玻璃：轻模糊 + 一层极淡白罩，
+/// 压在大图上、渐变罩之下，只柔化背景不抢内容。竖屏不加磨砂，
+/// 大图保持清晰。RepaintBoundary 隔离，内容滚动/焦点变化不带动背景重绘。
 class _FrostedVeil extends StatelessWidget {
   const _FrostedVeil();
 
@@ -452,7 +452,6 @@ class _VodDetailPageState extends State<VodDetailPage> {
                       ),
                     ),
                   ),
-                  const Positioned.fill(child: _FrostedVeil()),
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -1246,7 +1245,7 @@ class _VodDetailSkeleton extends StatelessWidget {
           VodCoverImage(url: ref.url, headers: ref.headers, transform: ref.transform, cacheWidth: cacheWidth, fallbackText: item.title)
         else
           const VodPlaceholderImage(asset: VodPlaceholders.videoLoading, cacheWidth: 800),
-        const Positioned.fill(child: _FrostedVeil()),
+        if (!_form.isPortrait) const Positioned.fill(child: _FrostedVeil()),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(

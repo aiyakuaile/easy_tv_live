@@ -73,8 +73,6 @@
     </dict>
     <key>NSMicrophoneUsageDescription</key>
 	<string>需要使用麦克风进行语音输入</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>需要语音识别把你说的话转成文字</string>
 	<key>NSCameraUsageDescription</key>
     <string>Can I use the camera please?</string>
 </dict>

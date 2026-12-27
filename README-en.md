@@ -30,6 +30,19 @@ EasyTV is a lightweight IPTV player for all platforms, including Android TV big 
 - [x] Video on demand: plugin subscriptions, categories / search / favorites / history, episodes / speed / lines (new in v3.0)
 - [x] Phone assist: scan a QR code with your phone to push content, add subscriptions, apply remote config, and type search queries for the TV (new in v3.0)
 - [x] Theme colors and TV focus sounds (new in v3.0)
+- [x] AI assistant V仔 (non-TV): voice/text chat to find videos, watch live TV, and manage subscriptions and settings
+
+### AI Assistant V仔
+
+Available on non-TV devices through a floating-window entry. It is off by default; enable it under Settings → AI Assistant. Optional voice wake-up with “你好V仔”, or tap the floating window and then tap the microphone to speak, or type instead.
+
+- Videos: searches across local subscription sources and shows cards to pick from; if nothing is found locally, it looks for public video subscription sources online and searches them temporarily. Hot recommendations, another batch, favorites, and continue watching are supported.
+- Live TV: plays a named channel from local live sources; if there is no local live source or the channel is missing, it finds public live sources online, adds the ones that pass checks to subscriptions, switches to the live home, and plays the channel.
+- Subscriptions: finds video subscription candidates online for you to confirm and add; can also add live sources, switch subscriptions, and refresh them.
+- App actions: playback control, opening app pages, and changing app settings and remote configuration.
+- Bring your own model: you provide the model API key. Built-in providers are OpenRouter, NVIDIA, DeepSeek, Zhipu GLM (China/International), MiniMax (China/International), Kimi (China/International), Qwen (China/International), and a custom endpoint. Each provider's settings are saved separately; models can be picked from a dropdown or entered manually.
+- Speech recognition: local Whisper (base/small, offline after downloading the model) or Alibaba Bailian realtime streaming recognition (your own API key, model selectable from a dropdown).
+- Speech output: system voice or Edge TTS neural voices.
 
 ### TV Controls
 

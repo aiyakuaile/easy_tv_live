@@ -1,20 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:openai_dart/openai_dart.dart';
 import 'package:provider/provider.dart';
+import 'package:sp_util/sp_util.dart';
 
 import '../plugin/plugin_host.dart' show PluginRuntime;
 import '../plugin/plugin_models.dart';
 import '../plugin/plugin_service.dart';
 import '../plugin/plugin_store.dart';
 import '../entity/font_model.dart';
+import '../entity/play_channel_list_model.dart';
+import '../entity/sub_scribe_model.dart';
 import '../provider/theme_provider.dart';
 import '../setting/setting_page.dart';
 import '../util/ad_slice_filter_util.dart';
 import '../util/app_version.dart';
+import '../util/date_util.dart';
 import '../util/check_version_util.dart';
 import '../util/env_util.dart';
 import '../util/focus_sound_util.dart';
@@ -34,26 +39,29 @@ import '../vod/search_history.dart';
 import '../vod/vod_detail_page.dart';
 import '../vod/vod_layout.dart';
 import '../vod/vod_player_page.dart';
+import '../widget/app_toast.dart';
 import 'ai_config.dart';
+import 'ai_edge_tts.dart';
+import 'ai_overlay_controller.dart';
 import 'ai_playback_bus.dart';
 import 'ai_setting_page.dart';
 import 'ai_voice.dart';
 import 'ai_web_search.dart';
 
-/// 结果卡种类：影视（搜索/收藏/续播/临时源）、直播源（联网找的直链），
+/// 结果卡种类：影视（搜索/收藏/续播/临时源）、直播（旧卡片兼容），
 /// 或热门推荐（联网检索的近期热门作品，尚未找播放源，用户选定后
 /// 经 pick_recommendation 才去本地/联网找源）。
 enum AiResultKind { media, live, recommendation, subscription }
 
 /// 一张结果卡：UI 直接渲染。
 /// [index] 是给 LLM 与用户看的编号（1 起，与卡片左上角数字一致），
-/// play_media/open_detail/play_live_stream/save_temp_source 按它引用；
+/// play_media/open_detail/save_temp_source 按它引用；
 /// 内部数组下标转换只在工具层做。
-/// 影视卡：[session]/[item] 非空；直播卡：[liveUrl]/[latencyMs]/
-/// [sourceHost] 非空、[session]/[item] 为空。UI 点击按 [kind] 分发：
-/// media → play_media，live → play_live_stream（入参都是 {'index': index}）。
+/// 影视卡：[session]/[item] 非空。直播不再出卡（play_live 直接
+/// 切源播放），[liveUrl] 等字段只留旧卡片兼容。
 class AiResultItem {
-  final int index;
+  /// 编号可变：播放失败剔除一张后剩余卡片重新编号（1 起连续）。
+  int index;
   final AiResultKind kind;
   final String title;
   final String subtitle;
@@ -87,6 +95,12 @@ class AiResultItem {
 
   /// 订阅卡：已添加状态。点击/语音添加成功后原地更新，不退场。
   bool added;
+
+  /// 所属卡片组标识：同一组结果同号，新一组新号（_setResults
+  /// 分配）。卡组上过屏后被点击/继续对话触发退场即标识为
+  /// 已上屏，同一组不得重复上屏；重新检索出的新组是新号，
+  /// 不受影响。恢复旧清单/原地更新状态沿用原号。
+  int groupId = 0;
 
   AiResultItem({
     required this.index,
@@ -127,17 +141,26 @@ class AiResultItem {
   };
 }
 
-/// 一条已校验的直播线路（find_live_streams 探活后按延迟排序）。
-class _LiveLine {
-  final String channel;
+/// 一条已校验合格的直播订阅源（联网发现、未添加）：
+/// 列表可解析、频道数够，用户指定频道时源中必须有该频道
+/// 且其线路探活通过（无 HLS 线路时以频道存在为准）。
+class _LiveSourceCandidate {
   final String url;
-  final String host;
-  final int latencyMs;
 
-  /// online 联网找到 / local 本地频道表已有线路。
-  final String origin;
+  /// 源中命中的频道原名与台号（用户没指定频道时为空/0）。
+  final String channelTitle;
+  final int channelSerial;
+  final int channelCount;
 
-  const _LiveLine({required this.channel, required this.url, required this.host, required this.latencyMs, required this.origin});
+  /// 探活延迟毫秒（没探到 HLS 线路时为 null）。
+  final int? latencyMs;
+  const _LiveSourceCandidate({
+    required this.url,
+    this.channelTitle = '',
+    this.channelSerial = 0,
+    required this.channelCount,
+    this.latencyMs,
+  });
 }
 
 /// 联网发现的候选订阅（已校验、未保存）。LLM 只见编号（1 起），不见地址。
@@ -157,8 +180,9 @@ class _TempCandidate {
 
 /// 影视源协议优先级（数字越小越优先）：插件协议 > 源列表 >
 /// 站点配置 > 采集接口。检索关键词、候选校验与结果排序都按此走，
-/// 播报口径在系统提示词里对照 sourceKind 说明。
+/// sourceKind 只供内部排序，出卡组时不向用户播报源类型。
 int _sourcePriority(String kind) => switch (kind) {
+  'local' => 0,
   'manifest' || 'plugin' => 1,
   'sourceList' => 2,
   'siteList' => 3,
@@ -169,7 +193,7 @@ int _sourcePriority(String kind) => switch (kind) {
 /// 选当地权威榜单站点与本地语言检索词。APP 面向全球，不能只认
 /// 豆瓣——中国豆瓣/猫眼、美国 IMDb/Rotten Tomatoes、日本映画.com、
 /// 韩国 네이버 영화……未映射区域用本地语言+通用榜单（IMDb 等），
-/// 关键词始终带年月日+区域，Tavily country / DDG kl 同步传区域。
+/// 关键词始终带年月日+区域，Tavily country / Bing cc/setlang 同步传区域。
 class _TrendingRegion {
   final String countryCode;
   final String languageCode;
@@ -180,8 +204,8 @@ class _TrendingRegion {
   /// Tavily country 参数（小写英文国名，未映射区域留空不传）。
   final String tavilyCountry;
 
-  /// DuckDuckGo kl 区域参数（如 cn-zh/us-en/jp-jp）。
-  final String ddgRegion;
+  /// Bing 区域语言（如 zh-CN/en-US/ja-JP），拆 cc/setlang 用。
+  final String bingLocale;
 
   /// 当地权威榜单站点，按优先级排序。
   final List<({String domain, String name})> sites;
@@ -191,7 +215,7 @@ class _TrendingRegion {
     required this.languageCode,
     required this.regionKeyword,
     required this.tavilyCountry,
-    required this.ddgRegion,
+    required this.bingLocale,
     required this.sites,
   });
 
@@ -276,7 +300,7 @@ class _TrendingRegion {
       'CN' => (
         region: '中国大陆',
         tavily: 'china',
-        ddg: 'cn-zh',
+        bing: 'zh-CN',
         sites: [
           (domain: 'movie.douban.com', name: '豆瓣'),
           (domain: 'maoyan.com', name: '猫眼'),
@@ -287,7 +311,7 @@ class _TrendingRegion {
       'HK' => (
         region: '香港',
         tavily: 'hong kong',
-        ddg: 'hk-tzh',
+        bing: 'zh-HK',
         sites: [
           (domain: 'movie.douban.com', name: '豆瓣'),
           (domain: 'hk01.com', name: '香港01'),
@@ -298,7 +322,7 @@ class _TrendingRegion {
       'TW' => (
         region: '台灣',
         tavily: 'taiwan',
-        ddg: 'tw-tzh',
+        bing: 'zh-TW',
         sites: [
           (domain: 'tw.movies.yahoo.com', name: 'Yahoo奇摩電影'),
           (domain: 'movie.douban.com', name: '豆瓣'),
@@ -309,7 +333,7 @@ class _TrendingRegion {
       'US' => (
         region: 'United States',
         tavily: 'united states',
-        ddg: 'us-en',
+        bing: 'en-US',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -320,7 +344,7 @@ class _TrendingRegion {
       'GB' => (
         region: 'United Kingdom',
         tavily: 'united kingdom',
-        ddg: 'uk-en',
+        bing: 'en-GB',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -331,7 +355,7 @@ class _TrendingRegion {
       'CA' => (
         region: 'Canada',
         tavily: 'canada',
-        ddg: 'ca-en',
+        bing: 'en-CA',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -342,7 +366,7 @@ class _TrendingRegion {
       'AU' => (
         region: 'Australia',
         tavily: 'australia',
-        ddg: 'au-en',
+        bing: 'en-AU',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -353,7 +377,7 @@ class _TrendingRegion {
       'IN' => (
         region: 'India',
         tavily: 'india',
-        ddg: 'in-en',
+        bing: 'en-IN',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'bookmyshow.com', name: 'BookMyShow'),
@@ -364,7 +388,7 @@ class _TrendingRegion {
       'JP' => (
         region: '日本',
         tavily: 'japan',
-        ddg: 'jp-jp',
+        bing: 'ja-JP',
         sites: [
           (domain: 'eiga.com', name: '映画.com'),
           (domain: 'filmarks.com', name: 'Filmarks'),
@@ -375,7 +399,7 @@ class _TrendingRegion {
       'KR' => (
         region: '대한민국',
         tavily: 'south korea',
-        ddg: 'kr-kr',
+        bing: 'ko-KR',
         sites: [
           (domain: 'movie.naver.com', name: '네이버 영화'),
           (domain: 'watcha.com', name: '왓챠'),
@@ -386,7 +410,7 @@ class _TrendingRegion {
       'DE' => (
         region: 'Deutschland',
         tavily: 'germany',
-        ddg: 'de-de',
+        bing: 'de-DE',
         sites: [
           (domain: 'filmstarts.de', name: 'FILMSTARTS'),
           (domain: 'moviepilot.de', name: 'Moviepilot'),
@@ -397,7 +421,7 @@ class _TrendingRegion {
       'FR' => (
         region: 'France',
         tavily: 'france',
-        ddg: 'fr-fr',
+        bing: 'fr-FR',
         sites: [
           (domain: 'allocine.fr', name: 'AlloCiné'),
           (domain: 'senscritique.com', name: 'SensCritique'),
@@ -408,7 +432,7 @@ class _TrendingRegion {
       'ES' => (
         region: 'España',
         tavily: 'spain',
-        ddg: 'es-es',
+        bing: 'es-ES',
         sites: [
           (domain: 'filmaffinity.com', name: 'FilmAffinity'),
           (domain: 'sensacine.com', name: 'SensaCine'),
@@ -419,7 +443,7 @@ class _TrendingRegion {
       'MX' => (
         region: 'México',
         tavily: 'mexico',
-        ddg: 'mx-es',
+        bing: 'es-MX',
         sites: [
           (domain: 'sensacine.com.mx', name: 'SensaCine'),
           (domain: 'imdb.com', name: 'IMDb'),
@@ -430,7 +454,7 @@ class _TrendingRegion {
       'IT' => (
         region: 'Italia',
         tavily: 'italy',
-        ddg: 'it-it',
+        bing: 'it-IT',
         sites: [
           (domain: 'mymovies.it', name: 'MYmovies'),
           (domain: 'comingsoon.it', name: 'ComingSoon'),
@@ -441,7 +465,7 @@ class _TrendingRegion {
       'BR' => (
         region: 'Brasil',
         tavily: 'brazil',
-        ddg: 'br-pt',
+        bing: 'pt-BR',
         sites: [
           (domain: 'adorocinema.com', name: 'AdoroCinema'),
           (domain: 'imdb.com', name: 'IMDb'),
@@ -452,7 +476,7 @@ class _TrendingRegion {
       'RU' => (
         region: 'Россия',
         tavily: 'russia',
-        ddg: 'ru-ru',
+        bing: 'ru-RU',
         sites: [
           (domain: 'kinopoisk.ru', name: 'Кинопоиск'),
           (domain: 'imdb.com', name: 'IMDb'),
@@ -463,7 +487,7 @@ class _TrendingRegion {
       'ID' => (
         region: 'Indonesia',
         tavily: 'indonesia',
-        ddg: 'id-id',
+        bing: 'id-ID',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'vidio.com', name: 'Vidio'),
@@ -474,7 +498,7 @@ class _TrendingRegion {
       'TH' => (
         region: 'ประเทศไทย',
         tavily: 'thailand',
-        ddg: 'th-th',
+        bing: 'th-TH',
         sites: [
           (domain: 'majorcineplex.com', name: 'Major Cineplex'),
           (domain: 'imdb.com', name: 'IMDb'),
@@ -485,7 +509,7 @@ class _TrendingRegion {
       'VN' => (
         region: 'Việt Nam',
         tavily: 'vietnam',
-        ddg: 'vn-vi',
+        bing: 'vi-VN',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'galaxyplay.vn', name: 'Galaxy Play'),
@@ -496,7 +520,7 @@ class _TrendingRegion {
       'SG' => (
         region: 'Singapore',
         tavily: 'singapore',
-        ddg: 'sg-en',
+        bing: 'en-SG',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -507,7 +531,7 @@ class _TrendingRegion {
       'MY' => (
         region: 'Malaysia',
         tavily: 'malaysia',
-        ddg: 'my-en',
+        bing: 'en-MY',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -518,7 +542,7 @@ class _TrendingRegion {
       'PH' => (
         region: 'Philippines',
         tavily: 'philippines',
-        ddg: 'ph-en',
+        bing: 'en-PH',
         sites: [
           (domain: 'imdb.com', name: 'IMDb'),
           (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -534,7 +558,7 @@ class _TrendingRegion {
         languageCode: language,
         regionKeyword: mapped.region,
         tavilyCountry: mapped.tavily,
-        ddgRegion: mapped.ddg,
+        bingLocale: mapped.bing,
         sites: mapped.sites,
       );
     }
@@ -545,7 +569,7 @@ class _TrendingRegion {
       languageCode: language,
       regionKeyword: country.isEmpty ? '' : country,
       tavilyCountry: '',
-      ddgRegion: country.isEmpty ? '' : '${country.toLowerCase()}-$language',
+      bingLocale: country.isEmpty ? '' : '$language-$country',
       sites: const [
         (domain: 'imdb.com', name: 'IMDb'),
         (domain: 'rottentomatoes.com', name: 'Rotten Tomatoes'),
@@ -807,13 +831,6 @@ class _TrendingRegion {
     _ => (trending: 'trending', ranking: 'ranking', best: 'best'),
   };
 
-  String _dateKeyword(DateTime now) => switch (languageCode) {
-    'zh' || 'ja' => '${now.year}年${now.month}月${now.day}日',
-    'ko' => '${now.year}년 ${now.month}월 ${now.day}일',
-    'en' => '${_monthNames[now.month - 1]} ${now.day}, ${now.year}',
-    _ => '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
-  };
-
   String _monthKeyword(DateTime now) => switch (languageCode) {
     'zh' || 'ja' => '${now.year}年${now.month}月',
     'ko' => '${now.year}년 ${now.month}월',
@@ -836,44 +853,61 @@ class _TrendingRegion {
     'December',
   ];
 
-  /// 检索词组：当地权威站 site: 限定在前，通用一组带区域收尾；
-  /// 每组都带年月日（或年月）时效与区域关键词。
+  /// 检索词组：通用榜单词在前（榜单文章多在新闻/自媒体站，
+  /// 摘要里一串《作品名》最好抽），权威站 site: 限定只留一组
+  /// 补条目页。时效只带年月/年份——旧版每组都带年月日+区域词
+  /// （如「2026年12月27日 热门综艺 排行榜 中国大陆」），搜索引擎
+  /// 按字面匹配日期与区域，把结果收窄到个位数且多是无关条目页，
+  /// 提取后只剩一条。区域收敛交给 Bing cc/setlang 与
+  /// Tavily country 参数，不再写进检索词。
   List<String> queries(String category, String preference, DateTime now) {
     final cat = _localizedCategory(category);
     final pref = preference.trim().isEmpty ? '' : ' ${preference.trim()}';
-    final date = _dateKeyword(now);
     final month = _monthKeyword(now);
-    final region = regionKeyword;
     String site(int i) => 'site:${sites[i.clamp(0, sites.length - 1)].domain}';
     return switch (languageCode) {
       'zh' => [
-        '${site(0)} $date 热门$cat$pref 排行榜 $region',
-        '${site(0)} ${now.year} $cat$pref 热门 评分 榜单',
-        '${site(1)} $month 热门$cat$pref 热度榜 $region',
-        '${site(2)} $date $cat$pref 热度 排行',
-        '$date $region 最新热门$cat$pref 推荐',
+        '$month 热门$cat 排行榜$pref',
+        '${now.year} 热播$cat 热度榜$pref',
+        '$month 最新$cat 推荐$pref',
+        '${sites[1.clamp(0, sites.length - 1)].name} $cat 热度榜 $month$pref',
+        '${site(0)} $cat 热门 评分$pref',
       ],
       'ja' => [
-        '${site(0)} $date 人気$cat$pref ランキング $region',
-        '${site(1)} ${now.year} $cat$pref 人気 ランキング',
-        '${site(2)} $month 人気$cat$pref $region',
-        '${site(3)} $date $cat$pref 人気',
-        '$date $region 人気$cat$pref ランキング おすすめ',
+        '$month 人気$cat ランキング$pref',
+        '${now.year} $cat 人気 ランキング$pref',
+        '$month $cat おすすめ 人気$pref',
+        '${site(0)} $cat 人気$pref',
+        '${site(1)} ${now.year} $cat ランキング$pref',
       ],
       'ko' => [
-        '${site(0)} $date 인기 $cat$pref 랭킹 $region',
-        '${site(1)} ${now.year} $cat$pref 인기 순위',
-        '${site(2)} $month 인기 $cat$pref $region',
-        '${site(3)} $date $cat$pref 인기',
-        '$date $region 인기 $cat$pref 랭킹 추천',
+        '$month 인기 $cat 랭킹$pref',
+        '${now.year} $cat 인기 순위$pref',
+        '$month $cat 추천 인기$pref',
+        '${site(0)} $cat 인기$pref',
+        '${site(1)} ${now.year} $cat 랭킹$pref',
       ],
       _ => [
-        '${site(0)} ${_words.trending} $cat$pref $date $region',
-        '${site(1)} ${_words.best} $cat$pref $month $region ${_words.ranking}',
-        '${site(2)} ${_words.trending} $cat$pref $date',
-        '${site(0)} ${now.year} $cat$pref ${_words.ranking} $region',
-        '$date $region ${_words.trending} $cat$pref ${_words.best}',
+        '$month ${_words.trending} $cat ${_words.ranking}$pref',
+        '${now.year} ${_words.best} $cat ${_words.ranking}$pref',
+        '$month ${_words.trending} $cat$pref',
+        '${site(0)} ${_words.trending} $cat$pref',
+        '${site(1)} ${now.year} $cat ${_words.ranking}$pref',
       ],
+    };
+  }
+
+  /// 第一轮抽出的作品不足一张清单时（<5）的放宽检索词：
+  /// 去时效、去站点限定，只留类别+榜单话术，宁可旧一点
+  /// 也要凑满清单，不让用户只看到一条。
+  List<String> broadQueries(String category, String preference, DateTime now) {
+    final cat = _localizedCategory(category);
+    final pref = preference.trim().isEmpty ? '' : ' ${preference.trim()}';
+    return switch (languageCode) {
+      'zh' => ['${now.year} $cat 排行榜$pref', '热门$cat 推荐$pref', '$cat 热度榜 TOP10$pref'],
+      'ja' => ['${now.year} $cat ランキング$pref', '人気$cat おすすめ$pref'],
+      'ko' => ['${now.year} $cat 랭킹$pref', '인기 $cat 추천$pref'],
+      _ => ['${now.year} ${_words.trending} $cat ${_words.ranking}$pref', '${_words.best} $cat ${_words.ranking}$pref'],
     };
   }
 }
@@ -886,23 +920,218 @@ class AiTools {
   AiTools({AiConfig? config}) : config = config ?? AiConfig.loadSync();
 
   /// 最近一次卡片结果（search_media/continue_watching/list_favorites/
-  /// find_sources_online/find_live_streams 写入），
-  /// play_media/open_detail/play_live_stream 按 1 起 index 引用。
+  /// find_sources_online/find_subscription_sources 写入），
+  /// play_media/open_detail 按 1 起 index 引用。
   List<AiResultItem> lastResults = [];
+
+  /// 搜索预留池：一次搜索最多备 10 个播放源，上屏只显示前 5 个
+  /// （[lastResults]），其余 5 个留在这里不上屏、不进编号指代。
+  /// 上屏的源播放失败被剔除时，从池里按顺序补一张上屏凑满 5 个；
+  /// 池子用尽后才随失败逐张减少。新一组结果产生时旧池作废。
+  List<AiResultItem> _reserveResults = [];
+
+  int _resultGroupSeq = 0;
+
+  /// 已上过屏并退场的卡片组：点击触发问答、继续对话、关闭、
+  /// 被新组替换后登记，UI 据此拒绝同一组再次上屏（兜底展示
+  /// lastResults、找源失败恢复旧清单、保存源原地更新等路径
+  /// 都可能把旧组再推给 UI）。编号指代仍可用 lastResults。
+  final Set<int> _retiredResultGroupIds = {};
+
+  /// 本次会话已推荐过的热门作品（类别 → 作品名核心集）。
+  /// 榜单/检索每次返回同一批、顺序不变，没有这份记录，
+  /// 用户说「换一波」拿到的还是那 5 部。find_trending
+  /// 出卡即登记，下一波自动排除；重启应用新会话清零。
+  final Map<String, Set<String>> _shownTrendingCores = {};
+
+  bool isResultGroupRetired(int groupId) => groupId != 0 && _retiredResultGroupIds.contains(groupId);
+
+  void markResultGroupRetired(int groupId) {
+    if (groupId != 0) _retiredResultGroupIds.add(groupId);
+  }
+
+  /// 本次提交/点卡退场的卡片组：工具执行抛异常报「执行失败，
+  /// 请稍后重试」时，这一组要重新自动上屏让用户重试/换一张，
+  /// 不能只剩一句错误提示、卡片没了。手动关闭卡片不登记，
+  /// 关闭后无关工具失败不把卡片推回来；新一组结果产生后
+  /// 旧登记自动失效（见 _setResults）。
+  int? _reshowOnFailureGroupId;
+
+  /// 本次明确尝试打开的播放源卡片（点卡，或语音/文字明确说
+  /// 「播第几个」）。通用执行失败时不能把这张无法播放的源
+  /// 原样恢复上屏，必须先剔除它，再恢复剩余卡片。
+  AiResultItem? _reshowOnFailureCard;
+
+  void armReshowOnFailure(int groupId, {AiResultItem? attemptedCard}) {
+    _reshowOnFailureGroupId = groupId == 0 ? null : groupId;
+    _reshowOnFailureCard = attemptedCard != null && attemptedCard.kind == AiResultKind.media && attemptedCard.groupId == groupId
+        ? attemptedCard
+        : null;
+  }
+
+  void disarmReshowOnFailure() {
+    _reshowOnFailureGroupId = null;
+    _reshowOnFailureCard = null;
+  }
+
+  /// 执行失败恢复：登记过的退场卡组换新组号重新上屏
+  /// （旧组号已登记已上屏，原样推会被 UI 拒绝）。
+  /// 本次尝试的播放源先剔除，剩余卡片重新编号后上屏；
+  /// 只剩失败源时剔除后无卡可上。返回恢复结果。
+  ({bool reshown, bool dropped, int remaining}) _reshowArmedResults(
+    void Function(List<AiResultItem>) onResults, {
+    AiResultItem? failedCard,
+  }) {
+    final armed = _reshowOnFailureGroupId;
+    final attempted = _reshowOnFailureCard;
+    disarmReshowOnFailure();
+    if (lastResults.isEmpty) return (reshown: false, dropped: false, remaining: 0);
+
+    // 工具参数指向的卡片优先于提交时预登记的卡片：模型实际
+    // 尝试的是哪一张，就剔除哪一张。即使登记已因新结果失效，
+    // 只要失败卡仍在当前结果中，也不能把它原样留给用户重试。
+    final failed = failedCard ?? attempted;
+    if (failed != null && failed.kind == AiResultKind.media && lastResults.any((card) => identical(card, failed))) {
+      final remaining = _dropFailedCard(failed, onResults);
+      return (reshown: remaining > 0, dropped: true, remaining: remaining);
+    }
+
+    if (armed == null || lastResults.first.groupId != armed || !isResultGroupRetired(armed)) {
+      return (reshown: false, dropped: false, remaining: lastResults.length);
+    }
+    final groupId = ++_resultGroupSeq;
+    for (final card in lastResults) {
+      card.groupId = groupId;
+    }
+    onResults(List.of(lastResults));
+    return (reshown: true, dropped: false, remaining: lastResults.length);
+  }
 
   List<_TempCandidate> _tempCandidates = [];
 
-  /// 最近一次 find_live_streams 的全部线路（与直播卡同序，延迟升序），
-  /// play_live_stream 以它作播放页的线路列表。
-  List<_LiveLine> _liveLines = [];
+  /// 尚未添加的订阅候选编号（1 起）。候选状态只活在工具层，
+  /// 工具结果不进对话历史，下一轮模型看不到——必须经
+  /// [stateContext] 每轮注入，否则用户说「都加上」时模型
+  /// 不知道已有候选，会重新联网检索。
+  List<int> get pendingSubscriptionIndexes => [
+    for (final c in lastResults)
+      if (c.isSubscription && !c.added) c.index,
+  ];
+
+  /// 当前卡片/候选状态摘要，每轮对话注入系统上下文，
+  /// 让指代操作（都加上/播第二个/保存这个源）有据可依。
+  String get stateContext {
+    if (lastResults.isEmpty) return '';
+    final lines = [
+      for (final c in lastResults)
+        '第 ${c.index} 个：${c.title}'
+            '${c.isSubscription ? '（订阅候选${c.added ? '，已添加' : '，尚未添加'}）' : ''}',
+    ];
+    final pending = pendingSubscriptionIndexes;
+    final retired = lastResults.isNotEmpty && isResultGroupRetired(lastResults.first.groupId);
+    return '【当前屏幕状态】上一轮结果${retired ? '卡片已退场（编号仍可指代，不要说卡片还在屏幕上）' : '卡片仍在'}：${lines.join('；')}。'
+        '${pending.isEmpty ? '' : '其中订阅候选 ${pending.join('、')} 尚未添加：用户说「都加/全加/都加上/全部添加」时，必须直接调用 save_temp_source 并传 indexes=$pending 添加这些已有候选，禁止重新调用 find_subscription_sources 联网检索；只有用户明确说再找/换一批/找新的时才重新检索。'}'
+        '用户用编号指代时按以上编号处理，不要重新搜索。以上名称仅供指代，出卡组时不要复述或介绍任何一张，只简短问用户选哪个。';
+  }
+
+  // ---- 本轮指令分类（命令类执行完自动缩回悬浮按钮） ----
+
+  /// 本轮是否执行过一次性命令（播放控制/打开页面/改设置等）：
+  /// 这类指令执行完不需要多轮对话，播报确认后对话自动缩回
+  /// 悬浮按钮。找片/热门/订阅候选等出卡等选的长任务
+  /// 置 [_turnNeedsDialogue]，保留对话等用户选。
+  bool _turnHasCommand = false;
+  bool _turnNeedsDialogue = false;
+
+  /// 每轮提交前调用，重置本轮分类。
+  void beginTurn() {
+    _turnHasCommand = false;
+    _turnNeedsDialogue = false;
+  }
+
+  /// 本轮是纯命令轮：有命令成功执行、且没有任何需要留对话
+  /// 等用户下一步的工具。工具失败也算需要留对话（让用户重试/
+  /// 澄清），不缩回把错误藏起来。
+  bool get turnIsOneShotCommand => _turnHasCommand && !_turnNeedsDialogue;
+
+  void _recordTurnTool(String name, Map<String, dynamic> args, Map<String, dynamic> result) {
+    if (result['ok'] != true) {
+      _turnNeedsDialogue = true;
+      return;
+    }
+    switch (name) {
+      // 出卡/出清单等用户选的长任务：保留对话。
+      case 'search_media':
+      case 'find_trending':
+      case 'pick_recommendation':
+      case 'continue_watching':
+      case 'list_favorites':
+      case 'find_sources_online':
+      case 'find_subscription_sources':
+      case 'live_guide':
+        _turnNeedsDialogue = true;
+      // 一次性命令：执行完即可缩回。
+      case 'play_media':
+      case 'open_detail':
+      case 'playback_control':
+      case 'open_page':
+        _turnHasCommand = true;
+      case 'play_live':
+      case 'find_live_streams':
+      case 'play_live_channel':
+      case 'play_live_stream':
+      case 'find_live_sources':
+        // 直播播出/源已添加是命令，播报后缩回；没找到合格源
+        // 要留对话让用户换频道或重试。
+        if (result['playing'] != null || (result['addedSources'] as int? ?? 0) > 0) {
+          _turnHasCommand = true;
+        } else {
+          _turnNeedsDialogue = true;
+        }
+      case 'save_temp_source':
+        // 还有候选没添加时用户可能继续加，留对话；全加完才缩回。
+        if (pendingSubscriptionIndexes.isEmpty) {
+          _turnHasCommand = true;
+        } else {
+          _turnNeedsDialogue = true;
+        }
+      case 'app_config':
+        // 查询类是问答，留对话听追问；改设置/订阅操作是命令。
+        const queries = {
+          'get_settings',
+          'get_version',
+          'list_subscriptions',
+          'list_fonts',
+          'remote_get',
+          'ai_get_config',
+          'ai_list_voices',
+        };
+        if (queries.contains(args['action']?.toString() ?? '')) {
+          _turnNeedsDialogue = true;
+        } else {
+          _turnHasCommand = true;
+        }
+      case 'library_action':
+        if ((args['action']?.toString() ?? '') == 'list_search_history') {
+          _turnNeedsDialogue = true;
+        } else {
+          _turnHasCommand = true;
+        }
+      default:
+        _turnNeedsDialogue = true;
+    }
+  }
 
   static const _maxCards = 5;
+
+  /// 搜索预留总数：上屏 5 + 预留 5，失败剔除后从预留补齐。
+  static const _reserveCards = 10;
   static const _searchTimeout = Duration(seconds: 14);
 
   List<Tool> get definitions => [
     Tool.function(
       name: 'search_media',
-      description: '仅按具体作品名找播放源，用户要添加/寻找订阅源时禁止调用本工具，应走 find_subscription_sources。先搜用户已添加的全部影视订阅源，先搜用户已添加的全部影视订阅源，全名无命中自动回退核心关键词（去季数/年份/后缀）多轮检索；本地仍无结果自动只在 GitHub 找订阅源并在临时源检索，不会直接报没有。query 必须是明确片名；用户只有类型/心情/「最新好看的」等模糊需求、没有具体片名时，禁止用类型词调用本工具，先用 find_trending 联网荐热门或先问清偏好。',
+      description: '仅按具体作品名找播放源，用户要添加/寻找订阅源时禁止调用本工具，应走 find_subscription_sources。先搜用户已添加的全部影视订阅源，先搜用户已添加的全部影视订阅源，全名无命中自动回退核心关键词（去季数/年份/后缀）多轮检索；本地仍无结果时自动去 GitHub 找公开影视订阅源（只找订阅源项目，绝不拿片名去 GitHub 搜影片），校验后只在这些临时订阅源内部检索该作品，不会直接报没有。query 必须是明确片名；用户只有类型/心情/「最新好看的」等模糊需求、没有具体片名时，禁止用类型词调用本工具，先用 find_trending 联网荐热门或先问清偏好。',
       parameters: const {
         'type': 'object',
         'properties': {
@@ -938,8 +1167,8 @@ class AiTools {
       name: 'find_trending',
       description:
           '模糊需求专用：用户没给具体片名，只说类型/心情/时效（如「最新有什么好看的综艺」「最近热播的剧」「来部喜剧」）时用。'
-          '先联网检索当前热门/口碑作品（按设备所在区域选当地权威榜单站点与本地语言检索，如中国豆瓣/猫眼、美国 IMDb/Rotten Tomatoes、日本映画.com，关键词带当前年月日与区域），返回带海报的推荐清单卡片（编号 1 起）展示给用户，等用户选定具体作品后，'
-          '再用 pick_recommendation 按编号去找播放源。禁止跳过本步直接在源里搜类型词。',
+          '中文区域先走豆瓣榜单接口（口碑榜/近期热门/热门标签），豆瓣不可用时回退 Tavily/Bing 网络检索；其他区域按当地权威榜单站点与本地语言联网检索（如美国 IMDb/Rotten Tomatoes、日本映画.com）。返回带海报的推荐清单卡片（编号 1 起）展示给用户，等用户选定具体作品后，'
+          '再用 pick_recommendation 按编号去找播放源。禁止跳过本步直接在源里搜类型词。用户说换一波/都不喜欢/再来几部时，用相同 category/preference 再次调用本工具，工具会自动排除本次会话已推荐过的，不要复述旧清单。',
       parameters: const {
         'type': 'object',
         'properties': {
@@ -953,7 +1182,7 @@ class AiTools {
       name: 'pick_recommendation',
       description:
           '用户选定 find_trending 推荐清单中的一部（按 index 编号，1 起，或用户说「就这个/播第二个」）后用：'
-          '按该作品名走与 search_media 相同链路：本地全名→核心关键词多轮→仍无结果自动只在 GitHub 找订阅源检索，返回可播放卡片。',
+          '按该作品名走与 search_media 相同链路：本地全名→核心关键词多轮→仍无结果自动去 GitHub 找公开影视订阅源（不拿片名搜 GitHub），再在临时源内部检索，返回可播放卡片。',
       parameters: const {
         'type': 'object',
         'properties': {
@@ -963,28 +1192,28 @@ class AiTools {
       },
     ),
     Tool.function(
-      name: 'find_live_streams',
+      name: 'play_live',
       description:
-          '用户想看直播频道（如 CCTV-5、湖南卫视）时用：优先联网搜该频道的直播源直链，'
-          '校验可达并测延迟后按延迟排序返回卡片（编号 1 起），让用户选线路，不要直接播放。',
+          '用户想看直播时用（说了频道如 CCTV-5、湖南卫视，或只说看电视/看直播没说频道）。工具内部走完整流程：'
+          '先查本地直播订阅，本地源里有该频道就把那个源设为使用中（当前是影视首页时首页自动切到直播首页）并播放该频道；'
+          '本地没有直播源、或本地源里没有该频道时，联网寻找直播订阅源（m3u/txt 频道列表），源中没有用户所说频道的直接丢弃，'
+          '继续找，目标 5 个、不足 5 个有几个算几个；检测合格的全部添加到订阅，'
+          '再把最合适的那个设为使用中、切到直播首页播放对应频道。不要先问用户选线路，不要让用户确认添加。'
+          'name 传用户所说的频道名，没说频道时不传。',
       parameters: const {
         'type': 'object',
         'properties': {
-          'name': {'type': 'string', 'description': '频道名'},
+          'name': {'type': 'string', 'description': '频道名，用户没说具体频道时不传'},
         },
-        'required': ['name'],
       },
     ),
     Tool.function(
-      name: 'play_live_stream',
-      description: '播放 find_live_streams 返回的直播源卡片（按 index 编号，1 起）。用户选好线路后用，直接播放不加订阅。',
-      parameters: const {
-        'type': 'object',
-        'properties': {
-          'index': {'type': 'integer', 'description': '直播源卡片编号（1 起）'},
-        },
-        'required': ['index'],
-      },
+      name: 'find_live_sources',
+      description:
+          '订阅管理专用：用户要求添加/寻找直播订阅源（没有要看的具体频道）时用。联网寻找直播订阅源（m3u/txt 频道列表），'
+          '目标 5 个、不足 5 个有几个算几个，检测合格的直接全部添加到订阅，不用等用户确认；'
+          '不切换当前首页（应用里还没有任何订阅时，第一个自动设为使用中）。用户要看某个频道时改用 play_live，不要用本工具。',
+      parameters: const {'type': 'object', 'properties': {}},
     ),
     Tool.function(
       name: 'continue_watching',
@@ -999,9 +1228,9 @@ class AiTools {
     Tool.function(
       name: 'find_sources_online',
       description:
-          '本地源搜不到时联网寻找新的影视订阅源，校验后用临时源搜索该作品并返回卡片。'
+          '本地源搜不到时去 GitHub 寻找公开影视订阅源（GitHub 只找订阅源，绝不拿作品名去 GitHub 搜影片），校验后只在临时源内部搜索该作品并返回卡片。'
           '找源按协议优先级：hghub-plugin 插件协议（manifest/plugin）> LibreTV 协议（sourceList）'
-          '> TVBox 协议（siteList）> CMS 采集接口（cmsApi/cmsList），结果已按此排序，播报时说明源类型。'
+          '> TVBox 协议（siteList）> CMS 采集接口（cmsApi/cmsList），结果已按此排序；出卡组后只简短问用户选哪个，不介绍片名/源名/源类型。'
           'query 传想看的作品名。候选源只给编号，保存用 save_temp_source。',
       parameters: const {
         'type': 'object',
@@ -1014,14 +1243,14 @@ class AiTools {
     Tool.function(
       name: 'find_subscription_sources',
       description:
-          '订阅管理专用：用户要求添加/寻找影视订阅源（没有具体作品）时用。只在 GitHub 按项目排名寻找并逐个校验，'
-          '固定返回 4 条候选：hghub-plugin 插件协议前 2、LibreTV 协议前 2，不用其他协议凑数。'
+          '订阅管理专用：用户要求添加/寻找影视订阅源（没有具体作品）时用。只在 GitHub 寻找 hghub-plugin 与 LibreTV 协议项目，'
+          '按项目最近更新时间排序校验，返回 4-5 条候选，每条来自不同项目、已排除本地已添加的，不用其他协议凑数。'
           '只返回候选源卡片供用户确认，绝不搜索影片、绝不自动添加。确认后用 save_temp_source 按编号添加。',
       parameters: const {'type': 'object', 'properties': {}},
     ),
     Tool.function(
       name: 'save_temp_source',
-      description: '把已校验候选源保存为订阅。用户确认后才用；index 保存一条，indexes 一次保存多条（编号均 1 起）。',
+      description: '把已校验候选源保存为订阅。用户确认后才用；index 保存一条，indexes 一次保存多条（编号均 1 起）。用户说都加/全加时传 indexes 为全部待添加候选编号（见当前屏幕状态），禁止为此重新联网检索。',
       parameters: const {
         'type': 'object',
         'properties': {
@@ -1100,7 +1329,7 @@ class AiTools {
       name: 'open_page',
       description:
           '打开应用页面。page: settings/subscriptions/ai_settings/remote/favorites/history/live_home/vod_home。'
-          '用户说打开设置/订阅管理/AI配置/收藏/历史/回直播/回影视时用。',
+          '用户说打开设置/订阅管理/模型配置/收藏/历史/回直播/回影视时用。',
       parameters: const {
         'type': 'object',
         'properties': {
@@ -1118,27 +1347,55 @@ class AiTools {
     void Function(List<AiResultItem>)? onResults,
     void Function(String)? onStatus,
   }) async {
+    // 对话页挂在 Navigator 之上的自有 Overlay 里，它的 context
+    // 没有 Navigator 祖先：点卡片直接传对话页 context 进来时，
+    // 播放/详情/直播/打开页面里的 Navigator.of(ctx) 会抛错，
+    // 被当成「这个源打开失败」剔除——源其实能播。语音路径
+    // 传的本来就是根 Navigator context，所以只有点卡失败。
+    // 工具层统一换根 Navigator context，两个入口同路。
+    final rootContext = AppToast.navigatorKey.currentContext;
+    final effectiveCtx = rootContext != null && rootContext.mounted ? rootContext : ctx;
+    final result = await _executeInner(effectiveCtx, name, args, onResults: onResults, onStatus: onStatus);
+    _recordTurnTool(name, args, result);
+    return result;
+  }
+
+  Future<Map<String, dynamic>> _executeInner(
+    BuildContext ctx,
+    String name,
+    Map<String, dynamic> args, {
+    void Function(List<AiResultItem>)? onResults,
+    void Function(String)? onStatus,
+  }) async {
     onResults ??= (_) {};
     onStatus ??= (_) {};
     if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
+    // 执行前锁定本次尝试的卡片对象。失败剔除后编号会前移，
+    // catch 里再按编号取卡可能误伤下一张，不能那样恢复。
+    final attemptedToolCard = name == 'play_media' || name == 'open_detail' ? _cardAt(args) : null;
     try {
       switch (name) {
         case 'search_media':
           return await _searchMedia(args['query']?.toString() ?? '', onResults, onStatus);
         case 'play_media':
-          return await _playMedia(ctx, args, onStatus);
+          return await _playMedia(ctx, args, onResults, onStatus);
         case 'open_detail':
-          return _openDetail(ctx, args);
+          return _openDetail(ctx, args, onResults);
         case 'find_trending':
           return await _findTrending(args, onResults, onStatus);
         case 'pick_recommendation':
           return await _pickRecommendation(args, onResults, onStatus);
+        case 'play_live':
+        // 旧名兼容同一会话的历史调用：语义统一为新直播流程
+        // （本地查频道→联网找源添加→设使用中切首页播放）。
         case 'find_live_streams':
-        // 旧名兼容同一会话的历史调用：语义已改为列源让选，不直接播。
         case 'play_live_channel':
-          return await _findLiveStreams(args['name']?.toString() ?? '', onResults, onStatus);
+          return await _playLive(ctx, args['name']?.toString() ?? '', onStatus);
         case 'play_live_stream':
-          return _playLiveStream(ctx, args, onStatus);
+          final card = _cardAt(args);
+          return await _playLive(ctx, card?.title ?? args['name']?.toString() ?? '', onStatus);
+        case 'find_live_sources':
+          return await _findLiveSources(onStatus);
         case 'continue_watching':
           return await _continueWatching(onResults, onStatus);
         case 'list_favorites':
@@ -1158,13 +1415,32 @@ class AiTools {
         case 'live_guide':
           return await AiPlaybackBus.dispatch('live_guide', args);
         case 'open_page':
-          return _openPage(ctx, args['page']?.toString() ?? '');
+          return await _openPage(ctx, args['page']?.toString() ?? '');
         default:
           return {'ok': false, 'error': '未知工具: $name'};
       }
     } catch (e) {
       LogUtil.v('AI 工具 $name 执行失败: $e');
-      return {'ok': false, 'error': '执行失败，请稍后重试'};
+      // 报「执行失败，请稍后重试」时，本次退场的卡片组重新
+      // 自动上屏（点卡/语音都经 onResults 回 UI，退场动画
+      // 未结束时 UI 排队入场）。若失败的是明确尝试的播放源，
+      // 先剔除该源，只恢复剩余卡片，不能原样上屏让用户再点。
+      final recovery = _reshowArmedResults(onResults, failedCard: attemptedToolCard);
+      return {
+        'ok': false,
+        'error': recovery.dropped
+            ? recovery.remaining > 0
+                  ? '执行失败，已剔除无法播放的源，剩余 ${recovery.remaining} 个卡片已重新上屏'
+                  : '执行失败，已剔除无法播放的源'
+            : recovery.reshown
+            ? '执行失败，请稍后重试，卡片已重新上屏'
+            : '执行失败，请稍后重试',
+        if (recovery.dropped) 'remaining': recovery.remaining,
+        if (recovery.dropped && recovery.remaining > 0)
+          'message': '无法播放的源已剔除，剩余播放源已重新上屏。只简短让用户选另一个（说编号或点卡片），不要逐个介绍。'
+        else if (recovery.reshown)
+          'message': '卡片组已重新上屏。只简短告诉用户执行失败、可重试或选另一张，不要重新搜索，不要逐个介绍。',
+      };
     }
   }
 
@@ -1231,18 +1507,31 @@ class AiTools {
     if (sources.isNotEmpty) {
       onStatus('正在 ${sources.length} 个本地源里搜索「$q」…');
       final local = await _searchSourcesWithFallback(sources, variants, onStatus: onStatus);
-      final cards = _toCards(local.hits, query: q, queries: variants);
-      if (cards.isNotEmpty) {
+      if (local.hits.isNotEmpty) {
+        // 本地有命中就直接出卡：超过 10 组优先取前 10 组
+        // （上屏 5 + 预留 5），不足 10 组有几组算几组全部
+        // 进卡组，不联网补足到 10。
+        final localHits = [
+          for (final hit in local.hits) (session: hit.session, item: hit.item, tempSourceUrl: hit.tempSourceUrl, sourceKind: 'local'),
+        ];
+        final cards = _toCards(localHits, query: q, queries: variants);
         _setResults(cards, onResults);
+        // 上屏只显示前 5 个，其余进预留池；回传模型的 count/清单
+        // 只算上屏的，预留的不进编号指代。
+        final shown = lastResults;
+        onStatus(
+          _reserveResults.isEmpty ? '找到 ${cards.length} 条，上屏 ${shown.length} 个' : '找到 ${cards.length} 条，上屏 ${shown.length} 个，其余预留补齐',
+        );
         return {
           'ok': true,
-          'count': cards.length,
+          'count': shown.length,
+          'reserveCount': _reserveResults.length,
           'searchedQueries': local.attempted,
           'matchedQuery': local.matchedQuery,
-          'results': cards.map((e) => e.toToolJson()).toList(),
+          'results': shown.map((e) => e.toToolJson()).toList(),
           'message': local.matchedQuery == q
-              ? '本地源找到 ${cards.length} 条，已出卡片。'
-              : '全名「$q」本地无命中，已自动回退核心关键词「${local.matchedQuery}」找到 ${cards.length} 条，已出卡片；播报时说明结果可能含其他季/版本，让用户确认。',
+              ? '本地源找到 ${shown.length} 条，已出卡组。只简短问用户选哪个（说编号或点卡片），不要念任何一张的片名/源名，不要逐个介绍。'
+              : '全名本地无命中，已自动回退核心关键词找到 ${shown.length} 条，已出卡组。只简短问用户选哪个，可带一句可能含其他季/版本；不要念任何一张的片名/源名，不要逐个介绍。',
         };
       }
     }
@@ -1254,10 +1543,10 @@ class AiTools {
         'ok': true,
         'count': 0,
         'searchedQueries': variants,
-        'message': '本地源按 ${variants.join(' / ')} 都没搜到，联网找源已关闭。明确告诉用户去 AI 设置打开联网找源后可自动去 GitHub 找订阅源，不要只说没有。',
+        'message': '本地源按 ${variants.join(' / ')} 都没搜到，联网找源已关闭。明确告诉用户去 AI 设置打开联网找源后可自动去 GitHub 找公开影视订阅源、再在源里搜这部片，不要只说没有。',
       };
     }
-    onStatus('本地没搜到，正在 GitHub 找「$q」的订阅源…');
+    onStatus('本地没搜到，正在 GitHub 寻找公开影视订阅源…');
     final online = await _findSourcesOnline(q, onResults, onStatus);
     return {
       ...online,
@@ -1310,10 +1599,30 @@ class AiTools {
     return false;
   }
 
-  /// 按顺序逐源检索、找到即停：源按传入顺序（本地订阅顺序/
-  /// 联网候选协议优先级顺序）一个一个查，单源内按回退链
-  /// 全名→核心词多轮；某源出现相关命中立刻停，不再查后面的源。
-  /// 无关命中不算找到（源站塞的条目不能挡住后续源）。
+  /// 标题与搜索词的接近度：精确同名 0、包含搜索词 1、
+  /// 被搜索词包含 2、其余 3，越小越靠前。
+  static int _titleScore(String title, List<String> queries) {
+    final t = _normalizeTitle(title);
+    var best = 3;
+    for (final q in queries) {
+      final n = _normalizeTitle(q);
+      if (n.isEmpty) continue;
+      if (t == n) return 0;
+      if (t.contains(n)) best = best > 1 ? 1 : best;
+      if (n.contains(t) && t.length >= 2) best = best > 2 ? 2 : best;
+    }
+    return best;
+  }
+
+  /// 多源拼凑检索：源按传入顺序（本地订阅顺序/联网候选协议
+  /// 优先级顺序）6 并发查，单源内按回退链全名→核心词多轮。
+  /// 一直查到凑满 10 个返回相关结果的不同播放源、或全部源
+  /// 查完为止，再出卡（上屏显示前 5，失败剔除后从预留补齐）；
+  /// 不设源数量上限截断——只查前 N 个源时，前 N 个里只有
+  /// 5 个命中就拼到 5 个出卡，后面的源根本没查。不足 10 个
+  /// 有几组算几组全部进卡组，不联网补足。预留池每源只出
+  /// 最相关的一条，10 组就是 10 个不同播放源，不拿同一源的
+  /// 第二条充数。无关命中不算返回结果（不占名额）。
   Future<
     ({
       List<({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})> hits,
@@ -1326,38 +1635,51 @@ class AiTools {
     List<String> variants, {
     Map<String, String> tempUrlBySourceId = const {},
     Map<String, String> tempKindBySourceId = const {},
-    int maxSources = 24,
     void Function(String)? onStatus,
   }) async {
+    // 同一源出现在多个订阅时只查排最前的那份，不重复占名额。
+    final seenIds = <String>{};
+    final queue = [
+      for (final info in sources)
+        if (seenIds.add(info.id)) info,
+    ];
     final attempted = <String>{};
-    for (final info in sources.take(maxSources)) {
+    final returning =
+        <({int order, VodSourceSession session, List<VodItem> items, String matchedQuery, String? tempSourceUrl, String sourceKind})>[];
+
+    Future<void> searchOne(int order, PluginSourceInfo info) async {
       VodSourceSession? session;
       try {
         session = await VodSourceSession.open(info).timeout(_searchTimeout);
         if (!session.hasSearch) {
           session.dispose();
-          continue;
+          return;
         }
         for (final variant in variants) {
           attempted.add(variant);
-          if (variant != variants.first) {
-            onStatus?.call('「${info.name}」全名没搜到，改用核心关键词「$variant」再搜…');
-          }
           final page = await session.search(variant).timeout(_searchTimeout);
-          final items = page.items
-              .where((e) => e.id.isNotEmpty && e.title.isNotEmpty && _isRelevantTitle(e.title, variants))
-              .take(5)
-              .toList();
-          if (items.isNotEmpty) {
-            return (
-              hits: [
-                for (final item in items)
-                  (session: session, item: item, tempSourceUrl: tempUrlBySourceId[info.id], sourceKind: tempKindBySourceId[info.id] ?? ''),
-              ],
-              matchedQuery: variant,
-              attempted: attempted.toList(),
-            );
-          }
+          final seenItemIds = <String>{};
+          final relevant = [
+            for (final item in page.items)
+              if (item.id.isNotEmpty && item.title.isNotEmpty && _isRelevantTitle(item.title, variants) && seenItemIds.add(item.id)) item,
+          ];
+          if (relevant.isEmpty) continue;
+          // 源内按标题接近度排，同档保持源站返回顺序。
+          final ranked = [for (var i = 0; i < relevant.length; i++) (index: i, item: relevant[i])]
+            ..sort((a, b) {
+              final byScore = _titleScore(a.item.title, variants).compareTo(_titleScore(b.item.title, variants));
+              return byScore != 0 ? byScore : a.index.compareTo(b.index);
+            });
+          returning.add((
+            order: order,
+            session: session,
+            items: [for (final e in ranked.take(_reserveCards)) e.item],
+            matchedQuery: variant,
+            tempSourceUrl: tempUrlBySourceId[info.id],
+            sourceKind: tempKindBySourceId[info.id] ?? '',
+          ));
+          onStatus?.call(returning.length < _reserveCards ? '已从 ${returning.length} 个源拼到结果，继续找其他源…' : '已从 ${returning.length} 个源拼到结果');
+          return;
         }
         session.dispose();
       } catch (e) {
@@ -1365,14 +1687,45 @@ class AiTools {
         session?.dispose();
       }
     }
+
+    var cursor = 0;
+    Future<void> worker() async {
+      while (cursor < queue.length && returning.length < _reserveCards) {
+        final order = cursor++;
+        await searchOne(order, queue[order]);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 6 && i < queue.length; i++) worker()]);
+
+    // 按源顺序取前 10 个有结果的源；在途检索多返回的源释放会话。
+    returning.sort((a, b) => a.order.compareTo(b.order));
+    final selected = returning.take(_reserveCards).toList();
+    for (final extra in returning.skip(_reserveCards)) {
+      extra.session.dispose();
+    }
+    // 每源只出最相关的一条：拼的是 10 个不同播放源，
+    // 同一源的其余结果不进预留池充数。
+    final hits = <({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})>[
+      for (final source in selected)
+        (session: source.session, item: source.items.first, tempSourceUrl: source.tempSourceUrl, sourceKind: source.sourceKind),
+    ];
     return (
-      hits: const <({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})>[],
-      matchedQuery: '',
-      attempted: attempted.toList(),
+      hits: hits,
+      matchedQuery: selected.isEmpty
+          ? ''
+          : selected.any((e) => e.matchedQuery == variants.first)
+          ? variants.first
+          : selected.first.matchedQuery,
+      attempted: [
+        for (final variant in variants)
+          if (attempted.contains(variant)) variant,
+      ],
     );
   }
 
-  /// 命中转卡片：标题与搜索词越接近越靠前，同名同源去重，截前 5。
+  /// 命中转卡片：标题与搜索词越接近越靠前，同名同源去重，截前 10
+  /// （上屏 5 + 预留 5，见 [_reserveResults]）。
   /// 未入选命中的会话释放，避免运行时泄漏。
   List<AiResultItem> _toCards(
     List<({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})> hits, {
@@ -1380,30 +1733,22 @@ class AiTools {
     List<String>? queries,
   }) {
     final allQueries = queries ?? [query];
-    int score(VodItem item) {
-      final title = _normalizeTitle(item.title);
-      var best = 3;
-      for (final q in allQueries) {
-        final n = _normalizeTitle(q);
-        if (title == n) return 0;
-        if (title.contains(n)) best = best > 1 ? 1 : best;
-        if (n.contains(title) && title.length >= 2) best = best > 2 ? 2 : best;
-      }
-      return best;
-    }
 
-    // 标题接近度优先，同档按源协议优先级（插件 > 源列表 > 站点配置 > 采集）。
-    final sorted = [...hits]
+    // 标题接近度优先，同档按源协议优先级（插件 > 源列表 > 站点
+    // 配置 > 采集），再同档保持多源拼凑的入选顺序。
+    final ranked = [for (var i = 0; i < hits.length; i++) (index: i, hit: hits[i])]
       ..sort((a, b) {
-        final byScore = score(a.item).compareTo(score(b.item));
+        final byScore = _titleScore(a.hit.item.title, allQueries).compareTo(_titleScore(b.hit.item.title, allQueries));
         if (byScore != 0) return byScore;
-        return _sourcePriority(a.sourceKind).compareTo(_sourcePriority(b.sourceKind));
+        final byPriority = _sourcePriority(a.hit.sourceKind).compareTo(_sourcePriority(b.hit.sourceKind));
+        return byPriority != 0 ? byPriority : a.index.compareTo(b.index);
       });
+    final sorted = [for (final e in ranked) e.hit];
     final seen = <String>{};
     final cards = <AiResultItem>[];
     final usedSessions = <VodSourceSession>{};
     for (final hit in sorted) {
-      if (cards.length >= _maxCards) break;
+      if (cards.length >= _reserveCards) break;
       if (!seen.add('${hit.session.info.id}|${hit.item.id}')) continue;
       usedSessions.add(hit.session);
       cards.add(
@@ -1430,17 +1775,43 @@ class AiTools {
     return cards;
   }
 
-  void _setResults(List<AiResultItem> cards, void Function(List<AiResultItem>) onResults) {
+  void _setResults(List<AiResultItem> cards, void Function(List<AiResultItem>) onResults, {bool keepReserve = false}) {
+    final oldReserve = _reserveResults;
+    // 新一组卡片分配新组号；恢复旧清单（同一批卡片）沿用原
+    // 组号，已退场的组号会被 UI 拒绝重复上屏。
+    if (cards.isNotEmpty && cards.any((e) => e.groupId == 0)) {
+      final groupId = ++_resultGroupSeq;
+      for (final card in cards) {
+        card.groupId = groupId;
+      }
+    }
+    // 已产生新一组结果（或结果已清空）：旧组的失败恢复登记
+    // 失效，之后执行失败不再把旧组推回来。
+    if (cards.isEmpty || cards.first.groupId != _reshowOnFailureGroupId) {
+      disarmReshowOnFailure();
+    }
+    // 影视搜索结果是预留池：上屏只显示前 5 个，其余留作失败
+    // 剔除后的补齐（_dropFailedCard 传 keepReserve 沿用旧池，
+    // 不在这里重切）。推荐/订阅/收藏等非搜索卡组原样上屏。
+    final List<AiResultItem> shown;
+    if (keepReserve) {
+      shown = cards;
+    } else if (cards.length > _maxCards && cards.every((e) => e.kind == AiResultKind.media)) {
+      shown = cards.take(_maxCards).toList();
+      _reserveResults = cards.skip(_maxCards).take(_reserveCards - _maxCards).toList();
+    } else {
+      shown = cards;
+      _reserveResults = [];
+    }
     // 旧卡片会话释放所有者引用；详情/播放页借用的引用不受影响。
-    // 直播卡无会话；新结果不是直播卡时旧线路一并失效。
-    final kept = cards.map((e) => e.session).whereType<VodSourceSession>().toSet();
-    for (final old in lastResults) {
+    // 预留池里的会话要留着补齐，不能跟着旧上屏卡一起释放。
+    final kept = [...shown, ..._reserveResults].map((e) => e.session).whereType<VodSourceSession>().toSet();
+    for (final old in [...lastResults, ...oldReserve]) {
       final session = old.session;
       if (session != null && !kept.contains(session)) session.dispose();
     }
-    if (cards.isEmpty || !cards.first.isLive) _liveLines = [];
-    lastResults = cards;
-    onResults(cards);
+    lastResults = shown;
+    onResults(shown);
   }
 
   /// 按 1 起编号取卡片（内部下标转换只在这里）。
@@ -1452,107 +1823,198 @@ class AiTools {
 
   // ---- 播放 / 详情 ----
 
-  Future<Map<String, dynamic>> _playMedia(BuildContext ctx, Map<String, dynamic> args, void Function(String) onStatus) async {
+  /// 播放源打开失败：剔除失败的源，从预留池补一张凑满 5 个，
+  /// 重新编号、换新组号重新上屏（旧组已随点击/继续对话退场
+  /// 登记，不能原样复活；新组号是新一轮展示）。预留池用尽后
+  /// 随失败逐张减少，剩余为空时只清掉结果。
+  /// 返回剩余卡片数。
+  int _dropFailedCard(AiResultItem failed, void Function(List<AiResultItem>) onResults) {
+    final remaining = [
+      for (final c in lastResults)
+        if (!identical(c, failed)) c,
+    ];
+    // 从预留池按顺序补齐到 5 个：全部上屏源都失败时，后面的
+    // 预留源依次顶上，直到预留池也用尽才逐张减少。
+    while (remaining.length < _maxCards && _reserveResults.isNotEmpty) {
+      remaining.add(_reserveResults.removeAt(0));
+    }
+    if (remaining.isEmpty) {
+      final session = failed.session;
+      lastResults = [];
+      _reserveResults = [];
+      session?.dispose();
+      return 0;
+    }
+    for (var i = 0; i < remaining.length; i++) {
+      remaining[i].index = i + 1;
+      remaining[i].groupId = _resultGroupSeq + 1;
+    }
+    _resultGroupSeq++;
+    _setResults(remaining, onResults, keepReserve: true);
+    return remaining.length;
+  }
+
+  Future<Map<String, dynamic>> _playMedia(
+    BuildContext ctx,
+    Map<String, dynamic> args,
+    void Function(List<AiResultItem>) onResults,
+    void Function(String) onStatus,
+  ) async {
     final card = _cardAt(args);
     if (card == null) return {'ok': false, 'error': '没有这个编号的卡片，先搜索或列出记录'};
-    // 编号指向直播卡时转直播播放（用户说「播第X个」不分种类）。
-    if (card.isLive) return _playLiveStream(ctx, args, onStatus);
+    // 编号指向旧直播卡时按频道名走直播流程（用户说「播第X个」不分种类）。
+    if (card.isLive) return _playLive(ctx, card.title, onStatus);
     // 推荐卡还没找播放源：先按片名找源出可播放卡片，不能直接播。
     if (card.isRecommendation) {
       return {'ok': false, 'error': '这是热门推荐卡，还没找播放源。用户选定后用 pick_recommendation 按编号找源，再播找到的卡片'};
     }
     final session = card.session;
     final item = card.item;
-    if (session == null || item == null) return {'ok': false, 'error': '这张卡片已失效，重新搜索一次'};
+    // 打开失败不让卡组消失：剔除这个源，剩余的重新上屏让
+    // 用户换一个；只剩它一个时剔除后无卡可上，如实报错。
+    Map<String, dynamic> fail(String error) {
+      final left = _dropFailedCard(card, onResults);
+      return {
+        'ok': false,
+        'error': left > 0 ? '$error，已剔除该源，剩余 $left 个已重新上屏' : error,
+        'remaining': left,
+        if (left > 0) 'message': '剩余播放源已重新上屏。只简短让用户选另一个（说编号或点卡片），不要逐个介绍。',
+      };
+    }
+
+    if (session == null || item == null) return fail('这张卡片已失效');
     onStatus('正在打开「${card.title}」…');
-    final detail = await session.detail(item.id).timeout(const Duration(seconds: 30));
-    final playlistIndex = detail.playlists.indexWhere((p) => p.episodes.any((e) => !e.locked));
-    if (playlistIndex < 0) return {'ok': false, 'error': '「${card.title}」暂无可播放的集'};
-    final playlist = detail.playlists[playlistIndex];
-    var episodeIndex = playlist.episodes.indexWhere((e) => !e.locked);
-    Duration? resume;
-    final wanted = (args['episode'] as num?)?.toInt();
-    if (wanted != null && wanted >= 1 && wanted <= playlist.episodes.length && !playlist.episodes[wanted - 1].locked) {
-      episodeIndex = wanted - 1;
-    } else {
-      // 没指定集时按续播记录定位（同线路、同集、未看完）。
-      final history = PlaybackHistory.forMedia(session.info.id, detail.id);
-      if (history != null && history.isResumable && history.playlistId == playlist.id) {
-        final idx = playlist.episodes.indexWhere((e) => e.id == history.episodeId && !e.locked);
-        if (idx >= 0) {
-          episodeIndex = idx;
-          resume = Duration(seconds: history.positionSec);
+    final VodDetail detail;
+    try {
+      detail = await session.detail(item.id).timeout(const Duration(seconds: 30));
+    } catch (e) {
+      LogUtil.v('AI 打开播放源失败 ${card.sourceName}「${card.title}」: $e');
+      return fail('「${card.title}」这个源打开失败');
+    }
+    // 详情拿到后到播放页推进路由栈之间的任何异常，都属于这个源
+    // 打开失败：走 fail 剔除该源并恢复剩余卡片，不能冒泡到通用
+    // 「执行失败」后把无法播放的卡原样重新上屏。
+    try {
+      final playlistIndex = detail.playlists.indexWhere((p) => p.episodes.any((e) => !e.locked));
+      if (playlistIndex < 0) return fail('「${card.title}」暂无可播放的集');
+      final playlist = detail.playlists[playlistIndex];
+      var episodeIndex = playlist.episodes.indexWhere((e) => !e.locked);
+      Duration? resume;
+      final wanted = (args['episode'] as num?)?.toInt();
+      if (wanted != null && wanted >= 1 && wanted <= playlist.episodes.length && !playlist.episodes[wanted - 1].locked) {
+        episodeIndex = wanted - 1;
+      } else {
+        // 没指定集时按续播记录定位（同线路、同集、未看完）。
+        final history = PlaybackHistory.forMedia(session.info.id, detail.id);
+        if (history != null && history.isResumable && history.playlistId == playlist.id) {
+          final idx = playlist.episodes.indexWhere((e) => e.id == history.episodeId && !e.locked);
+          if (idx >= 0) {
+            episodeIndex = idx;
+            resume = Duration(seconds: history.positionSec);
+          }
         }
       }
-    }
-    if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
-    final title = detail.title.isEmpty ? card.title : detail.title;
-    final coverRef = detail.cover.isNotEmpty
-        ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
-        : item.coverRef;
-    // 不 await push：播放页生命周期不该堵住工具循环。
-    unawaited(
-      Navigator.of(ctx).push(
-        VodPageRoute(
-          builder: (_) => VodPlayerPage(
-            session: session,
-            title: title,
-            episodes: playlist.episodes,
-            initialIndex: episodeIndex,
-            startPosition: resume,
-            historyContext: PlaybackHistoryContext(
-              sourceId: session.info.id,
-              sourceName: session.name,
-              mediaId: detail.id,
-              playlistId: playlist.id,
+      if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
+      final title = detail.title.isEmpty ? card.title : detail.title;
+      final coverRef = detail.cover.isNotEmpty
+          ? VodImageRef(url: detail.cover, headers: detail.coverHeaders, transform: detail.coverTransform)
+          : item.coverRef;
+      // 不 await push：播放页生命周期不该堵住工具循环。
+      unawaited(
+        Navigator.of(ctx).push(
+          VodPageRoute(
+            builder: (_) => VodPlayerPage(
+              session: session,
               title: title,
-              cover: coverRef.url,
-              coverHeaders: coverRef.headers,
-              coverTransform: coverRef.transform,
-            ),
-            resolve: (index, serverId, {refresh = false}) => session.resolvePlayback(
-              mediaId: detail.id,
-              episodeId: playlist.episodes[index].id,
-              playlistId: playlist.id,
-              serverId: serverId,
-              reason: refresh ? 'refresh' : 'play',
+              episodes: playlist.episodes,
+              initialIndex: episodeIndex,
+              startPosition: resume,
+              historyContext: PlaybackHistoryContext(
+                sourceId: session.info.id,
+                sourceName: session.name,
+                mediaId: detail.id,
+                playlistId: playlist.id,
+                title: title,
+                cover: coverRef.url,
+                coverHeaders: coverRef.headers,
+                coverTransform: coverRef.transform,
+              ),
+              resolve: (index, serverId, {refresh = false}) => session.resolvePlayback(
+                mediaId: detail.id,
+                episodeId: playlist.episodes[index].id,
+                playlistId: playlist.id,
+                serverId: serverId,
+                reason: refresh ? 'refresh' : 'play',
+              ),
             ),
           ),
         ),
-      ),
-    );
-    return {
-      'ok': true,
-      'playing': title,
-      'episode': playlist.episodes[episodeIndex].label,
-      if (resume != null) 'resumedAtSec': resume.inSeconds,
-    };
+      );
+      // 播放页已推进路由栈：对话缩成小悬浮按钮露出画面，回复照常念完。
+      // 缩回失败不代表播放源失败，不能因此剔除已打开的源。
+      try {
+        AiAssistantOverlay.instance.minimize();
+      } catch (e) {
+        LogUtil.v('AI 打开播放后缩回对话失败: $e');
+      }
+      return {
+        'ok': true,
+        'playing': title,
+        'episode': playlist.episodes[episodeIndex].label,
+        if (resume != null) 'resumedAtSec': resume.inSeconds,
+      };
+    } catch (e) {
+      LogUtil.v('AI 打开播放源失败 ${card.sourceName}「${card.title}」: $e');
+      return fail('「${card.title}」这个源打开失败');
+    }
   }
 
-  Map<String, dynamic> _openDetail(BuildContext ctx, Map<String, dynamic> args) {
+  Map<String, dynamic> _openDetail(BuildContext ctx, Map<String, dynamic> args, void Function(List<AiResultItem>) onResults) {
     final card = _cardAt(args);
     if (card == null) return {'ok': false, 'error': '没有这个编号的卡片，先搜索或列出记录'};
-    if (card.isLive) return {'ok': false, 'error': '直播源没有详情页，选好线路用 play_live_stream 播放'};
+    if (card.isLive) return {'ok': false, 'error': '直播频道没有详情页，用 play_live 按频道名播放'};
     if (card.isRecommendation) return {'ok': false, 'error': '这是热门推荐卡，还没找播放源。先用 pick_recommendation 按编号找源'};
+
+    Map<String, dynamic> fail(String error) {
+      final left = _dropFailedCard(card, onResults);
+      return {
+        'ok': false,
+        'error': left > 0 ? '$error，已剔除该源，剩余 $left 个已重新上屏' : error,
+        'remaining': left,
+        if (left > 0) 'message': '剩余播放源已重新上屏。只简短让用户选另一个（说编号或点卡片），不要逐个介绍。',
+      };
+    }
+
     final session = card.session;
     final item = card.item;
-    if (session == null || item == null) return {'ok': false, 'error': '这张卡片已失效，重新搜索一次'};
+    if (session == null || item == null) return fail('这张卡片已失效');
     if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
-    unawaited(
-      Navigator.of(ctx).push(
-        VodPageRoute(
-          builder: (_) => VodDetailPage(session: session, item: item),
+    try {
+      unawaited(
+        Navigator.of(ctx).push(
+          VodPageRoute(
+            builder: (_) => VodDetailPage(session: session, item: item),
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      LogUtil.v('AI 打开详情失败 ${card.sourceName}「${card.title}」: $e');
+      return fail('「${card.title}」这个源打开失败');
+    }
+    try {
+      AiAssistantOverlay.instance.minimize();
+    } catch (e) {
+      LogUtil.v('AI 打开详情后缩回对话失败: $e');
+    }
     return {'ok': true, 'opened': card.title};
   }
 
   // ---- 热门推荐（模糊需求先荐后找） ----
 
-  /// 模糊需求第一步：联网检索近期热门/口碑作品，抽作品名出推荐清单，
-  /// 等用户选定再找播放源。检索走 Tavily（优先）/DuckDuckGo（免费回落），
-  /// 作品名只从检索结果的《》标题里抽，LLM 不参与编造清单。
+  /// 模糊需求第一步：中文区域先走豆瓣榜单接口（口碑榜/近期热门/
+  /// 热门标签），不可用回退 Tavily（优先）/Bing（免费）网络检索；
+  /// 其他区域按当地榜单联网检索。抽作品名出推荐清单，等用户选定
+  /// 再找播放源。作品名只从榜单/检索结果里抽，LLM 不编造清单。
   Future<Map<String, dynamic>> _findTrending(
     Map<String, dynamic> args,
     void Function(List<AiResultItem>) onResults,
@@ -1569,22 +2031,110 @@ class AiTools {
     // 与本地语言检索词——中国豆瓣/猫眼、美国 IMDb/Rotten Tomatoes、
     // 日本映画.com……未映射区域用本地语言+通用榜单。关键词带
     // 年月日时效+区域，避免旧榜单/其他地区榜单冒充本地「最新」。
-    // site: 限定检索词 + Tavily include_domains/country + DDG kl
+    // site: 限定检索词 + Tavily include_domains/country + Bing 区域
     // 区域参数多重保险，检索结果收敛到用户所在地区。
     final profile = _TrendingRegion.current();
-    onStatus(profile.statusText(category));
     final web = AiWebSearch(tavilyKey: config.tavilyKey);
-    final results = await web.searchWeb(
+    // 中文区域推荐先走豆瓣榜单接口（口碑榜→近期热门→热门标签），
+    // 拿到够数清单直接出卡，不再联网检索；豆瓣不可用（403/反爬/
+    // 映射不出类别偏好）或只拿到几部时，回退/补齐走 Tavily/Bing。
+    final shownCores = _shownTrendingCores.putIfAbsent(category, () => {});
+    bool isFresh(String title) => !shownCores.contains(AiWebSearch.titleCore(title));
+    var doubanPicks = <({String title, String reason, String host, String cover})>[];
+    final zhRegion = profile.languageCode == 'zh' || const {'CN', 'HK', 'TW'}.contains(profile.countryCode);
+    if (zhRegion) {
+      onStatus('正在看豆瓣榜单找近期热门$category…');
+      final douban = await web.fetchDoubanTrending(category: category, preference: preference, excludeCores: shownCores);
+      doubanPicks = [
+        for (final pick in douban.take(_maxCards)) (title: pick.title, reason: pick.reason, host: pick.sourceName, cover: pick.cover),
+      ];
+      LogUtil.v('AI 热门推荐豆瓣榜单：拿到 ${doubanPicks.length} 部（$category）');
+      if (doubanPicks.length >= _maxCards) {
+        final covers = await _trendingCovers(web, doubanPicks, const [], profile);
+        final cards = [
+          for (var i = 0; i < doubanPicks.length; i++)
+            AiResultItem(
+              index: i + 1,
+              kind: AiResultKind.recommendation,
+              title: doubanPicks[i].title,
+              subtitle: doubanPicks[i].reason,
+              cover: covers[i],
+              sourceName: doubanPicks[i].host,
+            ),
+        ];
+        shownCores.addAll(cards.map((e) => AiWebSearch.titleCore(e.title)));
+        _setResults(cards, onResults);
+        return {
+          'ok': true,
+          'count': cards.length,
+          'category': category,
+          'region': profile.countryCode,
+          'source': 'douban',
+          'results': cards.map((e) => e.toToolJson()).toList(),
+          'message':
+              '已展示近期热门$category推荐卡组，共 ${cards.length} 部。只简短问用户想看哪部（说编号或点卡片），不要点名或介绍任何一部；'
+              '用户选定后用 pick_recommendation 按编号找播放源。不要现在就搜源。',
+        };
+      }
+      if (doubanPicks.isNotEmpty) {
+        onStatus('豆瓣只拿到几部，再联网补齐近期热门$category…');
+      } else {
+        onStatus('豆瓣榜单不可用，联网检索近期热门$category…');
+      }
+    } else {
+      onStatus(profile.statusText(category));
+    }
+    var results = await web.searchWeb(
       profile.queries(category, preference, now),
       includeDomains: profile.domains,
       tavilyQueries: 5,
       tavilyCountry: profile.tavilyCountry,
-      ddgRegion: profile.ddgRegion,
+      bingLocale: profile.bingLocale,
     );
-    if (results.isEmpty) {
+    var rawPicks = _extractTrendingTitles(results, category, profile);
+    var picks = rawPicks.where((e) => isFresh(e.title)).toList();
+    LogUtil.v('AI 热门推荐第一轮：检索 ${results.length} 条，抽出 ${rawPicks.length} 部、新鲜 ${picks.length} 部（$category）');
+    if (picks.length + doubanPicks.length < _maxCards) {
+      // 抽不满一张清单就放宽检索词再搜一轮合并重抽——检索词
+      // 过窄/摘要形态不合时第一轮可能只剩一两部，不能就这么
+      // 把一条记录当清单给用户。
+      onStatus('再扩大范围找找近期热门$category…');
+      final broad = await web.searchWeb(
+        profile.broadQueries(category, preference, now),
+        tavilyQueries: 3,
+        tavilyCountry: profile.tavilyCountry,
+        bingLocale: profile.bingLocale,
+      );
+      final seen = {for (final r in results) r.url};
+      results = [
+        ...results,
+        for (final r in broad)
+          if (seen.add(r.url)) r,
+      ];
+      rawPicks = _extractTrendingTitles(results, category, profile);
+      picks = rawPicks.where((e) => isFresh(e.title)).toList();
+      LogUtil.v('AI 热门推荐放宽轮：合并检索 ${results.length} 条，抽出 ${rawPicks.length} 部、新鲜 ${picks.length} 部（$category）');
+    }
+    if (doubanPicks.isNotEmpty) {
+      // 豆瓣只拿到几部：豆瓣的排前，网络检索结果去重补齐清单。
+      String core(String t) => t.replaceAll(RegExp(r'\s+'), '').replaceAll(RegExp(r'第[0-9一二三四五六七八九十]+[季部期]'), '').toLowerCase();
+      final seenTitles = {for (final pick in doubanPicks) core(pick.title)};
+      picks = [
+        ...doubanPicks,
+        for (final pick in picks)
+          if (seenTitles.add(core(pick.title))) pick,
+      ].take(_maxCards).toList();
+    } else {
+      picks = picks.take(_maxCards).toList();
+    }
+    if (results.isEmpty && picks.isEmpty) {
       return {'ok': true, 'count': 0, 'message': '联网没检索到近期热门$category。问用户偏好（类型/国产还是欧美/和谁看）或有没有想看的具体作品，不要在源里搜「$category」'};
     }
-    final picks = _extractTrendingTitles(results, category, profile);
+    if (picks.isEmpty && rawPicks.isNotEmpty) {
+      // 抽到的全是本轮已推荐过的：榜单这一类暂时没有新的，
+      // 不能把旧清单再端一遍，也不能拿摘要口头复述。
+      return {'ok': true, 'count': 0, 'message': '这一类近期热门本轮都推荐过了，暂时没有新的。问用户换个类型或偏好（如国产/欧美、搞笑/悬疑），不要把之前推荐过的再念一遍。'};
+    }
     if (picks.isEmpty) {
       // 抽不出可靠作品名时把检索摘要给 LLM 口头介绍，仍不许搜类型词。
       return {
@@ -1610,6 +2160,7 @@ class AiTools {
           sourceName: picks[i].host,
         ),
     ];
+    shownCores.addAll(cards.map((e) => AiWebSearch.titleCore(e.title)));
     _setResults(cards, onResults);
     return {
       'ok': true,
@@ -1618,8 +2169,8 @@ class AiTools {
       'region': profile.countryCode,
       'results': cards.map((e) => e.toToolJson()).toList(),
       'message':
-          '已按设备所在区域（${profile.regionKeyword}）的当地榜单联网检索近期热门$category并展示推荐清单。简短播报前 3 部和一句理由，问用户想看哪部；'
-          '用户选定后用 pick_recommendation 按编号找播放源。不要现在就搜源，也不要逐条复述全部。',
+          '已展示近期热门$category推荐卡组，共 ${cards.length} 部。只简短问用户想看哪部（说编号或点卡片），不要点名或介绍任何一部；'
+          '用户选定后用 pick_recommendation 按编号找播放源。不要现在就搜源。',
     };
   }
 
@@ -1651,7 +2202,7 @@ class AiTools {
   /// 页面标题（去掉站点后缀与年份）。跨结果出现越多、排名越靠前、
   /// 站点越权威越优先；至多 10 部。reason 带评分（摘要里抽到
   /// x.x 分 / x.x/10 / x% 时），host 显示站点名。
-  List<({String title, String reason, String host})> _extractTrendingTitles(
+  List<({String title, String reason, String host, String cover})> _extractTrendingTitles(
     List<AiWebResult> results,
     String category,
     _TrendingRegion profile,
@@ -1662,13 +2213,13 @@ class AiTools {
     final quotedRes = [RegExp(r'《([^》]{2,40})》'), RegExp(r'[「『]([^」』]{2,40})[」』]'), RegExp(r'[“"]([^”"]{2,60})[”"]')];
     final ratingRe = RegExp(r'(\d(?:\.\d)?)\s*(?:分|/10|점|点)');
     final percentRe = RegExp(r'(\d{2,3})\s*%');
-    void add(String name, AiWebResult r, int rank, {required bool inTitle}) {
+    void add(String name, AiWebResult r, int rank, {required bool inTitle, double bonus = 0}) {
       final n = name.trim().replaceAll(RegExp(r'\s+'), ' ');
       if (n.length < 2 || n.length > 60 || _isGenericQuery(n) || n == category) return;
       if (_isGenericTrendingPhrase(n)) return;
       final h = Uri.tryParse(r.url)?.host ?? '';
       final weight = _authorityWeight(h, profile);
-      score[n] = (score[n] ?? 0) + weight * ((inTitle ? 2.0 : 1.0) + (results.length - rank) / results.length);
+      score[n] = (score[n] ?? 0) + weight * ((inTitle ? 2.0 : 1.0) + (results.length - rank) / results.length) + bonus;
       if (!reason.containsKey(n) || weight > _authorityWeight(host[n] ?? '', profile)) {
         final text = '${r.title} ${r.snippet}';
         final rating = ratingRe.firstMatch(text)?.group(1);
@@ -1697,6 +2248,38 @@ class AiTools {
           if (seenHere.add(name)) add(name, r, i, inTitle: r.title.contains(name));
         }
       }
+      // 榜单文章形态（Bing 摘要最常见，旧版只认《》全漏）：
+      // 「第4名：后会友期 第5名：偏爱之恋 第二季…」「1后会友期
+      // 29.4%」「#先出发再说#」以及标题里 | 分隔的作品串
+      // （「…|先出发再说|现在就出发第 4 季|音乐缘计划 3_新浪新闻」）。
+      final text = '${r.title} ${r.snippet}';
+      for (final m in RegExp(r'第\s*\d{1,2}\s*名\s*[:：]?\s*([^\s，。；、|/《》#]{2,20})').allMatches(text)) {
+        final name = m.group(1)!.trim();
+        if (seenHere.add(name)) add(name, r, i, inTitle: false, bonus: 0.8);
+      }
+      for (final m in RegExp(r'(?:^|[\s，。；、])\d{1,2}\s*([^\s，。；、|/《》#%]{2,20}?)\s+\d+(?:\.\d+)?\s*%').allMatches(text)) {
+        final name = m.group(1)!.trim();
+        if (seenHere.add(name)) add(name, r, i, inTitle: false, bonus: 0.8);
+      }
+      for (final m in RegExp(r'#([^#\s]{2,24})#').allMatches(text)) {
+        final name = m.group(1)!.trim();
+        // 话题标签多是「后会友期登顶」这类事件句，只认不带
+        // 动词尾巴的短标签，防把话题当作品名。
+        if (RegExp(r'(登顶|夺冠|热搜|开播|定档|收官|破亿|话题)$').hasMatch(name)) continue;
+        if (seenHere.add(name)) add(name, r, i, inTitle: r.title.contains(name), bonus: 0.4);
+      }
+      if (RegExp(r'(榜|热门|热播|推荐|TOP\s*\d|排行榜)', caseSensitive: false).hasMatch(r.title) && r.title.contains('|')) {
+        for (final seg in r.title.split('|')) {
+          final name = seg.trim().replaceAll(RegExp(r'_.*$'), '').trim();
+          if (name.length < 2 || name.length > 24) continue;
+          // 平台/站点/榜单话术段不是作品名。
+          if (RegExp(r'(TV|视频|新闻|专业版|榜|热门|推荐|综艺|电影|电视剧|爱奇艺|芒果|腾讯|优酷|哔哩|B站|微博|抖音|快手|央视|卫视)').hasMatch(name) &&
+              !RegExp(r'第.+[季部]').hasMatch(name)) {
+            continue;
+          }
+          if (seenHere.add(name)) add(name, r, i, inTitle: true, bonus: 0.4);
+        }
+      }
       // 条目页标题抽名：当地榜单站的详情页标题去站点后缀即作品名
       // （豆瓣「XXX (豆瓣)」、IMDb「XXX (2026) - IMDb」、
       // 映画.com「XXX - 映画.com」等）。只认权威站+详情页路径形态，
@@ -1708,7 +2291,8 @@ class AiTools {
       }
     }
     final ranked = score.keys.where((n) => (score[n] ?? 0) >= 1.0).toList()..sort((a, b) => score[b]!.compareTo(score[a]!));
-    return [for (final name in ranked.take(_maxCards)) (title: name, reason: reason[name] ?? '', host: host[name] ?? '')];
+    // 候选池放大到 15：换一波要排除已推荐的，只抽 5 部过滤完就没了。
+    return [for (final name in ranked.take(15)) (title: name, reason: reason[name] ?? '', host: host[name] ?? '', cover: '')];
   }
 
   /// 引号里抽到的泛称/句子不是作品名：榜单话术词、整句标点、
@@ -1790,13 +2374,18 @@ class AiTools {
   /// 验不过换下一个。并发 4。
   Future<List<String>> _trendingCovers(
     AiWebSearch web,
-    List<({String title, String reason, String host})> picks,
+    List<({String title, String reason, String host, String cover})> picks,
     List<AiWebResult> results,
     _TrendingRegion profile,
   ) async {
     final covers = List<String>.filled(picks.length, '');
     Future<void> fill(int i) async {
       final name = picks[i].title;
+      // 豆瓣榜单自带封面：验证能出图就直接用（图床 Referer 已处理）。
+      if (picks[i].cover.isNotEmpty && await web.verifyImage(picks[i].cover)) {
+        covers[i] = picks[i].cover;
+        return;
+      }
       final mentioning = results.where((r) => r.title.contains(name) || r.snippet.contains(name)).toList()
         ..sort(
           (a, b) => _authorityWeight(
@@ -1850,7 +2439,7 @@ class AiTools {
   ) async {
     final card = _cardAt(args);
     if (card == null) return {'ok': false, 'error': '没有这个编号的推荐卡片，先用 find_trending 给清单'};
-    if (!card.isRecommendation) return {'ok': false, 'error': '这张不是推荐卡片；影视卡用 play_media，直播卡用 play_live_stream'};
+    if (!card.isRecommendation) return {'ok': false, 'error': '这张不是推荐卡片；影视卡用 play_media，直播用 play_live 按频道名播放'};
     final title = card.title;
     // 找源失败时恢复推荐清单，用户还能换一部选，不被清空。
     final recommendationCards = List<AiResultItem>.of(lastResults);
@@ -1862,56 +2451,211 @@ class AiTools {
       return {
         ...found,
         'picked': title,
-        'message': '《$title》找到 ${found['count']} 条可播放结果，已出卡片。播报第 1 条（联网临时源的说明源类型；核心关键词命中的说明可能含其他季/版本），问用户播这个还是选其他；用户确认后 play_media。',
+        'message': '找到 ${found['count']} 条可播放结果，已出卡组。只简短问用户选哪个（说编号或点卡片），不要念片名/源名/源类型，不要逐个介绍；用户确认后 play_media。',
       };
     }
+    // 恢复清单只为编号指代（换一部说编号即可），卡组已上过屏
+    // 并退场，UI 不会重复上屏，播报不要说清单还在屏幕上。
     _setResults(recommendationCards, onResults);
-    return {...found, 'picked': title, 'message': '${found['message'] ?? '本地与联网都没命中《$title》。'} 推荐清单已恢复，问用户换一部推荐还是核对片名。'};
+    return {...found, 'picked': title, 'message': '${found['message'] ?? '本地与联网都没命中《$title》。'} 问用户换一部推荐（说编号即可）还是核对片名。'};
   }
 
   // ---- 直播 ----
 
-  /// 直播请求一律先列源让选（本地有频道也优先联网搜）：
-  /// 联网检索（Tavily/DDG/GitHub m3u 列表）抽 m3u8 直链候选，
-  /// 本地频道表已有线路一并入池，统一探活测 TTFB 后按延迟升序出卡。
-  Future<Map<String, dynamic>> _findLiveStreams(
-    String name,
-    void Function(List<AiResultItem>) onResults,
-    void Function(String) onStatus,
-  ) async {
+  /// 直播完整流程（用户定）：本地直播订阅里有该频道就把那个源
+  /// 设为使用中播放（影视首页自动切直播首页）；本地没有直播源、
+  /// 或本地源里没有该频道时联网找直播订阅源——源中没有用户所说
+  /// 频道的直接丢弃，继续找，目标 5 个、不足有几个算几个，
+  /// 检测合格的全部添加订阅，再把最合适的设为使用中切首页播放。
+  Future<Map<String, dynamic>> _playLive(BuildContext ctx, String name, void Function(String) onStatus) async {
+    // 跨 await 只用先取好的导航器/主题，不再回头用 ctx。
+    final navigator = Navigator.of(ctx);
+    ThemeProvider? theme;
+    try {
+      theme = ctx.read<ThemeProvider>();
+    } catch (_) {
+      theme = null;
+    }
     final query = name.trim();
-    if (query.isEmpty) return {'ok': false, 'error': '频道名为空'};
-    if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭'};
-    final variants = _channelVariants(query);
-    final web = AiWebSearch(tavilyKey: config.tavilyKey);
-    onStatus('正在 GitHub 寻找「$query」直播源…');
+    final variants = query.isEmpty ? const <String>[] : _channelVariants(query);
+    final local = await M3uUtil.getLocalData();
+    if (local.isNotEmpty) {
+      if (query.isEmpty) {
+        final target = local.where((e) => e.selected == true).firstOrNull ?? local.first;
+        return _activateAndPlayLive(
+          navigator,
+          theme,
+          link: target.link ?? '',
+          channelTitle: '',
+          addedSources: 0,
+          fromLocal: true,
+          onStatus: onStatus,
+        );
+      }
+      onStatus('正在本地直播源里找「$query」…');
+      final hit = await _findChannelInLocal(local, variants);
+      if (hit != null) {
+        return _activateAndPlayLive(
+          navigator,
+          theme,
+          link: hit.link,
+          channelTitle: hit.title,
+          channelSerial: hit.serial,
+          addedSources: 0,
+          fromLocal: true,
+          onStatus: onStatus,
+        );
+      }
+      LogUtil.v('AI 本地直播源里没有「$query」，转联网找源');
+    }
+    if (!config.webSearchEnabled) {
+      return {
+        'ok': false,
+        'error': local.isEmpty ? '本地还没有直播源，联网找源已在 AI 设置里关闭。引导用户去模型配置打开联网找源，或手动添加直播订阅' : '本地直播源里没有「$query」，联网找源已在 AI 设置里关闭。引导用户打开联网找源后我再去找',
+      };
+    }
+    onStatus(query.isEmpty ? '本地没有直播源，正在联网寻找直播源…' : '本地没有「$query」，正在联网寻找直播源…');
+    final qualified = await _discoverLiveSources(query, variants, onStatus);
+    if (qualified.isEmpty) {
+      return {
+        'ok': true,
+        'count': 0,
+        'addedSources': 0,
+        'channel': query,
+        'message': query.isEmpty ? '联网没找到检测合格的直播源，稍后再试或手动添加直播订阅' : '联网找的直播源里都没有「$query」或检测没通过，换个频道名或稍后再试',
+      };
+    }
+    final added = await _addLiveSubscriptions(qualified);
+    // 播放源选探活延迟最低的；都没探到延迟时用发现顺序第一个。
+    final best = [...qualified]..sort((a, b) => (a.latencyMs ?? 1 << 30).compareTo(b.latencyMs ?? 1 << 30));
+    return _activateAndPlayLive(
+      navigator,
+      theme,
+      link: best.first.url,
+      channelTitle: best.first.channelTitle,
+      channelSerial: best.first.channelSerial > 0 ? best.first.channelSerial : null,
+      addedSources: added,
+      fromLocal: false,
+      onStatus: onStatus,
+    );
+  }
 
-    // 候选直链：(频道名, url, 来源, 匹配分)。只从检索结果与列表文件里取。
-    final candidates = <({String channel, String url, String origin, int score})>[];
-    final seenUrls = <String>{};
-    void addCandidate(String channel, String rawUrl, String origin) {
-      final url = _cleanStreamUrl(rawUrl);
-      if (!_isM3u8Url(url) || !AiWebSearch.isPublicHttpUrl(url)) return;
-      final score = _channelScore(channel, variants);
-      if (score < 0) return;
-      if (!seenUrls.add(url)) return;
-      candidates.add((channel: channel, url: url, origin: origin, score: score));
+  /// 订阅管理找直播源：联网找至多 5 个合格源直接添加
+  /// （不足有几个算几个），不切首页；应用里还没有任何订阅时
+  /// 第一个自动设为使用中并切直播首页（首个订阅规则）。
+  Future<Map<String, dynamic>> _findLiveSources(void Function(String) onStatus) async {
+    if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭，引导用户去模型配置打开'};
+    final hadAny = SubscriptionAddUtil.hasAnySubscription;
+    onStatus('正在联网寻找直播源…');
+    final qualified = await _discoverLiveSources('', const [], onStatus);
+    if (qualified.isEmpty) {
+      return {'ok': true, 'count': 0, 'addedSources': 0, 'message': '联网没找到检测合格的新的直播源，稍后再试'};
+    }
+    final added = await _addLiveSubscriptions(qualified);
+    var activated = false;
+    if (!hadAny && added > 0) {
+      final list = await M3uUtil.getLocalData();
+      final first = list.where((e) => e.link == qualified.first.url).firstOrNull;
+      if (first != null) {
+        for (final s in list) {
+          s.selected = identical(s, first);
+        }
+        await M3uUtil.saveLocalData(list);
+        await PluginStore.activateLive();
+        activated = true;
+      }
+    }
+    return {
+      'ok': true,
+      'count': added,
+      'addedSources': added,
+      'activated': activated,
+      'message': activated ? '已添加 $added 个直播源，第一个已设为使用中，首页切到直播；一句话告诉用户' : '已添加 $added 个直播源到订阅，当前首页不变；一句话告诉用户，想看哪个频道直接说频道名',
+    };
+  }
+
+  /// 本地直播订阅里找频道：使用中的源先查，命中即用；
+  /// 没命中再并行查其余源（至多 8 个），取匹配最好的一条。
+  Future<({String link, String title, int serial})?> _findChannelInLocal(List<SubScribeModel> local, List<String> variants) async {
+    final ordered = [...local.where((e) => e.selected == true), ...local.where((e) => e.selected != true)];
+    Future<({String link, String title, int serial, int score})?> check(SubScribeModel model) async {
+      final link = model.link ?? '';
+      if (link.isEmpty) return null;
+      try {
+        final content = model.local == true ? await File(link).readAsString() : await HttpUtil().getRequestStrict<String>(link);
+        if (content == null || content.isEmpty) return null;
+        final ua = Uri.tryParse(link)?.queryParameters['ua'] ?? '';
+        final parsed = M3uUtil.parsePlaylist(content.replaceFirst('\uFEFF', '').trimLeft(), ua, '');
+        final match = _matchChannel(parsed, variants);
+        if (match == null) return null;
+        return (link: link, title: match.title, serial: match.serial, score: match.score);
+      } catch (e) {
+        LogUtil.v('AI 查本地直播源失败 $link: $e');
+        return null;
+      }
     }
 
-    final listUrls = <String>{};
+    final first = await check(ordered.first);
+    if (first != null) return (link: first.link, title: first.title, serial: first.serial);
+    if (ordered.length == 1) return null;
+    final rest = await Future.wait(ordered.skip(1).take(8).map(check));
+    final hits = rest.whereType<({String link, String title, int serial, int score})>().toList()
+      ..sort((a, b) => a.score.compareTo(b.score));
+    if (hits.isEmpty) return null;
+    final hit = hits.first;
+    return (link: hit.link, title: hit.title, serial: hit.serial);
+  }
+
+  /// 在解析好的频道列表里找频道：台号与直播首页
+  /// getDefaultM3uData 的编号口径一致（分组顺序逐个编号），
+  /// 供预播台号定位。精确匹配优先，其次包含匹配靠前者。
+  ({String title, int serial, int score, List<String> urls})? _matchChannel(PlayChannelListModel parsed, List<String> variants) {
+    ({String title, int serial, int score, List<String> urls})? best;
+    var serial = 0;
+    for (final group in parsed.playList ?? const <PlayModel>[]) {
+      for (final channel in group.channel ?? const <Channel>[]) {
+        serial++;
+        final title = (channel.title ?? '').trim();
+        if (title.isEmpty) continue;
+        final score = _channelScore(title, variants);
+        if (score < 0) continue;
+        if (best == null || score < best.score) {
+          best = (title: title, serial: serial, score: score, urls: channel.urls ?? const <String>[]);
+          if (score == 0) return best;
+        }
+      }
+    }
+    return best;
+  }
+
+  /// 联网发现合格直播订阅源，目标 5 个：GitHub 先找，
+  /// 不够全网补充，再换一组 GitHub 叫法继续找；
+  /// 不足 5 个有几个算几个。已添加的链接与同项目重复源排除。
+  Future<List<_LiveSourceCandidate>> _discoverLiveSources(String query, List<String> variants, void Function(String) onStatus) async {
+    final web = AiWebSearch(tavilyKey: config.tavilyKey);
+    final existing = {
+      for (final s in M3uUtil.liveSubscriptionsSync()) AiWebSearch.canonicalSubscriptionUrl(s.link ?? ''),
+      for (final s in PluginStore.loadSubscriptions()) AiWebSearch.canonicalSubscriptionUrl(s.url),
+    };
+    final qualified = <_LiveSourceCandidate>[];
+    final qualifiedRepos = <String>{};
+    final checkedUrls = <String>{};
+    var validatedCount = 0;
+    final pending = <String>[];
+    final repoByUrl = <String, String>{};
+
     Future<void> collect(List<AiWebResult> results) async {
       for (final r in results) {
-        // 结果链接/摘要里直接出现的 m3u8 直链（频道名按检索词认定）。
         for (final url in [r.url, ...AiWebSearch.extractUrls('${r.title} ${r.snippet}')]) {
-          if (_isM3u8Url(url)) {
-            addCandidate(query, url, 'online');
-          } else if (_looksLikeLiveListUrl(url)) {
-            listUrls.add(url);
-          }
+          if (_looksLikeLiveListUrl(url) && AiWebSearch.isPublicHttpUrl(url)) pending.add(url);
         }
         if (r.origin == 'github') {
           try {
-            listUrls.addAll(await web.githubRepoCandidateFiles(r.url, live: true));
+            final files = await web.githubRepoCandidateFiles(r.url, max: 6, live: true);
+            for (final file in files) {
+              repoByUrl[file] = _githubRepoKey(r.url);
+              pending.add(file);
+            }
           } catch (e) {
             LogUtil.v('AI 读 GitHub 直播仓库文件树失败: $e');
           }
@@ -1919,172 +2663,205 @@ class AiTools {
       }
     }
 
-    // GitHub 优先：先搜 GitHub 仓库直播列表，候选够用就不再全网检索；
-    // 不够才用 Tavily（优先）/DuckDuckGo（免费回落） 补充。
-    await collect(await web.searchGithub(['iptv m3u china', 'iptv live channels m3u', '直播源 m3u']));
-    if (listUrls.length < 4) {
-      onStatus('GitHub 候选不够，正在全网补充寻找「$query」直播源…');
-      await collect(await web.searchWeb([for (final v in variants) '$v 直播 m3u8', '$query 直播源 m3u github', 'iptv m3u 直播源列表 github']));
-    }
-
-    // m3u/txt 列表文件：下载解析（复用订阅解析口径），按频道名匹配抽线路。
-    // GitHub 列表排前（下载走数据代理），截断时优先保留。
-    final lists = _githubFirst(listUrls.where(AiWebSearch.isPublicHttpUrl)).take(8).toList();
-    if (lists.isNotEmpty) onStatus('正在解析 ${lists.length} 个直播列表…');
-    await Future.wait(
-      lists.map((url) async {
-        try {
-          final content = await web.fetchText(url, maxBytes: 4 * 1024 * 1024);
-          final parsed = M3uUtil.parsePlaylist(content.replaceFirst('\uFEFF', '').trimLeft(), '', '');
-          for (final group in parsed.playList ?? const []) {
-            for (final channel in group.channel ?? const []) {
-              final title = (channel.title ?? '').trim();
-              if (title.isEmpty || _channelScore(title, variants) < 0) continue;
-              for (final line in channel.urls ?? const <String>[]) {
-                addCandidate(title, line, 'online');
-              }
-            }
-          }
-        } catch (e) {
-          LogUtil.v('AI 直播列表解析失败 $url: $e');
-        }
-      }),
-    );
-
-    // 本地频道表已有线路入池同场测速（联网优先不等于弃用本地好线）。
-    try {
-      if (M3uUtil.serialNumMap.isEmpty) await M3uUtil.getDefaultM3uData();
-      for (final channel in M3uUtil.serialNumMap.values) {
-        final title = (channel.title ?? '').trim();
-        if (title.isEmpty || _channelScore(title, variants) < 0) continue;
-        for (final line in channel.urls ?? const <String>[]) {
-          addCandidate(title, line, 'local');
-        }
-      }
-    } catch (e) {
-      LogUtil.v('AI 读本地频道表失败: $e');
-    }
-
-    if (candidates.isEmpty) {
-      _setResults(const [], onResults);
-      return {'ok': true, 'count': 0, 'channel': query, 'message': '没找到「$query」的直播直链，换个频道名或稍后再试'};
-    }
-
-    // 先按匹配分截断再探活，控制请求量；探活并行、逐跳公网校验。
-    candidates.sort((a, b) => a.score.compareTo(b.score));
-    final pool = candidates.take(24).toList();
-    onStatus('正在校验 ${pool.length} 条线路并测延迟…');
-    final lines = <_LiveLine>[];
-    for (var i = 0; i < pool.length; i += 8) {
-      final batch = pool.skip(i).take(8);
-      final probed = await Future.wait(
-        batch.map((c) async {
-          final hit = await web.probeStream(c.url);
-          if (hit == null) return null;
-          return _LiveLine(
-            channel: c.channel,
-            url: hit.finalUrl,
-            host: Uri.tryParse(hit.finalUrl)?.host ?? '',
-            latencyMs: hit.latencyMs,
-            origin: c.origin,
-          );
+    Future<void> validatePending() async {
+      // GitHub 列表排前（下载走数据代理），批内并行校验。
+      final urls = _githubFirst(
+        pending.where((url) {
+          if (!checkedUrls.add(url)) return false;
+          return !existing.contains(AiWebSearch.canonicalSubscriptionUrl(url));
         }),
       );
-      lines.addAll(probed.whereType<_LiveLine>());
-    }
-    // 重定向后可能撞同一最终地址，去重保留延迟低的。
-    lines.sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
-    final deduped = <_LiveLine>[];
-    final seenFinal = <String>{};
-    for (final line in lines) {
-      if (seenFinal.add(line.url)) deduped.add(line);
-      if (deduped.length >= _maxCards) break;
-    }
-    if (deduped.isEmpty) {
-      _setResults(const [], onResults);
-      return {'ok': true, 'count': 0, 'channel': query, 'message': '找到的「$query」线路校验都没通过（已失效或连不上），稍后再试'};
+      pending.clear();
+      var cursor = 0;
+      while (qualified.length < 5 && cursor < urls.length && validatedCount < 40) {
+        final batch = urls.skip(cursor).take(6).toList();
+        cursor += batch.length;
+        validatedCount += batch.length;
+        onStatus('正在检测直播源（已合格 ${qualified.length}/5）…');
+        final results = await Future.wait(
+          batch.map((url) async {
+            try {
+              return await _validateLiveSource(web, url, query, variants);
+            } catch (e) {
+              LogUtil.v('AI 直播源检测失败 $url: $e');
+              return null;
+            }
+          }),
+        );
+        for (var i = 0; i < batch.length && qualified.length < 5; i++) {
+          final candidate = results[i];
+          if (candidate == null) continue;
+          // 同一 GitHub 项目只取一条合格源，保多样性；
+          // 该项目其他文件在它合格前仍可继续检测。
+          final repo = (repoByUrl[batch[i]] ?? _githubRepoKey(batch[i])).toLowerCase();
+          if (repo.isNotEmpty && !qualifiedRepos.add(repo)) continue;
+          qualified.add(candidate);
+        }
+      }
     }
 
-    _liveLines = deduped;
-    final cards = [
-      for (var i = 0; i < deduped.length; i++)
-        AiResultItem(
-          index: i + 1,
-          kind: AiResultKind.live,
-          title: deduped[i].channel,
-          subtitle: '延迟 ${deduped[i].latencyMs}ms',
-          sourceName: deduped[i].host,
-          liveUrl: deduped[i].url,
-          latencyMs: deduped[i].latencyMs,
-          sourceHost: deduped[i].host,
-        ),
-    ];
-    _setResults(cards, onResults);
-    return {
-      'ok': true,
-      'count': cards.length,
-      'channel': query,
-      'results': [
-        for (var i = 0; i < deduped.length; i++) {...cards[i].toToolJson(), 'origin': deduped[i].origin},
-      ],
-      'message':
-          '「$query」找到 ${cards.length} 条可用线路，已按延迟从低到高排序（第 1 条最快）。'
-          '告诉用户选第几条，不要自动播放；用户选后用 play_live_stream 按编号播放',
-    };
+    await collect(
+      await web.searchGithub(const ['iptv m3u china', 'iptv live channels m3u', '直播源 m3u'], sorts: const ['updated', 'updated', 'updated']),
+    );
+    await validatePending();
+    if (qualified.length < 5) {
+      onStatus('合格直播源还不够，正在全网继续寻找…');
+      await collect(await web.searchWeb([if (query.isNotEmpty) '$query 直播源 m3u', 'iptv 直播源 m3u 频道列表 github', '直播源订阅 m3u txt 频道']));
+      await validatePending();
+    }
+    if (qualified.length < 5) {
+      onStatus('正在换一组叫法继续寻找直播源…');
+      await collect(
+        await web.searchGithub(const ['iptv playlist', 'm3u channels', '电视直播源'], sorts: const ['updated', 'updated', 'updated']),
+      );
+      await validatePending();
+    }
+    LogUtil.v('AI 联网直播源：检测 $validatedCount 个候选，合格 ${qualified.length} 个');
+    return qualified;
   }
 
-  /// 播放选中的直播源：全部线路作 episodes（选中条为起始），
-  /// 同时以 servers 暴露线路供播放页左右切线/线路面板切换，
-  /// resolve 按 serverId（线路下标）或 episode 下标返回对应直链。
-  /// 不加订阅、不切直播首页。
-  Map<String, dynamic> _playLiveStream(BuildContext ctx, Map<String, dynamic> args, void Function(String) onStatus) {
-    final card = _cardAt(args);
-    if (card == null) return {'ok': false, 'error': '没有这个编号的卡片，先用 find_live_streams 找源'};
-    if (!card.isLive) return {'ok': false, 'error': '这张是影视卡片，用 play_media 播放'};
-    final lines = _liveLines;
-    final picked = card.index - 1;
-    if (lines.isEmpty || picked < 0 || picked >= lines.length || lines[picked].url != card.liveUrl) {
-      return {'ok': false, 'error': '这批直播源已失效，重新用 find_live_streams 找一次'};
+  /// 检测一个直播订阅源是否合格：列表能下载解析、频道数够；
+  /// 用户指定频道时源中没有该频道直接丢弃，有则其 HLS 线路
+  /// 至少一条探活通过；没指定频道时抽样频道线路探活。
+  Future<_LiveSourceCandidate?> _validateLiveSource(AiWebSearch web, String url, String query, List<String> variants) async {
+    final content = await web.fetchText(url, maxBytes: 4 * 1024 * 1024);
+    final parsed = M3uUtil.parsePlaylist(content.replaceFirst('\uFEFF', '').trimLeft(), '', '');
+    var channelCount = 0;
+    final sampleLines = <String>[];
+    for (final group in parsed.playList ?? const <PlayModel>[]) {
+      for (final channel in group.channel ?? const <Channel>[]) {
+        final urls = (channel.urls ?? const <String>[]).map(_cleanStreamUrl).where(AiWebSearch.isPublicHttpUrl).toList();
+        if (urls.isEmpty) continue;
+        channelCount++;
+        final hls = urls.where(_isM3u8Url).firstOrNull;
+        if (hls != null && sampleLines.length < 6 && channelCount % 7 == 1) sampleLines.add(hls);
+      }
     }
-    if (!ctx.mounted) return {'ok': false, 'error': '页面已关闭'};
-    onStatus('正在打开直播「${card.title}」…');
-    String lineLabel(int i) => '线路${i + 1} · ${lines[i].latencyMs}ms';
-    // servers 以选中线路打头：播放页初始 _serverId 为空时
-    // 面板高亮首项，正好是正在播的这条。
-    final serverOrder = [
-      picked,
-      for (var i = 0; i < lines.length; i++)
-        if (i != picked) i,
-    ];
-    unawaited(
-      Navigator.of(ctx).push(
-        VodPageRoute(
-          builder: (_) => VodPlayerPage(
-            title: card.title,
-            isLive: true,
-            episodes: [
-              for (var i = 0; i < lines.length; i++) VodEpisode(id: 'live-$i', label: lineLabel(i), index: i + 1, title: lines[i].channel),
-            ],
-            initialIndex: picked,
-            resolve: (index, serverId, {refresh = false}) async {
-              final i = (int.tryParse(serverId ?? '') ?? index).clamp(0, lines.length - 1);
-              return VodPlayback(
-                streams: [VodStream(url: lines[i].url, format: 'hls', live: true, label: lineLabel(i))],
-                servers: [for (final s in serverOrder) (id: '$s', label: lineLabel(s))],
-              );
-            },
-          ),
+    if (channelCount < 5) return null;
+    if (query.isNotEmpty) {
+      final match = _matchChannel(parsed, variants);
+      if (match == null) return null;
+      final hlsLines = match.urls.map(_cleanStreamUrl).where((u) => _isM3u8Url(u) && AiWebSearch.isPublicHttpUrl(u)).take(4).toList();
+      int? latency;
+      if (hlsLines.isNotEmpty) {
+        final probed = await Future.wait(hlsLines.map(web.probeStream));
+        final ok = probed.whereType<({int latencyMs, String finalUrl})>().map((e) => e.latencyMs).toList()..sort();
+        if (ok.isEmpty) return null;
+        latency = ok.first;
+      }
+      return _LiveSourceCandidate(
+        url: url,
+        channelTitle: match.title,
+        channelSerial: match.serial,
+        channelCount: channelCount,
+        latencyMs: latency,
+      );
+    }
+    int? latency;
+    if (sampleLines.isNotEmpty) {
+      final probed = await Future.wait(sampleLines.map(web.probeStream));
+      final ok = probed.whereType<({int latencyMs, String finalUrl})>().map((e) => e.latencyMs).toList()..sort();
+      if (ok.isEmpty) return null;
+      latency = ok.first;
+    }
+    return _LiveSourceCandidate(url: url, channelCount: channelCount, latencyMs: latency);
+  }
+
+  /// 把合格直播源全部添加进订阅（已存在的跳过），返回新增数。
+  /// 不在此设使用中：播放时由 [_activateAndPlayLive] 设，
+  /// 纯添加时保持当前首页不变。
+  Future<int> _addLiveSubscriptions(List<_LiveSourceCandidate> candidates) async {
+    final list = await M3uUtil.getLocalData();
+    final existing = {for (final s in list) AiWebSearch.canonicalSubscriptionUrl(s.link ?? '')};
+    var added = 0;
+    for (final candidate in candidates) {
+      if (!existing.add(AiWebSearch.canonicalSubscriptionUrl(candidate.url))) continue;
+      list.add(
+        SubScribeModel(
+          time: DateUtil.formatDate(DateTime.now(), format: DateFormats.full),
+          link: candidate.url,
+          selected: false,
         ),
-      ),
-    );
+      );
+      added++;
+    }
+    if (added > 0) {
+      await M3uUtil.saveLocalData(list);
+      PluginStore.subscriptionsVersion.value++;
+    }
+    return added;
+  }
+
+  /// 把直播源设为使用中并播放对应频道：选中该源、激活直播
+  /// （当前是影视首页时首页自动切到直播首页），预播台号定位
+  /// 频道，回首页后经播放总线确认切到该频道。
+  Future<Map<String, dynamic>> _activateAndPlayLive(
+    NavigatorState navigator,
+    ThemeProvider? theme, {
+    required String link,
+    required String channelTitle,
+    int? channelSerial,
+    required int addedSources,
+    required bool fromLocal,
+    required void Function(String) onStatus,
+  }) async {
+    final wasVodHome = PluginStore.isVodActive;
+    final list = await M3uUtil.getLocalData();
+    final target = list.where((e) => e.link == link).firstOrNull;
+    if (target == null) return {'ok': false, 'error': '直播源添加失败，请稍后再试'};
+    final changedSource = target.selected != true;
+    for (final s in list) {
+      s.selected = identical(s, target);
+    }
+    await M3uUtil.saveLocalData(list);
+    // 换了使用中的源：旧频道缓存作废，拉取失败也不能播旧源频道。
+    if (changedSource) await SpUtil.remove('m3u_cache');
+    if (channelSerial != null && channelSerial > 0) {
+      theme?.setPrePlaySerialNum(channelSerial);
+    }
+    onStatus(wasVodHome ? '正在把直播源设为使用中，切到直播首页…' : '正在打开直播…');
+    await PluginStore.activateLive();
+    navigator.popUntil((route) => route.isFirst);
+    AiAssistantOverlay.instance.minimize();
+    // 等直播首页挂载并加载频道表，确认切到目标频道；
+    // 预播台号已定位时它一加载就播该频道，这里再切一次兜底
+    // （已在直播首页同源时靠这一步换台）。
+    var confirmed = false;
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (DateTime.now().isBefore(deadline)) {
+      final context = AiPlaybackBus.context;
+      if (context != null && context.kind == 'live') {
+        if (channelTitle.isEmpty) {
+          confirmed = true;
+          break;
+        }
+        if (context.channelName == channelTitle) {
+          confirmed = true;
+          break;
+        }
+        final result = await AiPlaybackBus.dispatch('switch_channel', {'value': channelTitle});
+        if (result['ok'] == true) {
+          confirmed = true;
+          break;
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+    }
+    final playing = channelTitle.isEmpty ? '直播' : channelTitle;
     return {
       'ok': true,
-      'playing': card.title,
-      'index': card.index,
-      'host': card.sourceHost,
-      'latencyMs': card.latencyMs,
-      'lines': lines.length,
-      'message': '已开始播放「${card.title}」第 ${card.index} 条线路（延迟 ${card.latencyMs}ms），播放中可左右切换线路',
+      'playing': playing,
+      'addedSources': addedSources,
+      'switchedHome': wasVodHome,
+      'confirmed': confirmed,
+      'message':
+          '${addedSources > 0
+              ? '已添加 $addedSources 个直播源，'
+              : fromLocal
+              ? '本地直播源里有这个频道，'
+              : ''}'
+          '已把直播源设为使用中${wasVodHome ? '，首页已切到直播' : ''}，'
+          '${confirmed ? '正在播放「$playing」' : '正在打开「$playing」'}。一句话告诉用户即可，不要再问选哪条线路',
     };
   }
 
@@ -2183,7 +2960,12 @@ class AiTools {
       ),
     );
     _setResults(cards, onResults);
-    return {'ok': true, 'count': cards.length, 'results': cards.map((e) => e.toToolJson()).toList()};
+    return {
+      'ok': true,
+      'count': cards.length,
+      'results': cards.map((e) => e.toToolJson()).toList(),
+      'message': '已展示 ${cards.length} 条观看记录卡组。只简短问用户续播哪部（说编号或点卡片），不要念片名，不要逐个介绍。',
+    };
   }
 
   Future<Map<String, dynamic>> _listFavorites(void Function(List<AiResultItem>) onResults, void Function(String) onStatus) async {
@@ -2206,7 +2988,12 @@ class AiTools {
       ),
     );
     _setResults(cards, onResults);
-    return {'ok': true, 'count': cards.length, 'results': cards.map((e) => e.toToolJson()).toList()};
+    return {
+      'ok': true,
+      'count': cards.length,
+      'results': cards.map((e) => e.toToolJson()).toList(),
+      'message': '已展示 ${cards.length} 条收藏卡组。只简短问用户看哪部（说编号或点卡片），不要念片名，不要逐个介绍。',
+    };
   }
 
   /// 收藏/历史条目转卡片：跨订阅找源（成人不可见/已关闭的源跳过，
@@ -2265,20 +3052,22 @@ class AiTools {
 
   // ---- 联网找源 ----
 
-  /// 发现候选订阅地址：只在 GitHub 找项目，不走 Tavily/DuckDuckGo。
+  /// 发现候选订阅地址：只在 GitHub 找项目，不走 Tavily/Bing。
   /// 本质是找项目——四协议的订阅源都托管在 GitHub 项目里，订阅
   /// 链接写在项目描述/README，订阅文件放在仓库文件树。检索词用
   /// 项目圈内真实叫法的短词（长串多词 AND 实测多为 0 结果），
   /// 按协议优先级分组；项目按相关性+星数+最近推送排序后，
   /// 逐个抽描述/README/文件树里的订阅链接。找不到只会是
   /// 检索方式问题，不存在「没有项目」。
-  /// [title] 不再拼进检索词：找的是订阅项目，不是作品本身。
+  /// 入参不带作品名：GitHub 只用来找公开影视订阅源项目，
+  /// 绝不拿片名去 GitHub 搜影片；影片只在校验后的订阅源
+  /// 内部检索。检索词全部是写死的通用订阅叫法。
   /// [subscriptionOnly] 订阅管理专用：只查 hghub-plugin 与 LibreTV
-  /// 两组项目、每组按排名各取前若干个项目抽链接，供上层各校验出
-  /// 前 2 条；为具体作品找临时源时仍走四协议优先级全查。
+  /// 两组项目，候选按项目最近更新时间排序供上层校验出 4-5 条
+  /// 不同项目的订阅；为具体作品找临时源时仍走四协议优先级全查。
+  /// 排序一律按最近更新、不按星数：高星停更项目的订阅多已失效。
   Future<({AiWebSearch web, List<String> urls, Map<String, String> repoByUrl})> _discoverSourceUrls(
     void Function(String) onStatus, {
-    String title = '',
     bool subscriptionOnly = false,
   }) async {
     final web = AiWebSearch(tavilyKey: config.tavilyKey);
@@ -2288,15 +3077,18 @@ class AiTools {
     final inspectedRepos = <String>{};
 
     Future<void> inspectProjects(List<AiWebResult> projects, {required int limit, int? perGroupLimit}) async {
-      // 协议组优先，组内按项目质量（相关性/星数/更新时间）排。
+      // 按项目最近更新时间排（归档沉底），不按星数：星高但
+      // 长期不维护的项目订阅链接多已失效，校验也过不了。
+      // 相关性分只作同更新时间的次序。
       final ranked = projects.where((r) => r.origin == 'github' && !inspectedRepos.contains(r.url)).toList()
         ..sort((a, b) {
-          final byGroup = a.queryRank.compareTo(b.queryRank);
-          if (byGroup != 0) return byGroup;
+          if (a.archived != b.archived) return a.archived ? 1 : -1;
+          final byUpdated = (b.pushedAt ?? DateTime(2000)).compareTo(a.pushedAt ?? DateTime(2000));
+          if (byUpdated != 0) return byUpdated;
           return AiWebSearch.githubProjectScore(b).compareTo(AiWebSearch.githubProjectScore(a));
         });
-      // 订阅管理要两协议各出前 2：按组各取排名靠前的项目，
-      // 不能让第一组项目把检查名额占满、第二组根本没被抽链接。
+      // 订阅管理两协议都要有项目进检查名单：按组各取最近更新的
+      // 项目，不能让一组把检查名额占满、另一组根本没被抽链接。
       final List<AiWebResult> batch;
       if (perGroupLimit == null) {
         batch = ranked.take(limit).toList();
@@ -2326,7 +3118,10 @@ class AiTools {
       }
       for (var i = 0; i < batch.length; i++) {
         inspectedRepos.add(batch[i].url);
-        for (final url in perProject[i]) {
+        // 每项目最多 3 条链接进候选池：一个 hghub 项目文件树里
+        // 有几十个插件 .js，不限量会把候选池灌满截断，
+        // 另一协议的订阅链接根本进不了池——此前只出 2 条的根源。
+        for (final url in perProject[i].take(3)) {
           // 记住链接出自哪个 GitHub 项目（作者/仓库名），
           // 订阅长条展示作者信息靠它，外部链接也不丢归属。
           repoByUrl.putIfAbsent(url, () => batch[i].title);
@@ -2341,10 +3136,11 @@ class AiTools {
         subscriptionOnly
             ? const ['hghub-plugin', 'libretv-sources']
             : const ['hghub-plugin', 'libretv-sources', '点播源 订阅', 'tvbox 配置', '影视仓 接口', '采集接口 订阅'],
-        sorts: subscriptionOnly ? const ['stars', 'stars'] : const ['stars', 'stars', 'updated', 'stars', 'updated', 'updated'],
+        sorts: const ['updated', 'updated', 'updated', 'updated', 'updated', 'updated'],
+        perPage: subscriptionOnly ? 30 : 10,
       ),
-      limit: subscriptionOnly ? 16 : 14,
-      perGroupLimit: subscriptionOnly ? 8 : null,
+      limit: subscriptionOnly ? 24 : 14,
+      perGroupLimit: subscriptionOnly ? 12 : null,
     );
     if (candidateUrls.length < (subscriptionOnly ? 8 : 6)) {
       // 换一组同义叫法再找一轮项目（仍只在 GitHub）。
@@ -2354,20 +3150,32 @@ class AiTools {
           subscriptionOnly
               ? const ['HGhub 插件', 'LibreTV 影视源']
               : const ['HGhub 插件', 'LibreTV 影视源', '视频源 订阅', 'tvbox 接口', '影视仓 配置', 'sources cms 影视'],
-          sorts: subscriptionOnly ? const ['stars', 'stars'] : const ['stars', 'stars', 'updated', 'stars', 'stars', 'updated'],
+          sorts: const ['updated', 'updated', 'updated', 'updated', 'updated', 'updated'],
+          perPage: subscriptionOnly ? 30 : 10,
         ),
-        limit: 12,
-        perGroupLimit: subscriptionOnly ? 6 : null,
+        limit: 16,
+        perGroupLimit: subscriptionOnly ? 8 : null,
       );
     }
+    // 排除本地已添加：链接归一后相同，或候选出自已添加订阅的
+    // 同一 GitHub 项目（同项目另一条链接也不再推荐）。
     final existing = {
       for (final sub in PluginStore.loadSubscriptions()) AiWebSearch.canonicalSubscriptionUrl(sub.url).replaceFirst(RegExp(r'/$'), ''),
     };
-    final urls = _protocolFirst(
-      candidateUrls.where((url) => AiWebSearch.isPublicHttpUrl(url) && !existing.contains(url.replaceFirst(RegExp(r'/$'), ''))),
-      // 订阅管理要两协议各校验出前 2，候选池放宽，避免第二协议
-      // 链接形态猜测优先级低被截断在池外。
-    ).take(subscriptionOnly ? 36 : 18).toList();
+    final existingRepos = {
+      for (final sub in PluginStore.loadSubscriptions())
+        if (_githubRepoKey(AiWebSearch.canonicalSubscriptionUrl(sub.url)).isNotEmpty)
+          _githubRepoKey(AiWebSearch.canonicalSubscriptionUrl(sub.url)),
+    };
+    final fresh = candidateUrls.where((url) {
+      if (!AiWebSearch.isPublicHttpUrl(url)) return false;
+      if (existing.contains(AiWebSearch.canonicalSubscriptionUrl(url).replaceFirst(RegExp(r'/$'), ''))) return false;
+      final repo = (repoByUrl[url] ?? _githubRepoKey(url)).toLowerCase();
+      return repo.isEmpty || !existingRepos.contains(repo);
+    });
+    // 订阅管理候选池保持项目最近更新顺序（发现顺序即更新序），
+    // 不再按链接形态协议优先重排截断；找临时源仍协议优先。
+    final urls = (subscriptionOnly ? fresh.toList() : _protocolFirst(fresh)).take(subscriptionOnly ? 72 : 18).toList();
     LogUtil.v('AI GitHub 找订阅项目：检查 ${inspectedRepos.length} 个项目，候选 ${urls.length} 条');
     return (web: web, urls: urls, repoByUrl: repoByUrl);
   }
@@ -2391,47 +3199,64 @@ class AiTools {
   }
 
   /// 订阅管理：只找源、校验、展示候选，不搜影片、不自动添加。
-  /// 固定 4 条：hghub-plugin 前 2 + LibreTV 前 2（按项目排名）。
+  /// 返回 4-5 条：hghub-plugin / LibreTV 两协议项目按最近更新
+  /// 排序校验，每条来自不同项目（一项目只出一条），
+  /// 本地已添加的在发现层已排除。
   Future<Map<String, dynamic>> _findSubscriptionSources(
     Map<String, dynamic> args,
     void Function(List<AiResultItem>) onResults,
     void Function(String) onStatus,
   ) async {
     if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭'};
-    // 固定 4 条：hghub-plugin（manifest/plugin）前 2 +
-    // LibreTV（sourceList）前 2，按 GitHub 项目排名顺序校验，
-    // 某协议不足 2 条也不拿其他协议凑数。
     final discovered = await _discoverSourceUrls(onStatus, subscriptionOnly: true);
     if (discovered.urls.isEmpty) {
       _tempCandidates = [];
       _setResults([], onResults);
       return {'ok': true, 'count': 0, 'message': '没有找到新的可用订阅候选（已添加的已排除），可稍后重试'};
     }
-    final pluginCandidates = <_TempCandidate>[];
-    final sourceListCandidates = <_TempCandidate>[];
-    // 同一 GitHub 项目只取一条，避免前 2 被同一仓库的两个链接占满。
-    final takenRepos = <String>{};
-    for (final url in discovered.urls) {
-      if (pluginCandidates.length >= 2 && sourceListCandidates.length >= 2) break;
-      onStatus('正在校验订阅候选（插件源 ${pluginCandidates.length}/2，源列表 ${sourceListCandidates.length}/2）…');
-      _TempCandidate? candidate;
-      try {
-        candidate = await _validateCandidate(discovered.web, url);
-      } catch (e) {
-        LogUtil.v('AI 订阅候选校验失败 $url: $e');
-      }
-      if (candidate == null) continue;
-      final isPlugin = candidate.kind == 'manifest' || candidate.kind == 'plugin';
-      final isSourceList = candidate.kind == 'sourceList';
-      if (!isPlugin && !isSourceList) continue;
-      if (isPlugin && pluginCandidates.length >= 2) continue;
-      if (isSourceList && sourceListCandidates.length >= 2) continue;
-      final repoKey = _githubRepoKey(candidate.url);
-      if (repoKey.isNotEmpty && !takenRepos.add('${candidate.kind}|$repoKey')) continue;
-      (isPlugin ? pluginCandidates : sourceListCandidates).add(candidate);
+    // 项目标识：链接出自哪个 GitHub 项目优先，外部链接退回
+    // 链接自身仓库/地址。一项目只取一条，校验失败才试同项目
+    // 下一条链接，成功后该项目其余链接全部跳过。
+    String projectKeyOf(String url) {
+      final repo = (discovered.repoByUrl[url] ?? '').trim().toLowerCase();
+      if (repo.isNotEmpty) return repo;
+      final key = _githubRepoKey(url);
+      return key.isNotEmpty ? key : url.toLowerCase();
     }
-    // 插件前 2 在前、源列表前 2 在后，组内保持项目排名顺序。
-    final validated = [...pluginCandidates, ...sourceListCandidates];
+
+    final validated = <_TempCandidate>[];
+    final takenProjects = <String>{};
+    // 分批并行校验（批内保持最近更新顺序取舍），逐个串行校验
+    // 失效链接会把等待拖得很长；凑满 5 条即停。
+    var cursor = 0;
+    while (validated.length < 5 && cursor < discovered.urls.length) {
+      final batch = <String>[];
+      while (batch.length < 6 && cursor < discovered.urls.length) {
+        final url = discovered.urls[cursor++];
+        if (!takenProjects.contains(projectKeyOf(url))) batch.add(url);
+      }
+      if (batch.isEmpty) break;
+      onStatus('正在校验订阅候选（已找到 ${validated.length}/5）…');
+      final results = await Future.wait(
+        batch.map((url) async {
+          try {
+            return await _validateCandidate(discovered.web, url);
+          } catch (e) {
+            LogUtil.v('AI 订阅候选校验失败 $url: $e');
+            return null;
+          }
+        }),
+      );
+      for (var i = 0; i < batch.length && validated.length < 5; i++) {
+        final candidate = results[i];
+        if (candidate == null) continue;
+        final isPlugin = candidate.kind == 'manifest' || candidate.kind == 'plugin';
+        final isSourceList = candidate.kind == 'sourceList';
+        if (!isPlugin && !isSourceList) continue;
+        if (!takenProjects.add(projectKeyOf(batch[i]))) continue;
+        validated.add(candidate);
+      }
+    }
     _tempCandidates = [
       for (var i = 0; i < validated.length; i++)
         _TempCandidate(
@@ -2466,19 +3291,21 @@ class AiTools {
             'name': c.name,
             'kind': c.kind,
             'priority': _sourcePriority(c.kind),
-            // 协议内排名（1 起）：插件源前 2、源列表前 2。
-            'rankInProtocol': _sourcePriority(c.kind) == 1 ? c.index : c.index - pluginCandidates.length,
             'sourceCount': c.sources.length,
             'host': Uri.tryParse(c.url)?.host ?? '',
           },
       ],
       'message': cards.isEmpty
           ? '候选链接校验都没通过，暂时没有可添加的订阅源'
-          : '已按排名校验 ${cards.length} 条订阅候选（插件源 ${pluginCandidates.length} 条、源列表 ${sourceListCandidates.length} 条），尚未添加。'
-                '播报名称、源类型与协议内排名，问用户添加哪几条或是否全部添加；确认后 save_temp_source。不要搜索影片。',
+          : '已展示 ${cards.length} 条订阅候选卡组，尚未添加。只简短问用户加哪几条还是全加，'
+                '不要念候选名称/作者/源类型，不要逐个介绍；确认后 save_temp_source。不要搜索影片。',
     };
   }
 
+  /// 联网找源检索：候选按顺序逐个校验、候选内多源拼凑，
+  /// 首个有命中的候选直接出卡：超过 10 组优先取前 10 组
+  /// （上屏 5 + 预留 5），不足 10 组有几组算几组全部进
+  /// 卡组，不跨候选补足到 10。
   Future<Map<String, dynamic>> _findSourcesOnline(
     String query,
     void Function(List<AiResultItem>) onResults,
@@ -2488,20 +3315,76 @@ class AiTools {
     if (q.isEmpty) return {'ok': false, 'error': '作品名为空'};
     if (_isGenericQuery(q)) return _genericQueryError;
     if (!config.webSearchEnabled) return {'ok': false, 'error': '联网找源已在 AI 设置里关闭'};
-    final discovered = await _discoverSourceUrls(onStatus, title: q);
+    final variants = _queryVariants(q);
+    var matchedQuery = '';
+    var attempted = variants;
+    final validated = <_TempCandidate>[];
+
+    Map<String, dynamic> finish(List<({VodSourceSession session, VodItem item, String? tempSourceUrl, String sourceKind})> hits) {
+      final cards = _toCards(hits, query: q, queries: variants);
+      _tempCandidates = validated;
+      if (cards.isEmpty) {
+        _setResults([], onResults);
+        return {
+          'ok': true,
+          'count': 0,
+          'candidates': [
+            for (final c in _tempCandidates)
+              {
+                'index': c.index,
+                'name': c.name,
+                'kind': c.kind,
+                'priority': _sourcePriority(c.kind),
+                'sourceCount': c.sources.length,
+                'host': Uri.tryParse(c.url)?.host ?? '',
+              },
+          ],
+          'searchedQueries': attempted,
+          'matchedQuery': '',
+          'message': validated.isEmpty
+              ? '候选链接校验都没通过（不是可用影视源或已失效）'
+              : '按顺序校验了 ${validated.length} 个可用候选源并逐个多轮搜索，都没命中「$q」；用户想留着可用 save_temp_source 保存',
+        };
+      }
+      _setResults(cards, onResults);
+      final shown = lastResults;
+      onStatus(_reserveResults.isEmpty ? '找到 ${cards.length} 条，上屏 ${shown.length} 个' : '找到 ${cards.length} 条，上屏 ${shown.length} 个，其余预留补齐');
+      return {
+        'ok': true,
+        'count': shown.length,
+        'reserveCount': _reserveResults.length,
+        'results': shown.map((e) => e.toToolJson()).toList(),
+        'candidates': [
+          for (final c in _tempCandidates)
+            {
+              'index': c.index,
+              'name': c.name,
+              'kind': c.kind,
+              'priority': _sourcePriority(c.kind),
+              'sourceCount': c.sources.length,
+              'host': Uri.tryParse(c.url)?.host ?? '',
+            },
+        ],
+        'searchedQueries': attempted,
+        'matchedQuery': matchedQuery,
+        'message': '找到 ${shown.length} 条可播放结果，已出卡组。只简短问用户选哪个（说编号或点卡片），不要念片名/源名/源类型，不要逐个介绍；用户确认后 play_media。',
+      };
+    }
+
+    final discovered = await _discoverSourceUrls(onStatus);
     final web = discovered.web;
     final urls = discovered.urls;
-    if (urls.isEmpty) return {'ok': true, 'count': 0, 'message': '检索结果里没有像订阅源的链接'};
+    if (urls.isEmpty) {
+      return {'ok': true, 'count': 0, 'message': '检索结果里没有像订阅源的链接'};
+    }
 
-    // 联网候选同样按顺序逐个来：校验一个、在其源里检索，
-    // 找到即停，不再校验/检索后面的候选。
-    final variants = _queryVariants(q);
-    final validated = <_TempCandidate>[];
     for (final url in urls) {
       onStatus('正在校验候选源（第 ${validated.length + 1} 个）…');
       _TempCandidate? candidate;
       try {
-        candidate = await _validateCandidate(web, url);
+        // 候选内多取几源进池：要拼满 10 个不同播放源，
+        // 只取前 16 个时成人/解析器/无命中一过滤就拼不满。
+        candidate = await _validateCandidate(web, url, maxDeclaredSources: 32);
       } catch (e) {
         LogUtil.v('AI 候选源校验失败 $url: $e');
       }
@@ -2520,57 +3403,14 @@ class AiTools {
         variants,
         tempUrlBySourceId: {for (final src in indexed.sources) src.id: indexed.url},
         tempKindBySourceId: {for (final src in indexed.sources) src.id: indexed.kind},
-        maxSources: 12,
         onStatus: onStatus,
       );
-      final cards = _toCards(searched.hits, query: q, queries: variants);
-      if (cards.isNotEmpty) {
-        _tempCandidates = validated;
-        _setResults(cards, onResults);
-        return {
-          'ok': true,
-          'count': cards.length,
-          'results': cards.map((e) => e.toToolJson()).toList(),
-          'candidates': [
-            for (final c in _tempCandidates)
-              {
-                'index': c.index,
-                'name': c.name,
-                'kind': c.kind,
-                'priority': _sourcePriority(c.kind),
-                'sourceCount': c.sources.length,
-                'host': Uri.tryParse(c.url)?.host ?? '',
-              },
-          ],
-          'searchedQueries': searched.attempted,
-          'matchedQuery': searched.matchedQuery,
-          'message':
-              '在候选源「${indexed.name}」以「${searched.matchedQuery}」搜到 ${cards.length} 条（找到即停，未再查后续候选），可直接 play_media；想长期用提醒用户 save_temp_source 保存对应源',
-        };
-      }
+      matchedQuery = searched.matchedQuery;
+      attempted = searched.attempted;
+      // 首个有命中的候选直接出卡，不足 10 组不跨候选补足。
+      if (searched.hits.isNotEmpty) return finish(searched.hits);
     }
-    _tempCandidates = validated;
-    _setResults([], onResults);
-    return {
-      'ok': true,
-      'count': 0,
-      'candidates': [
-        for (final c in _tempCandidates)
-          {
-            'index': c.index,
-            'name': c.name,
-            'kind': c.kind,
-            'priority': _sourcePriority(c.kind),
-            'sourceCount': c.sources.length,
-            'host': Uri.tryParse(c.url)?.host ?? '',
-          },
-      ],
-      'searchedQueries': variants,
-      'matchedQuery': '',
-      'message': validated.isEmpty
-          ? '候选链接校验都没通过（不是可用影视源或已失效）'
-          : '按顺序校验了 ${validated.length} 个可用候选源并逐个多轮搜索，都没命中「$q」；用户想留着可用 save_temp_source 保存',
-    };
+    return finish(const []);
   }
 
   /// 按 URL 形态推测协议优先级：manifest/插件 > sources 源列表 >
@@ -2610,7 +3450,7 @@ class AiTools {
   /// 采集清单/单采集接口；直播列表与普通网页拒绝。
   /// 成人源过滤：采集源看 isAdult 标记；插件源下载读 meta 确认
   /// mature/kind（未确认不放行，与 allSources 口径一致），解析器剔除。
-  Future<_TempCandidate?> _validateCandidate(AiWebSearch web, String url) async {
+  Future<_TempCandidate?> _validateCandidate(AiWebSearch web, String url, {int maxDeclaredSources = 6}) async {
     if (isCmsApiUrl(url)) {
       final parse = singleCmsSubscription(url);
       final categories = await CmsCollectionClient(parse.sources.first).categories().timeout(_searchTimeout);
@@ -2687,31 +3527,31 @@ class AiTools {
           url: resolved,
         ),
       );
-      if (declared.length >= 6) break;
+      if (declared.length >= maxDeclaredSources) break;
     }
     if (declared.isEmpty) return null;
     // 逐源下载插件读 meta 确认成人/kind，未确认或成人的不进临时搜索。
-    final confirmed = <PluginSourceInfo>[];
-    await Future.wait(
+    // 并行下载但按清单顺序收集，源顺序不被完成先后打乱。
+    final checked = await Future.wait(
       declared.map((source) async {
         try {
           final js = await web.fetchText(source.url);
           final meta = PluginRuntime.readMeta(js);
-          if (meta.mature || meta.kind == 'resolver') return;
-          confirmed.add(
-            source.copyWith(
-              name: meta.name.isNotEmpty ? meta.name : source.name,
-              mature: false,
-              matureKnown: true,
-              kind: meta.kind,
-              kindKnown: true,
-            ),
+          if (meta.mature || meta.kind == 'resolver') return null;
+          return source.copyWith(
+            name: meta.name.isNotEmpty ? meta.name : source.name,
+            mature: false,
+            matureKnown: true,
+            kind: meta.kind,
+            kindKnown: true,
           );
         } catch (e) {
           LogUtil.v('AI 临时源插件 meta 读取失败 ${source.name}: $e');
+          return null;
         }
       }),
     );
+    final confirmed = [for (final source in checked) ?source];
     if (confirmed.isEmpty) return null;
     final name = (decoded['name'] ?? decoded['title'])?.toString().trim() ?? '';
     return _TempCandidate(
@@ -2752,7 +3592,12 @@ class AiTools {
         for (final value in args['indexes'] as List)
           if (value is num) value.toInt(),
     }.toList()..sort();
+    if (indexes.isEmpty && args['all'] == true) indexes.addAll(pendingSubscriptionIndexes);
     if (indexes.isEmpty) return {'ok': false, 'error': '缺少编号'};
+    // 添加前无任何订阅时，第一个添加成功的自动设为使用中
+    // （与手动添加首个订阅规则一致）；已有订阅不抢激活。
+    final isFirst = !SubscriptionAddUtil.hasAnySubscription;
+    String? firstSavedUrl;
     final saved = <String>[];
     final failed = <int>[];
     var skipped = 0;
@@ -2777,6 +3622,7 @@ class AiTools {
         failed.add(index);
       } else {
         skipped += result;
+        firstSavedUrl ??= url;
         saved.add(name.isEmpty ? '第 $index 条' : name);
         // 订阅卡原地更新已添加状态，不退场消失。
         if (at >= 0 && at < lastResults.length && lastResults[at].isSubscription) {
@@ -2785,6 +3631,7 @@ class AiTools {
       }
     }
     if (saved.isEmpty) return {'ok': false, 'error': '没有添加成功，候选可能已失效'};
+    if (isFirst && firstSavedUrl != null) await PluginStore.activateVod(firstSavedUrl);
     PluginStore.subscriptionsVersion.value++;
     if (lastResults.isNotEmpty && lastResults.first.isSubscription) {
       onResults(List.of(lastResults));
@@ -2795,7 +3642,7 @@ class AiTools {
       'savedCount': saved.length,
       'failedIndexes': failed,
       'skipped': skipped,
-      'message': '已添加 ${saved.length} 条影视订阅：${saved.join('、')}。不要顺带搜索影片。',
+      'message': '已添加 ${saved.length} 条影视订阅：${saved.join('、')}${isFirst ? '，第一个已设为使用中' : ''}。不要顺带搜索影片。',
     };
   }
 
@@ -2874,8 +3721,10 @@ class AiTools {
     }
   }
 
-  Map<String, dynamic> _openPage(BuildContext ctx, String page) {
+  Future<Map<String, dynamic>> _openPage(BuildContext ctx, String page) async {
     final navigator = Navigator.of(ctx);
+    // 目标页走路由栈：对话缩成小悬浮按钮露出它。
+    AiAssistantOverlay.instance.minimize();
     switch (page) {
       case 'settings':
         navigator.push(MaterialPageRoute(builder: (_) => const SettingPage()));
@@ -2889,10 +3738,24 @@ class AiTools {
       case 'remote':
         navigator.push(MaterialPageRoute(builder: (_) => const SettingPage()));
         return {'ok': true, 'opened': 'settings', 'message': '已打开设置，远程配置在设置里；也可直接让我查看/应用/删除远程配置'};
+      case 'live_home':
+        // 回直播要真切首页：把使用中的直播源激活，影视首页
+        // 才会换成直播首页，只 pop 回去仍停在影视首页。
+        if (M3uUtil.liveSubscriptionsSync().isEmpty) {
+          return {'ok': false, 'error': '还没有直播源，说个频道名我去联网找源添加，或让我添加直播源'};
+        }
+        await PluginStore.activateLive();
+        navigator.popUntil((route) => route.isFirst);
+        return {'ok': true, 'opened': page, 'message': '已切到直播首页'};
+      case 'vod_home':
+        if (PluginStore.activeVodUrl.isEmpty) {
+          return {'ok': false, 'error': '还没有影视订阅，先添加影视订阅源'};
+        }
+        await PluginStore.activateVod(PluginStore.activeVodUrl);
+        navigator.popUntil((route) => route.isFirst);
+        return {'ok': true, 'opened': page, 'message': '已切到影视首页'};
       case 'favorites':
       case 'history':
-      case 'live_home':
-      case 'vod_home':
         navigator.popUntil((route) => route.isFirst);
         return {'ok': true, 'opened': page, 'message': '已回到首页，收藏/历史在影视首页栏目里'};
       default:
@@ -2948,7 +3811,9 @@ class AiTools {
             'provider': config.providerId,
             'model': config.model,
             'webSearchEnabled': config.webSearchEnabled,
+            'ttsEngine': AiVoice.ttsEngine,
             'ttsVoiceId': AiVoice.selectedVoiceId,
+            'edgeVoiceId': AiVoice.edgeVoiceId,
           },
         };
       case 'get_version':
@@ -2958,7 +3823,11 @@ class AiTools {
         onStatus('正在检查更新…');
         final entity = await CheckVersionUtil.checkRelease(false, false);
         if (entity == null) return {'ok': true, 'hasUpdate': false, 'version': AppVersion.version, 'message': '已是最新版'};
-        if (ctx.mounted) unawaited(CheckVersionUtil.checkVersion(ctx, false, false));
+        if (ctx.mounted) {
+          // 更新弹窗走路由层：先缩对话露出它。
+          AiAssistantOverlay.instance.minimize();
+          unawaited(CheckVersionUtil.checkVersion(ctx, false, false));
+        }
         return {'ok': true, 'hasUpdate': true, 'latestVersion': entity.latestVersion, 'updateLog': entity.latestMsg ?? ''};
       case 'list_subscriptions':
         return {
@@ -3123,10 +3992,12 @@ class AiTools {
         final liveList = await M3uUtil.getLocalData();
         final live = liveList.where((s) => s.link == wanted || (Uri.tryParse(s.link ?? '')?.host ?? '') == wanted).firstOrNull;
         if (live != null) {
+          final changedSource = live.selected != true;
           for (final s in liveList) {
             s.selected = identical(s, live);
           }
           await M3uUtil.saveLocalData(liveList);
+          if (changedSource) await SpUtil.remove('m3u_cache');
           await PluginStore.activateLive();
           PluginStore.activeNotifier.value++;
           return {'ok': true, 'active': live.link, 'kind': 'live'};
@@ -3210,14 +4081,19 @@ class AiTools {
           'model': config.model,
           'webSearchEnabled': config.webSearchEnabled,
           'tavilyConfigured': config.tavilyKey.isNotEmpty,
+          'ttsEngine': AiVoice.ttsEngine,
           'ttsVoiceId': AiVoice.selectedVoiceId,
+          'edgeVoiceId': AiVoice.edgeVoiceId,
         };
       case 'ai_set_provider':
-        final template = AiConfig.templates.where((t) => t.id == wanted || t.name == wanted).firstOrNull;
+        final wantedLower = wanted.toLowerCase();
+        final template = AiConfig.templates
+            .where((t) => t.id == wantedLower || t.name.toLowerCase() == wantedLower || wanted.isNotEmpty && t.name.contains(wanted))
+            .firstOrNull;
         if (template == null) return {'ok': false, 'error': '供应商可选：${AiConfig.templates.map((t) => t.name).join('、')}'};
         final target = AiConfig.loadProviderSync(template.id);
         if (target.apiKey.isEmpty) {
-          return {'ok': false, 'error': '${template.name} 还没填 API Key，先去 AI 配置页填写，Key 不能经对话传入'};
+          return {'ok': false, 'error': '${template.name} 还没填 API Key，先去模型配置页填写，Key 不能经对话传入'};
         }
         config = target;
         await config.save();
@@ -3237,21 +4113,42 @@ class AiTools {
         final voices = await AiVoice.listVoices();
         return {
           'ok': true,
+          'engine': AiVoice.ttsEngine,
           'voices': [
             for (final v in voices.take(30)) {'id': v.id, 'name': v.name, 'locale': v.locale},
           ],
           'current': AiVoice.selectedVoiceId,
+          'edgeVoices': [
+            for (final v in AiEdgeTts.voices) {'id': v.id, 'name': v.name, 'locale': v.locale},
+          ],
+          'currentEdgeVoice': AiVoice.edgeVoiceId,
         };
       case 'ai_set_voice':
+        if (wanted == 'edge' || wanted == 'Edge TTS' || wanted == 'Edge') {
+          await AiVoice.setTtsEngine('edge');
+          return {'ok': true, 'ttsEngine': 'edge', 'edgeVoiceId': AiVoice.edgeVoiceId};
+        }
+        if (wanted == '系统音色' || wanted == '系统') {
+          await AiVoice.setTtsEngine('system');
+          return {'ok': true, 'ttsEngine': 'system', 'ttsVoiceId': AiVoice.selectedVoiceId};
+        }
+        final edgeVoice = AiEdgeTts.voices.where((v) => v.id == wanted || v.name == wanted || v.name.startsWith(wanted)).firstOrNull;
+        if (edgeVoice != null && wanted.isNotEmpty) {
+          await AiVoice.setEdgeVoiceId(edgeVoice.id);
+          await AiVoice.setTtsEngine('edge');
+          return {'ok': true, 'ttsEngine': 'edge', 'edgeVoiceId': edgeVoice.id, 'voiceName': edgeVoice.name};
+        }
         if (wanted.isEmpty || wanted == '默认' || wanted == '系统默认') {
+          await AiVoice.setTtsEngine('system');
           await AiVoice.setSelectedVoiceId('');
-          return {'ok': true, 'ttsVoiceId': '', 'message': '已切回系统默认音色'};
+          return {'ok': true, 'ttsEngine': 'system', 'ttsVoiceId': '', 'message': '已切回系统默认音色'};
         }
         final voices = await AiVoice.listVoices();
         final voice = voices.where((v) => v.id == wanted || v.name == wanted).firstOrNull;
-        if (voice == null) return {'ok': false, 'error': '本机没有这个音色，先 ai_list_voices 看看'};
+        if (voice == null) return {'ok': false, 'error': '没有这个音色，先 ai_list_voices 看看（系统音色与 Edge 音色都在里面）'};
+        await AiVoice.setTtsEngine('system');
         await AiVoice.setSelectedVoiceId(voice.id);
-        return {'ok': true, 'ttsVoiceId': voice.id, 'voiceName': voice.name};
+        return {'ok': true, 'ttsEngine': 'system', 'ttsVoiceId': voice.id, 'voiceName': voice.name};
       default:
         return {'ok': false, 'error': '未知 action: $action'};
     }

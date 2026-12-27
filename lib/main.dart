@@ -26,7 +26,9 @@ import 'package:sp_util/sp_util.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'ai/ai_client.dart';
 import 'ai/ai_floating.dart';
+import 'ai/ai_overlay_controller.dart';
 import 'generated/l10n.dart';
 import 'home_page.dart';
 import 'provider/download_provider.dart';
@@ -39,6 +41,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LogUtil.init(isDebug: kDebugMode, tag: 'EasyTV');
   await SpUtil.getInstance();
+  // V仔 会话以应用启动为边界：每次启动开启新会话；本次运行内
+  // 点击展开/缩回都保留同一会话的历史上下文，不清空。
+  AiClient.startNewSession();
   // 单包手机+电视：启动时识别设备类型（或读用户手动设置的显示模式）
   await EnvUtil.init();
   // 读平台实际版本号（pubspec version 写入包信息），供版本检测与设置展示。
@@ -61,6 +66,9 @@ Future<void> main() async {
   // 双内核：桌面 fvp，安卓/iOS 默认原生，播放时按源协议动态切换（见 PlayerKernelUtil）
   PlayerKernelUtil.registerInitial();
   if (EnvUtil.isTV()) unawaited(PhoneAssistService.instance.start());
+  // V仔全屏对话的系统返回前置拦截：runApp 前注册，排在
+  // WidgetsApp 的 Navigator 返回处理之前，先收悬浮窗再走路由。
+  AiAssistantOverlay.instance.installBackInterceptor();
   runApp(
     MultiProvider(
       providers: [
@@ -93,7 +101,9 @@ class MyApp extends StatelessWidget {
         // 全局 loading 走 AppLoading、Toast 走 AppToast，样式统一。
         return MaterialApp(
           navigatorKey: AppToast.navigatorKey,
-          navigatorObservers: [homeCoverObserver],
+          // AiOverlayRouteObserver 只跟踪当前路由，供 V仔对话展开时
+          // 注册返回拦截（对话不进路由栈，见 ai_floating.dart）。
+          navigatorObservers: [homeCoverObserver, AiOverlayRouteObserver.instance],
           onGenerateTitle: (context) => S.current.appName,
           theme: ThemeData(
             brightness: Brightness.dark,

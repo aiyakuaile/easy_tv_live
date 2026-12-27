@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'live_home_page.dart';
+import 'util/m3u_util.dart';
 import 'plugin/plugin_store.dart';
 import 'router_keys.dart';
 import 'setting/setting_page.dart';
@@ -58,7 +59,7 @@ class HomeCoverObserver extends RouteObserver<ModalRoute<void>> {
 
 final homeCoverObserver = HomeCoverObserver();
 
-typedef _HomeDescriptor = ({bool isVod, String url, int revision});
+typedef _HomeDescriptor = ({bool isVod, String url, int revision, String liveLink});
 
 /// 首页动态切换：订阅页激活哪个订阅，首页就显示哪种界面。
 /// 激活直播源显示直播首页，激活影视源显示影视首页，状态持久化。
@@ -80,8 +81,20 @@ class _HomePageState extends State<HomePage> {
   /// 也避免播放页全屏锁方向期间首页重建把锁解掉。
   String? _orientationRestoredFor;
 
-  _HomeDescriptor get _current =>
-      (isVod: PluginStore.isVodActive, url: PluginStore.activeVodUrl, revision: PluginStore.subscriptionsRevision);
+  _HomeDescriptor get _current => (
+    isVod: PluginStore.isVodActive,
+    url: PluginStore.activeVodUrl,
+    revision: PluginStore.subscriptionsRevision,
+    // 使用中的直播源也进描述符：AI/订阅页换直播源时直播首页
+    // 必须重建加载新源频道，不能继续播旧源。
+    liveLink: _selectedLiveLink,
+  );
+
+  String get _selectedLiveLink {
+    final live = M3uUtil.liveSubscriptionsSync();
+    if (live.isEmpty) return '';
+    return (live.where((e) => e.selected == true).firstOrNull ?? live.first).link ?? '';
+  }
 
   Widget _buildChild(_HomeDescriptor descriptor, {required bool covered}) {
     if (descriptor.isVod) {
@@ -89,7 +102,7 @@ class _HomePageState extends State<HomePage> {
       // 不继续用刷新前的旧源列表/旧插件会话。
       return VodHomePage(key: ValueKey('vod-${descriptor.url}-r${descriptor.revision}'), subscriptionUrl: descriptor.url);
     }
-    return LiveHomePage(key: ValueKey('live-$_liveEpoch'), active: !covered);
+    return LiveHomePage(key: ValueKey('live-$_liveEpoch-${descriptor.liveLink}'), active: !covered);
   }
 
   @override

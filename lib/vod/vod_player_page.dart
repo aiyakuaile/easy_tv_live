@@ -12,6 +12,7 @@ import 'package:sp_util/sp_util.dart';
 import 'package:video_player/video_player.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../ai/ai_overlay_controller.dart';
 import '../ai/ai_playback_bus.dart';
 import '../generated/l10n.dart';
 import '../plugin/plugin_models.dart';
@@ -82,12 +83,18 @@ class VodPlayerPage extends StatefulWidget {
 }
 
 class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProviderStateMixin {
-  /// 全局只允许一个影视播放页真正播放。连点或重复触发叠出第二个播放页时，
-  /// 第二个直接退出，避免两个页面同时出声、退出一层后后台还在播。
+  /// 全局只允许一个影视播放页真正播放。新播放页叠上来时（AI 播放中
+  /// 换片、连点重复触发）由新页接管：旧页立即停声存进度并从路由栈
+  /// 移除，避免两个页面同时出声、退出一层后后台还在播。旧逻辑是新页
+  /// 直接自退，播放中让 AI 换新影片就永远切不过去。
   static Object? _activePageToken;
+  static _VodPlayerPageState? _activePage;
 
   final Object _pageToken = Object();
   bool _ownsPlayback = false;
+
+  /// 本页路由，接管时移除旧页路由用（initState 时还拿不到）。
+  Route<dynamic>? _route;
   bool _stopped = false;
   VideoPlayerController? _controller;
   final Map<VideoPlayerController, VoidCallback> _controllerListeners = {};
@@ -348,19 +355,37 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     // 遥控长按连发计数：硬件键盘回调先于焦点分发，
     // 方向键处理时步进已按连发次数更新。只计数、不消费事件。
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
-    if (_activePageToken == null) {
-      _activePageToken = _pageToken;
-      _ownsPlayback = true;
-      AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
-      _initDesktopWindow();
-      if (_touchGestures) unawaited(_loadBrightnessVolume());
-      _play();
-    } else {
-      _stopped = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
-      });
+    final previous = _activePage;
+    _activePage = this;
+    _activePageToken = _pageToken;
+    _ownsPlayback = true;
+    if (previous != null && !identical(previous, this)) {
+      previous._retireReplaced();
     }
+    AiPlaybackBus.register(this, _handleAiPlayback, _aiPlaybackContext);
+    _initDesktopWindow();
+    if (_touchGestures) unawaited(_loadBrightnessVolume());
+    _play();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route ??= ModalRoute.of(context);
+  }
+
+  /// 被新播放页接管：立即停声存续播进度，帧后把本页路由从栈里
+  /// 移除（新页已在上面，不能 pop，会把新页弹掉）。dispose 再走
+  /// 一遍 _shutdown 是幂等的；命令总线注销按 owner 比对，不会
+  /// 误注销新页的注册。
+  void _retireReplaced() {
+    _shutdown();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final route = _route;
+      if (mounted && route != null && route.isActive) {
+        Navigator.of(context).removeRoute(route);
+      }
+    });
   }
 
   AiPlaybackContext _aiPlaybackContext() => AiPlaybackContext(
@@ -517,6 +542,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     if (_ownsPlayback && identical(_activePageToken, _pageToken)) {
       _activePageToken = null;
     }
+    if (identical(_activePage, this)) _activePage = null;
     _ownsPlayback = false;
   }
 
@@ -1801,6 +1827,8 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
       // 不等页面销毁和返回动画结束。
       canPop: !_panelOpen,
       onPopInvokedWithResult: (didPop, _) {
+        // V仔全屏展开时这次返回先收悬浮窗，面板不连带关闭。
+        if (!didPop && AiAssistantOverlay.instance.isOpen) return;
         if (didPop) {
           _shutdown();
         } else if (_panelOpen) {

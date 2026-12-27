@@ -7,9 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import '../util/app_theme.dart';
 import '../util/github_proxy.dart';
 import '../widget/ambient_background.dart';
+import '../widget/app_toast.dart';
 import 'ai_client.dart';
 import 'ai_config.dart';
 import 'ai_mascot.dart';
+import 'ai_overlay_controller.dart';
+import 'ai_playback_bus.dart';
 import 'ai_setting_page.dart';
 import 'ai_tools.dart';
 import 'ai_voice.dart';
@@ -17,19 +20,14 @@ import 'ai_web_search.dart';
 
 /// AI 主页：GPT 语音通话形态（非列表对话）。
 ///
-/// 全屏以 IP 吉祥物为中心，底部只显示当前一句字幕（聆听转写 /
-/// 思考状态 / 回复当前句），历史收在右上角按钮的浮层里，工具结果
-/// 卡片以浮层横排出现。点大麦克风开始通话后持续轮转：
+/// 全屏以 IP 吉祥物为中心，底部字幕区最多显示两行：聆听转写 /
+/// AI 执行输出（工具进度逐行滚动）/ 回复当前句，导航栏不放
+/// 执行输出。工具结果卡片以浮层横排出现。点大麦克风开始通话后持续轮转：
 /// 聆听 → 思考 → 说话 → 自动再聆听。
 ///
-/// 随时打断（barge-in）三条链路：
-/// 1. 语音：思考/说话期间麦克风保持监听（打断监听会话），听到用户
-///    开口（转写出与播报内容不同的字，或思考期音量持续升高）立即
-///    停 TTS + 取消生成，同一监听会话直接转为主聆听，不丢已说的话；
-/// 2. 点按：点吉祥物/背景/红色停止钮，立即停并转聆听；
-/// 3. 识别错：聆听中点「重说」或点吉祥物，丢弃当前转写重新听。
-/// 平台限制：部分安卓机型系统识别与 TTS 不能真正同时工作，打断监听
-/// 启动失败时自动退化为点按打断，状态条会提示。
+/// 打断只有一条链路：点红色打断按钮，立即停并转聆听。
+/// 思考/说话期间不开麦监听（无说话打断），点屏幕/吉祥物
+/// 也不打断；播报结束自动新开一轮主聆听。
 /// hover 跳出层：只有 hovered 变化的那张卡动画，其余卡目标值不变、不动。
 class _HoverLift extends StatelessWidget {
   const _HoverLift({required this.hovered, required this.child});
@@ -88,10 +86,13 @@ class _AiLayout {
       : compactHeight
       ? 19
       : 22;
+
+  /// 字幕区预留两行高度（字号 × 行高 1.35 × 2），一行/两行
+  /// 切换时布局不跳、吉祥物不被顶动。
   double get subtitleMinHeight => veryCompactHeight
-      ? 40
+      ? 46
       : compactHeight
-      ? 48
+      ? 52
       : 64;
   double get micSize => veryCompactHeight
       ? 58
@@ -110,10 +111,95 @@ class _AiLayout {
       : 54;
 }
 
+/// 自适应文本：最多显示 [maxLines] 行。先按基准字号换行用满
+/// 行数，仍装不下再按内容长度自动缩小字号适配容器（短句保持
+/// 基准字号），字号变化平滑过渡；极长触到下限才省略兜底。
+/// 字幕用两行，执行输出/思考行仍单行。
+class _AutoFitText extends StatelessWidget {
+  const _AutoFitText(this.text, {super.key, required this.style, this.maxLines = 1});
+
+  final String text;
+  final TextStyle style;
+  final int maxLines;
+
+  /// 字号下限：再小不可读，超出部分省略。
+  static const double _minFontSize = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final baseSize = style.fontSize ?? 14;
+        var targetSize = baseSize;
+        if (constraints.hasBoundedWidth && constraints.maxWidth > 0 && text.isNotEmpty) {
+          final direction = Directionality.of(context);
+          final scaler = MediaQuery.textScalerOf(context);
+          bool fits(double fontSize) {
+            final painter = TextPainter(
+              text: TextSpan(
+                text: text,
+                style: style.copyWith(fontSize: fontSize),
+              ),
+              maxLines: maxLines,
+              textDirection: direction,
+              textScaler: scaler,
+            )..layout(maxWidth: constraints.maxWidth);
+            // 不可断的长词一行就超宽时不算装下，继续缩字号。
+            final ok = !painter.didExceedMaxLines && painter.width <= constraints.maxWidth + 0.5;
+            painter.dispose();
+            return ok;
+          }
+
+          if (!fits(baseSize)) {
+            if (!fits(_minFontSize)) {
+              targetSize = _minFontSize;
+            } else {
+              // 二分找刚好装进 maxLines 行的最大字号：换行点随
+              // 字号变化不连续，比例估算不准，实测判定最稳。
+              var lo = _minFontSize;
+              var hi = baseSize;
+              for (var i = 0; i < 10; i++) {
+                final mid = (lo + hi) / 2;
+                if (fits(mid)) {
+                  lo = mid;
+                } else {
+                  hi = mid;
+                }
+              }
+              targetSize = lo;
+            }
+          }
+        }
+        return SizedBox(
+          width: constraints.hasBoundedWidth ? constraints.maxWidth : null,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: targetSize),
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            builder: (context, fontSize, _) => Text(
+              text,
+              textAlign: TextAlign.center,
+              maxLines: maxLines,
+              softWrap: maxLines > 1,
+              overflow: TextOverflow.ellipsis,
+              style: style.copyWith(fontSize: fontSize),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 对话页本体：由全局 overlay 层全屏展示（不进路由栈），
+/// 缩成小悬浮按钮时保活。展开/缩回由 [AiAssistantOverlay] 驱动，
+/// 唤醒词招呼进来自动开始聆听。
 class AiHomePage extends StatefulWidget {
-  /// 语音唤醒/悬浮窗招呼进来时自动开始通话聆听。
-  final bool autoStartCall;
-  const AiHomePage({super.key, this.autoStartCall = false});
+  const AiHomePage({super.key});
+
+  /// 舞台吉祥物的定位键：悬浮层 Hero 转场实测它的落点矩形，
+  /// 飞行 bot 连续插值到这里再交接显形。
+  static final GlobalKey mascotKey = GlobalKey(debugLabel: 'aiStageMascot');
 
   @override
   State<AiHomePage> createState() => _AiHomePageState();
@@ -153,10 +239,24 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 说话=正在朗读的那一段（跟 TTS 逐段推进）。
   String _subtitle = '';
   bool _subtitleFromUser = false;
-  String _status = '';
 
-  /// 正在播报的文本（回声过滤：打断监听听到的若是播报本身则忽略）。
-  String _spokenText = '';
+  /// AI 执行输出（工具进度）：在字幕位置单行滚动展示，不进
+  /// 导航栏。新行排队逐行滚入，每行至少停留一会儿，始终只
+  /// 显示一行，字幕空间大小不变。
+  String _execLine = '';
+  int _execLineSeq = 0;
+  final List<String> _execQueue = [];
+  Timer? _execTimer;
+  DateTime? _execShownAt;
+
+  /// 模型思考过程：主流交互小字单行滚动，位于字幕上方，
+  /// 与执行输出（工具进度）和实际文本（转写/播报字幕）区分。
+  /// 只显示思考的最新一句，逐句滚入，不进历史不播报。
+  final StringBuffer _reasoningBuffer = StringBuffer();
+  String _reasoningLine = '';
+  int _reasoningOrdinal = -1;
+  Timer? _reasoningTimer;
+  DateTime? _reasoningShownAt;
 
   List<AiResultItem> _cards = const [];
   int? _hoverCardIndex;
@@ -171,7 +271,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 点卡动作进行中防重复点（退场期间卡片还在画面上）。
   bool _cardActionInProgress = false;
 
-  /// 订阅长条添加中（按卡片编号）：点击后原地更新状态，
+  /// 订阅卡片添加中（按卡片编号）：点击后原地更新状态，
   /// 不退场、不消失，与影视卡片选中逻辑完全分开。
   final Set<int> _addingSubscriptionIndexes = {};
 
@@ -179,28 +279,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 工具结果）全部作废，避免打断后旧回复又冒出来。
   int _turnSeq = 0;
 
-  /// 监听会话代次与模式：同一会话可在打断监听↔主聆听间转换。
+  /// 监听会话代次：只有主聆听一种会话，思考/说话期不开麦。
   int _listenSeq = 0;
   bool _listenActive = false;
   bool _listenStarting = false;
-  bool _monitorMode = false;
   String _partial = '';
-  int _monitorFailures = 0;
-  bool _bargeAvailable = true;
-  int _loudSamples = 0;
-
-  /// 打断候选：首次听到非回声字的时间与文本。打断门限比主聆听
-  /// 更严——须持续有效语音（长够/持续够久）才打断，风扇碎片
-  /// 一闪而过的字不触发。
-  DateTime? _bargeCandidateSince;
-  String _bargeCandidateText = '';
-
-  /// 被挡下的打断碎片记录（归一文本→时刻）：同一碎片反复出现
-  /// 是环境噪音特征，学习后直接抑制；短时多次被挡进入嘈杂
-  /// 模式，打断门限再抬高两分钟。
-  final Map<String, List<DateTime>> _rejectedBarge = {};
-  DateTime? _noisyUntil;
-  Timer? _monitorRestart;
   Timer? _stopFallback;
   Timer? _quietHintTimer;
 
@@ -237,22 +320,43 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       duration: const Duration(milliseconds: 920),
       reverseDuration: const Duration(milliseconds: 340),
     );
-    // VAD 人声确认（桌面 Silero 门控）：思考期真开口立即打断，
-    // 不等 ASR 出字；风扇噪音 VAD 不判人声，不会误触发。
-    _voice.onVadSpeechConfirmed = () {
-      if (!mounted || !_monitorMode || _phase != _Phase.thinking) return;
-      _interrupt(carryPartial: _partial);
-    };
+    AiAssistantOverlay.instance.addListener(_onOverlayChanged);
     unawaited(_loadConfig());
+  }
+
+  /// overlay 展开/缩回：展开刷新配置（缩着时可能在设置里改过
+  /// 供应商）并处理唤醒自动聆听；缩回停聆听让出麦克风（唤醒
+  /// 恢复常听），思考/说话的回复允许在目标页面上念完。
+  void _onOverlayChanged() {
+    if (!mounted) return;
+    if (AiAssistantOverlay.instance.isOpen) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+      unawaited(_loadConfig());
+    } else {
+      _pulse.stop();
+      // 缩下去收键盘，别让输入法留在目标页面上。
+      FocusManager.instance.primaryFocus?.unfocus();
+      _inCall = false;
+      unawaited(_cancelListenSession());
+      if (_phase == _Phase.listening) {
+        setState(() {
+          _phase = _Phase.idle;
+          _subtitle = '';
+          _clearExecLines();
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
+    AiAssistantOverlay.instance.removeListener(_onOverlayChanged);
     _turnSeq++;
     _listenSeq++;
-    _monitorRestart?.cancel();
     _stopFallback?.cancel();
     _quietHintTimer?.cancel();
+    _execTimer?.cancel();
+    _reasoningTimer?.cancel();
     _client?.cancelCurrent();
     _pulse.dispose();
     _cardsAnim.dispose();
@@ -269,7 +373,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _client = config.isReady ? AiClient(config) : null;
       _loading = false;
     });
-    if (widget.autoStartCall && config.isReady) _startCall();
+    if (AiAssistantOverlay.instance.isOpen && AiAssistantOverlay.instance.consumeAutoStart() && config.isReady && !_inCall) {
+      _startCall();
+    }
   }
 
   // —— 卡片组入场/退场 ——
@@ -278,18 +384,26 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 退场途中到达的结果排队，退场结束自动接上。
   void _showCards(List<AiResultItem> results) {
     if (!mounted || results.isEmpty) return;
-    // 同一组订阅长条的状态更新（已添加标记）：原地刷新，
-    // 不退场再入场。
-    if (!_cardsExiting &&
-        _cards.isNotEmpty &&
-        _cards.first.isSubscription &&
-        results.first.isSubscription &&
-        _cards.length == results.length &&
-        [for (var i = 0; i < _cards.length; i++) _cards[i].tempSourceUrl == results[i].tempSourceUrl].every((e) => e)) {
-      setState(() => _cards = List.of(results));
+    final groupId = results.first.groupId;
+    // 已上过屏并退场的卡组不再重复上屏：点击触发问答/继续
+    // 对话/关闭后组号已登记，兜底展示、恢复旧清单、保存源
+    // 回推等路径再推同一组一律忽略。重新检索是新组号照常上。
+    if (_tools.isResultGroupRetired(groupId)) return;
+    // 同一组卡片的状态更新（订阅已添加标记等）：原地刷新，
+    // 不退场再入场；退场中的同一组不排队复活。
+    if (groupId != 0 && _cards.isNotEmpty && _cards.first.groupId == groupId) {
+      if (!_cardsExiting) setState(() => _cards = List.of(results));
+      return;
+    }
+    if (groupId != 0 && _pendingCards != null && _pendingCards!.isNotEmpty && _pendingCards!.first.groupId == groupId) {
       return;
     }
     if (_cardsExiting || _cards.isNotEmpty) {
+      // 排队组被更新的组覆盖：被覆盖的组登记已上屏，
+      // 不许之后再被推回来。
+      if (_pendingCards != null && _pendingCards!.isNotEmpty && _pendingCards!.first.groupId != groupId) {
+        _tools.markResultGroupRetired(_pendingCards!.first.groupId);
+      }
       _pendingCards = List.of(results);
       if (!_cardsExiting) _dismissCards();
       return;
@@ -308,8 +422,17 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 动画播完才清空数据。选中/关闭/新一轮提交都走这里，
   /// 不等后续找源或播放打开，页面上不残留旧卡片组。
   void _dismissCards({int? selectedIndex, bool clearPending = false}) {
-    if (clearPending) _pendingCards = null;
+    if (clearPending) {
+      // 被清掉的排队组同样标识已上屏，不许之后再冒出来。
+      if (_pendingCards != null && _pendingCards!.isNotEmpty) {
+        _tools.markResultGroupRetired(_pendingCards!.first.groupId);
+      }
+      _pendingCards = null;
+    }
     if (_cards.isEmpty) return;
+    // 退场即标识已上屏：选中/关闭/继续对话/被新组替换后，
+    // 这一组不能再重复上屏。
+    _tools.markResultGroupRetired(_cards.first.groupId);
     if (_cardsExiting) {
       if (selectedIndex != null && _selectedCardIndex != selectedIndex) {
         setState(() => _selectedCardIndex = selectedIndex);
@@ -337,6 +460,123 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     );
   }
 
+  /// 从明确播放指令中识别本次尝试的播放源卡片。只认「播/播放/
+  /// 打开/看/放第几个」或整句就是「第几个」，避免「第二个不好看」
+  /// 这类评价在其他工具失败时误删卡片。执行失败恢复时据此剔除
+  /// 无法播放的源，而不是把整组原样重新上屏。
+  AiResultItem? _attemptedPlayCard(String text) {
+    final cards = _tools.lastResults;
+    if (cards.isEmpty || cards.first.kind != AiResultKind.media) return null;
+    final match =
+        RegExp(r'(?:播放|播|打开|看|放)\s*第\s*([一二三四五1-5])\s*个?').firstMatch(text) ??
+        RegExp(r'^第\s*([一二三四五1-5])\s*个?[。！!？?]?$').firstMatch(text.trim());
+    if (match == null) return null;
+    const numerals = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5};
+    final token = match.group(1)!;
+    final index = numerals[token] ?? int.tryParse(token);
+    if (index == null || index < 1 || index > cards.length) return null;
+    return cards[index - 1];
+  }
+
+  // —— AI 执行输出（字幕区单行滚动） ——
+
+  /// 推一行执行输出：当前无行直接显示；已有行排队逐行滚入，
+  /// 每行至少停留 850ms，看得清又不拖。积压超过 4 行说明
+  /// 进度刷得比滚动快，丢中间行保最新，不让展示落后执行。
+  void _pushExecLine(String line) {
+    final text = line.trim();
+    if (!mounted || text.isEmpty) return;
+    if (text == _execLine || (_execQueue.isNotEmpty && _execQueue.last == text)) return;
+    if (_execLine.isEmpty) {
+      setState(() {
+        _execLine = text;
+        _execLineSeq++;
+        _execShownAt = DateTime.now();
+      });
+      return;
+    }
+    _execQueue.add(text);
+    while (_execQueue.length > 4) {
+      _execQueue.removeAt(0);
+    }
+    _scheduleExecRoll();
+  }
+
+  void _scheduleExecRoll() {
+    if (_execTimer != null || _execQueue.isEmpty) return;
+    final shownFor = _execShownAt == null ? const Duration(seconds: 1) : DateTime.now().difference(_execShownAt!);
+    final wait = const Duration(milliseconds: 850) - shownFor;
+    _execTimer = Timer(wait.isNegative ? Duration.zero : wait, () {
+      _execTimer = null;
+      if (!mounted || _execQueue.isEmpty) return;
+      setState(() {
+        _execLine = _execQueue.removeAt(0);
+        _execLineSeq++;
+        _execShownAt = DateTime.now();
+      });
+      _scheduleExecRoll();
+    });
+  }
+
+  /// 清执行输出（说话/聆听/待机时字幕让给转写与播报段）。
+  /// 只改字段不 setState，调用方都在重建路径上。
+  /// 思考行同生命周期：离开思考阶段一并收起。
+  void _clearExecLines() {
+    _execTimer?.cancel();
+    _execTimer = null;
+    _execQueue.clear();
+    _execLine = '';
+    _execShownAt = null;
+    _reasoningTimer?.cancel();
+    _reasoningTimer = null;
+    _reasoningBuffer.clear();
+    _reasoningLine = '';
+    _reasoningOrdinal = -1;
+    _reasoningShownAt = null;
+  }
+
+  /// 思考增量：累积后只取最新一句小字单行滚动展示。
+  /// 同一句内原地长大，换句才滚入；刷新节流 450ms，
+  /// 不让逐 token 的增量把界面刷闪。
+  void _pushReasoning(String delta) {
+    if (!mounted || delta.isEmpty) return;
+    _reasoningBuffer.write(delta);
+    _reasoningTimer?.cancel();
+    final shownFor = _reasoningShownAt == null ? const Duration(seconds: 1) : DateTime.now().difference(_reasoningShownAt!);
+    final wait = const Duration(milliseconds: 450) - shownFor;
+    if (wait <= Duration.zero) {
+      _flushReasoning();
+    } else {
+      _reasoningTimer = Timer(wait, _flushReasoning);
+    }
+  }
+
+  void _flushReasoning() {
+    _reasoningTimer = null;
+    if (!mounted) return;
+    final segments = _reasoningBuffer
+        .toString()
+        .split(RegExp(r'[。！？!?\n]+'))
+        .map((e) => e.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) return;
+    var line = segments.last;
+    if (line.length > 72) line = '…${line.substring(line.length - 72)}';
+    if (line == _reasoningLine) return;
+    setState(() {
+      // 思考行出现后，「正在想…」占位执行行让位，避免重复。
+      if (_execLine.startsWith('正在想') || _execLine.startsWith('Thinking')) {
+        _execQueue.clear();
+        _execLine = '';
+        _execShownAt = null;
+      }
+      _reasoningLine = line;
+      _reasoningOrdinal = segments.length - 1;
+      _reasoningShownAt = DateTime.now();
+    });
+  }
+
   // —— 通话轮转 ——
 
   void _startCall() {
@@ -358,48 +598,67 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _inCall = false;
       _phase = _Phase.idle;
       _subtitle = '';
-      _status = '';
-      _spokenText = '';
+      _clearExecLines();
     });
   }
 
   /// 主聆听一轮：转写实时上字幕，说完（final/静默）自动提交。
-  Future<void> _listenTurn({String carryPartial = ''}) async {
-    if (!mounted || !_ready) return;
+  /// 每轮都新开会话：思考/说话期不开麦，没有打断监听会话
+  /// 可转换，上一轮残留状态不会污染这一轮。
+  Future<void> _listenTurn() async {
+    // 缩成小按钮时不聆听：麦克风让给唤醒词常听。
+    if (!mounted || !_ready || !AiAssistantOverlay.instance.isOpen) return;
     setState(() {
       _phase = _Phase.listening;
       _subtitleFromUser = true;
-      _subtitle = carryPartial.isEmpty ? _t('我在听…', 'Listening…') : carryPartial;
-      _status = '';
-      _spokenText = '';
+      _subtitle = _t('我在听…', 'Listening…');
+      _clearExecLines();
     });
-    if (_listenActive && _voice.isListening) {
-      // 打断监听会话直接转主聆听：已说的话不丢，继续听完。
-      _monitorMode = false;
-      _partial = carryPartial;
-      _voice.changePauseFor(const Duration(milliseconds: 3500));
-      return;
+    // 上一会话还在启动中：等它落定再决定，绝不把这一轮的
+    // 开听请求吞掉（旧守卫直接 return，页面显示聆听却没会话）。
+    var waited = 0;
+    while (_listenStarting && waited < 3000) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      waited += 100;
+      if (!mounted || !_inCall || _phase != _Phase.listening) return;
     }
-    // 会话已被系统结束但标记未清：清掉重开，别对着死会话改静默判定。
+    if (_listenActive && _voice.isListening) {
+      // 残留会话整段重置后继续用同一订阅，不带上一轮状态。
+      if (_voice.convertToMainListen()) return;
+    }
     _listenActive = false;
-    await _startListenSession(monitor: false);
+    await _startListenSession();
   }
 
-  /// 提交一句话：思考（可语音/点按打断）→ 说话（可打断）→ 通话中自动再听。
+  /// 提交一句话：思考（可语音/点按打断）→ 说话（可打断）→ 回待机，
+  /// 不自动监听，用户点麦克风手动触发下一轮聆听。
   Future<void> _submit(String raw) async {
     final text = raw.trim();
     final client = _client;
     if (text.isEmpty || client == null) return;
-    // 新一句话（含语音「播第几个」）一提交，旧卡片组立即退场；
-    // 订阅长条除外：语音「全部添加」后要原地更新已添加状态，
-    // 不能消失，等新结果或用户关闭再走。
-    if (_cards.isEmpty || !_cards.first.isSubscription) {
+    // 新一句话（含语音「播第几个」）一提交，旧卡片组立即退场
+    // 并标识已上屏，继续对话后不再重复上屏。唯一例外是订阅
+    // 卡片的添加确认（「都加上」「添加第二个」纯操作）：原地
+    // 更新已添加状态不消失；其他继续对话同样退场。
+    final subscriptionAddConfirm =
+        _cards.isNotEmpty &&
+        _cards.first.isSubscription &&
+        RegExp(r'都加|全加|全部添加|都保存|全部保存|都留|全留|(添加|加|保存)第[一二三四五1-5]|第[一二三四五1-5]个?(添加|加|保存)').hasMatch(text);
+    if (!subscriptionAddConfirm) {
+      // 本次退场的卡组登记失败恢复：工具执行失败报「请稍后
+      // 重试」时重新自动上屏。屏幕上本就没有卡组时不登记，
+      // 旧组不因无关失败冒回来。
+      if ((_cards.isNotEmpty || _pendingCards != null) && _tools.lastResults.isNotEmpty) {
+        _tools.armReshowOnFailure(_tools.lastResults.first.groupId, attemptedCard: _attemptedPlayCard(text));
+      } else {
+        _tools.disarmReshowOnFailure();
+      }
       _dismissCards(clearPending: true);
     }
     final seq = ++_turnSeq;
     // 若上一轮还在生成（打字插话等），先取消，避免两轮并发抢工具/历史。
     client.cancelCurrent();
-    // 提交前的主聆听会话结束；随后开打断监听守着思考/说话全程。
+    // 提交前结束主聆听会话；思考/说话期不开麦，打断只靠按钮。
     await _cancelListenSession();
     await _voice.stopSpeak();
     if (!mounted || seq != _turnSeq) return;
@@ -410,16 +669,19 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _phase = _Phase.thinking;
       _subtitleFromUser = true;
       _subtitle = text;
-      _status = _t('正在想…', 'Thinking…');
       _voiceHint = null;
       _input.clear();
     });
-    _startMonitor(seq);
+    _tools.beginTurn();
+    _clearExecLines();
+    _pushExecLine(_t('正在想…', 'Thinking…'));
     try {
       final answer = await client.send(
         text,
         _tools,
-        context,
+        // 对话在 Navigator 之上，工具导航要用根 Navigator 的
+        // context，页面推进路由栈、对话自动缩成小按钮露出它。
+        AppToast.navigatorKey.currentContext ?? context,
         onDelta: (delta) {
           // 流式增量只累积进历史，不上字幕：整段上屏会先闪巨长
           // 一行、句末又只剩尾巴。字幕等说话阶段跟朗读逐段推进。
@@ -427,7 +689,10 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
           reply.text += delta;
         },
         onStatus: (status) {
-          if (mounted && seq == _turnSeq) setState(() => _status = status);
+          if (mounted && seq == _turnSeq) _pushExecLine(status);
+        },
+        onReasoning: (delta) {
+          if (mounted && seq == _turnSeq) _pushReasoning(delta);
         },
         onResults: (results) {
           if (!mounted || seq != _turnSeq) return;
@@ -441,18 +706,15 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       }
       final speakText = reply.text.trim();
       if (speakText.isEmpty) {
-        _afterTurn(seq);
+        _afterTurn(seq, replyText: speakText);
         return;
       }
       setState(() {
         _phase = _Phase.speaking;
-        _status = '';
+        _clearExecLines();
         _subtitleFromUser = false;
         _subtitle = AiVoice.speechSegments(speakText).firstOrNull ?? '';
-        _spokenText = AiVoice.shortenForSpeech(speakText);
       });
-      // 打断监听若在思考期已静默结束，这里补开，边播边听。
-      if (!_listenActive) _startMonitor(seq);
       await _voice.speak(
         speakText,
         onSegment: (segment) {
@@ -462,7 +724,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
         onDone: () {
           if (mounted && seq == _turnSeq && _phase == _Phase.speaking) {
-            _afterTurn(seq);
+            _afterTurn(seq, replyText: speakText);
           }
         },
       );
@@ -474,12 +736,10 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       reply.text = message;
       setState(() {
         _phase = _Phase.speaking;
-        _status = '';
+        _clearExecLines();
         _subtitleFromUser = false;
         _subtitle = AiVoice.speechSegments(message).firstOrNull ?? message;
-        _spokenText = message;
       });
-      if (!_listenActive) _startMonitor(seq);
       await _voice.speak(
         message,
         onSegment: (segment) {
@@ -489,39 +749,60 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
         onDone: () {
           if (mounted && seq == _turnSeq && _phase == _Phase.speaking) {
-            _afterTurn(seq);
+            _afterTurn(seq, allowAutoMinimize: false);
           }
         },
       );
     }
   }
 
-  /// 一轮结束：通话中自动再聆听，否则回待机。
-  void _afterTurn(int seq) {
+  /// 一轮结束：命令类指令（播放控制/打开页面/改设置等）执行完
+  /// 播报确认后自动缩回悬浮按钮；找片选卡等长任务、纯聊天、
+  /// 工具失败、回复在提问等确认的，保留对话回待机。执行完
+  /// 不自动监听，用户点麦克风手动触发下一轮聆听。
+  void _afterTurn(int seq, {String replyText = '', bool allowAutoMinimize = true}) {
     if (!mounted || seq != _turnSeq) return;
-    _spokenText = '';
-    if (_inCall) {
-      unawaited(_listenTurn());
-    } else {
+    final trimmed = replyText.trim();
+    final asksQuestion = trimmed.endsWith('？') || trimmed.endsWith('?');
+    // 订阅卡片全加完后卡片还留在画面上显示已添加状态，不挡缩回；
+    // 其他卡片在场说明还要选，挡住缩回。
+    final cardsBlocking = _cards.isNotEmpty && !(_cards.first.isSubscription && _tools.pendingSubscriptionIndexes.isEmpty);
+    if (allowAutoMinimize &&
+        !asksQuestion &&
+        _tools.turnIsOneShotCommand &&
+        !cardsBlocking &&
+        !_cardsExiting &&
+        _pendingCards == null &&
+        AiAssistantOverlay.instance.isOpen) {
+      _inCall = false;
       unawaited(_cancelListenSession());
       setState(() {
         _phase = _Phase.idle;
-        _status = '';
+        _clearExecLines();
       });
+      AiAssistantOverlay.instance.minimize();
+      return;
     }
+    unawaited(_cancelListenSession());
+    setState(() {
+      _phase = _Phase.idle;
+      _subtitleFromUser = false;
+      _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
+      _clearExecLines();
+    });
   }
 
   // —— 打断 ——
 
-  /// 立即打断思考/说话，转入聆听。[carryPartial] 为打断时已听到的字。
-  void _interrupt({String carryPartial = ''}) {
+  /// 点打断按钮立即打断思考/说话，转入聆听。
+  /// 说话打断已去掉，这是唯一打断入口。
+  void _interrupt() {
     if (_phase != _Phase.thinking && _phase != _Phase.speaking) return;
     _turnSeq++;
     _client?.cancelCurrent();
     unawaited(_voice.stopSpeak());
-    _spokenText = '';
     if (!_inCall) setState(() => _inCall = true);
-    unawaited(_listenTurn(carryPartial: carryPartial));
+    unawaited(_listenTurn());
   }
 
   /// 识别错了：丢弃当前转写，重新听。
@@ -533,45 +814,61 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _partial = '';
       _subtitle = _t('好，重新说…', 'Okay, say it again…');
     });
-    await _startListenSession(monitor: false);
+    await _startListenSession();
   }
 
-  /// 点吉祥物/背景：思考/说话=打断，聆听=重说，待机=开始通话。
-  void _tapStage() {
-    switch (_phase) {
-      case _Phase.thinking:
-      case _Phase.speaking:
-        _interrupt();
-      case _Phase.listening:
-        unawaited(_redoListen());
-      case _Phase.idle:
-        _startCall();
+  // —— 主聆听会话 ——
+
+  /// ASR 上下文偏置短语：当前卡片片名/源名、正在播放的
+  /// 作品/频道、最近对话里提到的《作品名》。用户下一句多半
+  /// 在指这些专名，偏置后同音误识大幅减少。
+  List<String> _asrContextPhrases() {
+    final phrases = <String>[];
+    for (final card in _cards.take(5)) {
+      phrases.add(card.title);
+      if (card.sourceName.isNotEmpty) phrases.add(card.sourceName);
+      if (card.repoName.isNotEmpty) phrases.add(card.repoName);
     }
+    final playback = AiPlaybackBus.context;
+    if (playback != null) {
+      if (playback.title.isNotEmpty) phrases.add(playback.title);
+      if (playback.channelName.isNotEmpty) phrases.add(playback.channelName);
+      phrases.addAll(playback.servers.take(4));
+    }
+    for (final turn in _history.reversed.take(6)) {
+      for (final m in RegExp(r'[《「『]([^》」』]{2,24})[》」』]').allMatches(turn.text)) {
+        phrases.add(m.group(1)!);
+      }
+    }
+    return phrases;
   }
 
-  // —— 监听会话（主聆听 / 打断监听共用） ——
-
-  Future<void> _startListenSession({required bool monitor}) async {
+  Future<void> _startListenSession() async {
     if (_listenStarting || _listenActive) return;
     _listenStarting = true;
     final seq = ++_listenSeq;
-    _monitorMode = monitor;
     _partial = '';
-    _loudSamples = 0;
-    _bargeCandidateSince = null;
-    _bargeCandidateText = '';
     final ok = await _voice.startListen(
-      // 打断监听边播边听，不能开听就停播报。
-      stopSpeaking: !monitor,
-      pauseFor: monitor ? const Duration(seconds: 10) : const Duration(milliseconds: 3500),
+      pauseFor: const Duration(milliseconds: 3500),
+      contextPhrases: _asrContextPhrases(),
       onSoundLevel: (level) => _onSoundLevel(seq, level),
+      onTranscribing: () {
+        if (!mounted || seq != _listenSeq) return;
+        _pushExecLine(_t('正在识别…', 'Transcribing…'));
+      },
       onResult: (text, isFinal) => _onListenResult(seq, text, isFinal),
       onDone: () => _onListenDone(seq),
       onError: (failure, detail) {
         if (!mounted || seq != _listenSeq) return;
-        if (_monitorMode) {
-          _monitorFailed();
-        } else if (_partial.trim().isEmpty) {
+        if (_partial.trim().isEmpty) {
+          // 云端识别失败不自动重听刷请求：结束本轮，提示后
+          // 用户修好配置/网络再点麦克风。
+          setState(() {
+            _inCall = false;
+            _phase = _Phase.idle;
+            _subtitle = '';
+            _clearExecLines();
+          });
           _showVoiceFailure(failure);
         }
       },
@@ -584,39 +881,19 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     }
     if (!ok) {
       _listenActive = false;
-      if (monitor) {
-        _monitorFailed();
-      } else {
-        setState(() {
-          _inCall = false;
-          _phase = _Phase.idle;
-          _subtitle = '';
-        });
-        _showVoiceFailure(_voice.lastFailure);
-      }
+      setState(() {
+        _inCall = false;
+        _phase = _Phase.idle;
+        _subtitle = '';
+      });
+      _showVoiceFailure(_voice.lastFailure);
       return;
     }
     _listenActive = true;
-    if (monitor) _monitorFailures = 0;
-    if (!monitor && mounted) {
-      if (_voice.recognizerFellBackToEnglish) {
-        _voiceHint = (
-          title: _t('当前是英文识别', 'Currently recognizing English'),
-          body: Platform.isWindows
-              ? _t(
-                  'Windows 默认语音识别是英文，与系统语言（${AiVoice.systemLocaleTag}）不一致。'
-                      '到 Windows 设置 → 时间和语言 → 语音，把默认语音识别设为对应语言后会自动跟随。',
-                  'The Windows default speech recognizer is English, not your system language '
-                      '(${AiVoice.systemLocaleTag}). Set the default recognizer in Windows Settings → Time & language → Speech.',
-                )
-              : _t(
-                  '本机没有 ${AiVoice.systemLocaleTag} 语音识别器，先用英文识别；装好对应语言包后会自动跟随系统语言。',
-                  'No ${AiVoice.systemLocaleTag} recognizer on this device, using English for now. Install the language pack and it will follow your system language.',
-                ),
-        );
-      }
-      // 刷新状态胶囊里的实际识别语言，并重置电平统计。
+    if (mounted) {
+      // 重置电平统计。
       setState(() {
+        _clearExecLines();
         _soundLevel = 0;
         _maxSoundLevel = 0;
         _listenStartedAt = DateTime.now();
@@ -631,19 +908,13 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   Future<void> _cancelListenSession() async {
     _listenSeq++;
     _listenActive = false;
-    _monitorMode = false;
     _partial = '';
-    _monitorRestart?.cancel();
     _stopFallback?.cancel();
     await _voice.cancelListen();
   }
 
   void _onListenResult(int seq, String text, bool isFinal) {
     if (!mounted || seq != _listenSeq) return;
-    if (_monitorMode) {
-      _onMonitorResult(text, isFinal);
-      return;
-    }
     _partial = text;
     setState(() {
       _subtitleFromUser = true;
@@ -655,183 +926,39 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     }
   }
 
-  /// 打断监听听到内容：与播报不同的字 = 用户开口，立即打断；
-  /// 与播报相同 = 回声，忽略（会话继续）。
-  void _onMonitorResult(String text, bool isFinal) {
-    final heard = text.trim();
-    if (heard.isEmpty) return;
-    if (_isEcho(heard)) {
-      _bargeCandidateSince = null;
-      if (isFinal) _restartMonitorSoon();
-      return;
-    }
-    const stopWords = {'停', '停下', '别说了', '等一下', '等等', 'stop', 'wait'};
-    final norm = heard.replaceAll(RegExp(r'[\s，。！？、,.!?；;：:]'), '').toLowerCase();
-    final isStop = stopWords.contains(norm);
-    // 碎片/重复型噪音不打断；final 被挡记入环境噪音学习。
-    if (!isStop && (AiVoice.isNoiseFragment(heard) || AiVoice.isRepetitiveNoise(heard))) {
-      if (isFinal) _rejectBarge(norm);
-      return;
-    }
-    // 已学习的噪音碎片反复出现：直接抑制。
-    if (!isStop && (_rejectedBarge[norm]?.length ?? 0) >= 2) {
-      if (isFinal) _rejectBarge(norm);
-      return;
-    }
-    final now = DateTime.now();
-    _bargeCandidateSince ??= now;
-    final grew = norm.length > _bargeCandidateText.length;
-    _bargeCandidateText = norm;
-    final heldMs = now.difference(_bargeCandidateSince!).inMilliseconds;
-    final noisy = _noisyUntil != null && now.isBefore(_noisyUntil!);
-    // 更严打断门限：停词立即；其余须有效语音持续——partial 要
-    // 长够且持续够久（嘈杂模式再抬高），final 短句须有持续
-    // 过程佐证，两字碎片永不打断。VAD 门控可用时另须真人声
-    // 累计佐证（播报期 TTS 也会触发 VAD，故只作必要条件之一）。
-    final vadOk = !_voice.vadGate.available || _voice.vadGate.sessionSpeech >= const Duration(milliseconds: 200);
-    final bool pass;
-    if (isStop) {
-      pass = true;
-    } else if (!vadOk) {
-      pass = false;
-    } else if (isFinal) {
-      pass = norm.length >= 5 || (norm.length >= 3 && heldMs >= (noisy ? 1200 : 600));
-    } else {
-      pass = noisy ? (norm.length >= 8 && heldMs >= 1200 && grew) : (norm.length >= 8 || (norm.length >= 5 && heldMs >= 500));
-    }
-    if (!pass) {
-      if (isFinal) _rejectBarge(norm);
-      return;
-    }
-    _bargeCandidateSince = null;
-    _bargeCandidateText = '';
-    if (isFinal) {
-      // 这句已经说完：打断并直接提交，不必再听一遍。
-      _listenActive = false;
-      _monitorMode = false;
-      _turnSeq++;
-      _client?.cancelCurrent();
-      unawaited(_voice.stopSpeak());
-      _spokenText = '';
-      if (!_inCall) setState(() => _inCall = true);
-      unawaited(_submit(heard));
-    } else {
-      // 还在说：打断并把同一会话转主聆听，已听到的字带过去。
-      _interrupt(carryPartial: heard);
-    }
-  }
-
-  /// 打断碎片被挡：记录学习并续上打断监听；30 秒内被挡 3 次
-  /// 判定环境嘈杂（如风扇持续误识别），两分钟内打断门限抬高。
-  void _rejectBarge(String norm) {
-    final now = DateTime.now();
-    final list = _rejectedBarge.putIfAbsent(norm, () => []);
-    list.removeWhere((t) => now.difference(t) > const Duration(seconds: 90));
-    list.add(now);
-    final recent = _rejectedBarge.values.expand((e) => e).where((t) => now.difference(t) <= const Duration(seconds: 30)).length;
-    if (recent >= 3) _noisyUntil = now.add(const Duration(minutes: 2));
-    _bargeCandidateSince = null;
-    _bargeCandidateText = '';
-    _restartMonitorSoon();
-  }
-
-  /// 电平回调：主聆听显示电平条；思考期打断监听靠音量判定开口。
+  /// 电平回调：主聆听显示电平条。
   void _onSoundLevel(int seq, double level) {
     if (!mounted || seq != _listenSeq) return;
-    if (!_monitorMode && _phase == _Phase.listening) {
-      if (level > _maxSoundLevel) _maxSoundLevel = level;
-      // 只在变化明显时刷新，避免电平回调刷爆重建。
-      if ((level - _soundLevel).abs() >= 0.6) setState(() => _soundLevel = level);
-      return;
-    }
-    if (!_monitorMode) return;
-    if (_phase != _Phase.thinking) return;
-    // 安卓 RMS 约 -2..10，正常说话多在 5 以上；连续 5 个采样才
-    // 触发，持续底噪（风扇）电平恒定不突起、靠 VAD/文本门限挡。
-    if (level >= 5.5) {
-      if (++_loudSamples >= 5) {
-        _loudSamples = 0;
-        _interrupt(carryPartial: _partial);
-      }
-    } else {
-      _loudSamples = 0;
-    }
+    if (_phase != _Phase.listening) return;
+    if (level > _maxSoundLevel) _maxSoundLevel = level;
+    // 只在变化明显时刷新，避免电平回调刷爆重建。
+    if ((level - _soundLevel).abs() >= 0.6) setState(() => _soundLevel = level);
   }
 
   void _onListenDone(int seq) {
     if (!mounted || seq != _listenSeq) return;
-    final wasMonitor = _monitorMode;
     _listenActive = false;
-    if (wasMonitor) {
-      // 打断监听静默超时结束：思考/说话还在继续就续上，保持持续监听。
-      if (_phase == _Phase.thinking || _phase == _Phase.speaking) {
-        _restartMonitorSoon();
-      }
-      return;
-    }
     if (_phase != _Phase.listening) return;
     final text = _partial.trim();
-    // 静默超时提交 partial 前过噪音门限，动静碎片不提交、继续听。
+    // 静默超时提交 partial 前过噪音门限，动静碎片不提交。
     if (text.isNotEmpty && !AiVoice.isNoiseFragment(text)) {
       unawaited(_submit(text));
-    } else if (_inCall) {
-      // 通话中没说话：继续听，不打扰。
-      unawaited(_listenTurn());
     } else {
+      // 没说话/只有噪音：回待机不自动续听，用户点麦克风
+      // 手动触发再听。
       setState(() {
         _phase = _Phase.idle;
-        _subtitle = '';
+        _subtitleFromUser = false;
+        _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
+        _clearExecLines();
       });
     }
   }
 
-  void _startMonitor(int turnSeq) {
-    if (_listenActive || !_bargeAvailable) return;
-    // 稍等片刻再开，避免把用户上一句的尾音当成打断。
-    _monitorRestart?.cancel();
-    _monitorRestart = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || turnSeq != _turnSeq) return;
-      if (_phase != _Phase.thinking && _phase != _Phase.speaking) return;
-      if (!_listenActive) unawaited(_startListenSession(monitor: true));
-    });
-  }
-
-  void _restartMonitorSoon() {
-    _monitorRestart?.cancel();
-    _monitorRestart = Timer(const Duration(milliseconds: 600), () {
-      if (!mounted) return;
-      if ((_phase == _Phase.thinking || _phase == _Phase.speaking) && !_listenActive && _bargeAvailable) {
-        unawaited(_startListenSession(monitor: true));
-      }
-    });
-  }
-
-  /// 打断监听起不来（平台识别与播报冲突等）：退化为点按打断并明示。
-  void _monitorFailed() {
-    _listenActive = false;
-    if (++_monitorFailures >= 3) {
-      _bargeAvailable = false;
-      if (mounted && (_phase == _Phase.thinking || _phase == _Phase.speaking)) {
-        setState(() => _status = _t('这台设备边播边听不兼容，点我可以打断', 'Tap me to interrupt on this device'));
-      }
-      return;
-    }
-    _restartMonitorSoon();
-  }
-
-  bool _isEcho(String heard) {
-    if (_spokenText.isEmpty) return false;
-    String norm(String s) => s.replaceAll(RegExp(r'[\s，。！？、,.!?；;：:]'), '').toLowerCase();
-    final h = norm(heard);
-    final s = norm(_spokenText);
-    if (h.isEmpty || s.isEmpty) return false;
-    return s.contains(h) || h.contains(s);
-  }
-
   // —— 播放卡片 ——
 
-  /// 点订阅长条添加：原地更新状态（添加中 → 已添加），
-  /// 长条不消失、不退场，不打断通话轮转。
+  /// 点订阅卡片添加：原地更新状态（添加中 → 已添加），
+  /// 卡片不消失、不退场，不打断通话轮转。
   Future<void> _addSubscription(AiResultItem item) async {
     if (item.added || _addingSubscriptionIndexes.contains(item.index)) return;
     setState(() => _addingSubscriptionIndexes.add(item.index));
@@ -864,7 +991,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     if (_cardActionInProgress) return;
     _cardActionInProgress = true;
     // 选中即退场：不等找源/打开播放，卡片组立刻带动画消失；
-    // 推荐卡找源出的新卡片会在退场结束后入场。
+    // 推荐卡找源出的新卡片会在退场结束后入场。退场组登记
+    // 失败恢复：执行失败报「请稍后重试」时重新自动上屏。
+    _tools.armReshowOnFailure(item.groupId, attemptedCard: item);
     _dismissCards(selectedIndex: item.index);
     _turnSeq++;
     _client?.cancelCurrent();
@@ -873,14 +1002,17 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     if (!mounted) return;
     setState(() {
       _phase = _Phase.thinking;
-      _status = item.isSubscription
-          ? _t('正在添加订阅源…', 'Adding subscription…')
-          : item.isRecommendation
-          ? _t('正在找播放源…', 'Finding a source…')
-          : _t('正在打开播放…', 'Opening…');
       _subtitle = item.title;
       _subtitleFromUser = false;
     });
+    _clearExecLines();
+    _pushExecLine(
+      item.isSubscription
+          ? _t('正在添加订阅源…', 'Adding subscription…')
+          : item.isRecommendation
+          ? _t('正在找播放源…', 'Finding a source…')
+          : _t('正在打开播放…', 'Opening…'),
+    );
     try {
       final result = await _tools.execute(
         context,
@@ -896,7 +1028,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
           if (mounted) _showCards(results);
         },
         onStatus: (status) {
-          if (mounted) setState(() => _status = status);
+          if (mounted) _pushExecLine(status);
         },
       );
       if (item.isRecommendation && result['ok'] == true && (result['count'] as int? ?? 0) == 0 && mounted) {
@@ -919,11 +1051,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       if (mounted) {
         setState(() {
           _phase = _Phase.idle;
-          _status = '';
-          _subtitle = '';
+          _clearExecLines();
+          _subtitleFromUser = false;
+          _subtitle = _t('点麦克风继续聊', 'Tap the mic to keep talking');
         });
-        // 通话中点播回来继续听。
-        if (_inCall) unawaited(_listenTurn());
+        // 点卡执行完不自动监听，用户点麦克风手动触发。
       }
     }
   }
@@ -940,26 +1072,29 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
               )
             : _t('到系统设置里给本应用打开麦克风权限，再点一次麦克风。', 'Allow microphone access for this app in system settings, then tap the mic again.'),
       ),
-      AiVoiceFailure.noRecognizerForLanguage => (
-        title: _t('系统语言语音识别没设好', 'Speech recognition for your system language is not set up'),
-        body: windows
-            ? _t(
-                '到 Windows 设置 → 时间和语言 → 语音，添加与系统语言（${AiVoice.systemLocaleTag}）对应的语音识别，装好再点麦克风。',
-                'In Windows Settings → Time & language → Speech, add speech recognition for your system language (${AiVoice.systemLocaleTag}), then tap the mic again.',
-              )
+      AiVoiceFailure.speechConfigMissing => (
+        title: _t('语音识别还没配置', 'Speech recognition is not set up'),
+        body: _voice.lastErrorDetail.isNotEmpty
+            ? _voice.lastErrorDetail
             : _t(
-                '系统里还没有 ${AiVoice.systemLocaleTag} 语音识别，先打字告诉我吧。',
-                'No ${AiVoice.systemLocaleTag} recognizer on this device yet — please type for now.',
+                '到模型配置里填好阿里百炼 API Key 后再点麦克风；也可以先打字告诉我。',
+                'Fill in the Bailian API key in Model Settings, then tap the mic again. Or type for now.',
               ),
       ),
-      AiVoiceFailure.initFailed || AiVoiceFailure.listenFailed => (
-        title: windows
-            ? _t('Windows 语音识别没准备好', 'Windows speech recognition is not ready')
-            : _t('语音识别启动失败', 'Speech recognition failed to start'),
+      AiVoiceFailure.cloudFailed => (
+        title: (_config?.useWhisper ?? false)
+            ? _t('本地语音识别失败', 'Local speech recognition failed')
+            : _t('云端语音识别失败', 'Cloud speech recognition failed'),
+        body: _voice.lastErrorDetail.isEmpty
+            ? _t('检查网络和模型配置里的语音识别凭据后再试，或先打字告诉我。', 'Check your network and speech credentials in Model Settings, or type instead.')
+            : _voice.lastErrorDetail,
+      ),
+      AiVoiceFailure.listenFailed => (
+        title: _t('麦克风启动失败', 'Microphone failed to start'),
         body: windows
             ? _t(
-                '到 Windows 设置 → 时间和语言 → 语音，确认已装与系统语言对应的语音识别；再到隐私和安全性 → 麦克风，允许桌面应用访问。弄好再点麦克风。',
-                'In Windows Settings → Time & language → Speech, make sure speech recognition for your system language is installed; also allow desktop apps under Privacy & security → Microphone.',
+                '确认麦克风没被其他应用占用，再到 Windows 设置 → 隐私和安全性 → 麦克风，允许桌面应用访问。弄好再点麦克风。',
+                'Make sure no other app is using the microphone, and allow desktop apps under Windows Settings → Privacy & security → Microphone.',
               )
             : _t('先打字告诉我吧，稍后再点麦克风试试。', 'Please type for now, and try the mic again later.'),
       ),
@@ -972,95 +1107,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   Future<void> _openSettings() async {
-    await Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiSettingPage()));
-    if (mounted) unawaited(_loadConfig());
-  }
-
-  void _showHistory() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 760),
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.55,
-        minChildSize: 0.3,
-        maxChildSize: 0.9,
-        expand: false,
-        builder: (context, scrollController) => ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: Container(
-              color: const Color(0xFF141C2E).withValues(alpha: 0.88),
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 42,
-                    height: 5,
-                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(999)),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
-                    child: Row(
-                      children: [
-                        Text(
-                          _t('对话记录', 'Conversation'),
-                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: _t('关闭', 'Close'),
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: Icon(Icons.close_rounded, color: Colors.white.withValues(alpha: 0.7)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: _history.isEmpty
-                        ? Center(
-                            child: Text(_t('还没有对话', 'No conversation yet'), style: TextStyle(color: Colors.white.withValues(alpha: 0.55))),
-                          )
-                        : ListView.builder(
-                            controller: scrollController,
-                            padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
-                            itemCount: _history.length,
-                            itemBuilder: (context, i) {
-                              final turn = _history[i];
-                              if (turn.text.trim().isEmpty) return const SizedBox.shrink();
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 14),
-                                child: Column(
-                                  crossAxisAlignment: turn.fromUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      turn.fromUser ? _t('你', 'You') : _t('V仔', 'V仔'),
-                                      style: TextStyle(
-                                        color: turn.fromUser ? AppTheme.bright : Colors.white.withValues(alpha: 0.5),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    SelectableText(
-                                      turn.text,
-                                      style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 15, height: 1.45),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    // 配置页走路由栈：先缩成小按钮露出它，回来展开时自动刷新配置。
+    AiAssistantOverlay.instance.minimize();
+    await AppToast.navigatorKey.currentState?.push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiSettingPage()));
   }
 
   // —— UI ——
@@ -1076,24 +1125,16 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
               final layout = _AiLayout.of(context, constraints);
               if (_loading) return const Center(child: CircularProgressIndicator());
               if (!_ready) return _buildSetupGuide(layout);
-              return Stack(
+              return Column(
                 children: [
-                  // 背景大面积点按：打断/重说/开始通话。
-                  Positioned.fill(
-                    child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: _tapStage),
-                  ),
-                  Column(
-                    children: [
-                      _buildHeader(layout),
-                      Expanded(child: _buildStage(layout)),
-                      if (_cards.isNotEmpty) _buildCardsOverlay(layout),
-                      // 键盘弹起且高度吃紧时让位给输入条，避免整列溢出。
-                      if (!((_typing || _voiceHint != null) && layout.veryCompactHeight)) _buildSubtitle(layout),
-                      if (_voiceHint != null) _buildVoiceHint(layout),
-                      if (_typing) _buildTypingBar(layout),
-                      _buildControls(layout),
-                    ],
-                  ),
+                  _buildHeader(layout),
+                  Expanded(child: _buildStage(layout)),
+                  if (_cards.isNotEmpty) _buildCardsOverlay(layout),
+                  // 键盘弹起且高度吃紧时让位给输入条，避免整列溢出。
+                  if (!((_typing || _voiceHint != null) && layout.veryCompactHeight)) _buildSubtitle(layout),
+                  if (_voiceHint != null) _buildVoiceHint(layout),
+                  if (_typing) _buildTypingBar(layout),
+                  _buildControls(layout),
                 ],
               );
             },
@@ -1105,23 +1146,21 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
 
   Widget _buildHeader(_AiLayout layout) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(8, layout.veryCompactHeight ? 0 : 6, 8, 0),
+      // 关闭图标字形距左边界 15px：左 padding 7 + 40 命中区内
+      // 24 图标居中的 8 = 15。命中区仍有 40 宽，不难按。
+      padding: EdgeInsets.fromLTRB(7, layout.veryCompactHeight ? 0 : 6, 8, 0),
       child: Row(
         children: [
           IconButton(
-            visualDensity: layout.veryCompactHeight ? VisualDensity.compact : null,
-            tooltip: _t('返回', 'Back'),
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            tooltip: _t('关闭', 'Close'),
+            onPressed: () => AiAssistantOverlay.instance.minimize(),
+            icon: const Icon(Icons.close_rounded, color: Colors.white),
           ),
           Expanded(child: Center(child: _buildPhasePill(layout))),
           IconButton(
-            tooltip: _t('对话记录', 'Conversation history'),
-            onPressed: _showHistory,
-            icon: const Icon(Icons.history_rounded, color: Colors.white),
-          ),
-          IconButton(
-            tooltip: _t('AI 配置', 'AI Settings'),
+            tooltip: _t('模型配置', 'Model Settings'),
             onPressed: () => unawaited(_openSettings()),
             icon: const Icon(Icons.settings_outlined, color: Colors.white),
           ),
@@ -1131,15 +1170,14 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   Widget _buildPhasePill(_AiLayout layout) {
-    final recognizer = _voice.activeRecognizerLocale;
     final (label, color) = switch (_phase) {
       _Phase.listening => (
-        recognizer.isEmpty ? _t('聆听中', 'Listening') : '${_t('聆听中', 'Listening')} · $recognizer',
+        '${_t('聆听中', 'Listening')} · ${(_config?.useWhisper ?? false) ? _t('本地识别', 'Local') : _t('云端识别', 'Cloud')}',
         const Color(0xFF3DDC84),
       ),
-      _Phase.thinking => (_status.isEmpty ? _t('思考中', 'Thinking') : _status, AppTheme.bright),
+      _Phase.thinking => (_t('思考中', 'Thinking'), AppTheme.bright),
       _Phase.speaking => (_t('说话中', 'Speaking'), AppTheme.bright),
-      _Phase.idle => (_inCall ? _t('通话中', 'In call') : _t('V仔', 'V仔'), Colors.white.withValues(alpha: 0.75)),
+      _Phase.idle => (_inCall ? _t('对话中', 'Talking') : _t('V仔', 'V仔'), Colors.white.withValues(alpha: 0.75)),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -1171,6 +1209,17 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     );
   }
 
+  /// Hero 转场期间隐藏页内吉祥物：飞行中的悬浮 bot 就是它
+  /// 本人，落点交接时淡入显形，位置尺寸与飞行终点一致。
+  Widget _heroMascot(Widget mascot) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AiAssistantOverlay.instance.heroInFlight,
+      builder: (context, inFlight, child) =>
+          AnimatedOpacity(opacity: inFlight ? 0 : 1, duration: const Duration(milliseconds: 160), child: child),
+      child: mascot,
+    );
+  }
+
   /// 吉祥物舞台：居中克制展示，状态动画驱动。
   Widget _buildStage(_AiLayout layout) {
     return LayoutBuilder(
@@ -1184,61 +1233,152 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         if (_cards.isNotEmpty) target *= 0.86;
         target = target.clamp(0.0, cap);
         return Center(
-          child: GestureDetector(
-            onTap: _tapStage,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: target),
-              duration: const Duration(milliseconds: 420),
-              curve: Curves.easeOutCubic,
-              builder: (context, value, _) => AiMascot(state: _mascotState, size: value),
-            ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: target),
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) => _heroMascot(AiMascot(key: AiHomePage.mascotKey, state: _mascotState, size: value)),
           ),
         );
       },
     );
   }
 
-  /// 字幕：只显示当前一句，大字居中。
+  /// 字幕区：预留两行高度。执行输出在此单行滚动（新行自下
+  /// 滚入、旧行向上滚出）；聆听转写/说话朗读段最多两行，
+  /// 先换行用满两行、仍装不下再缩字号自适应。
   Widget _buildSubtitle(_AiLayout layout) {
     final idle = _phase == _Phase.idle && !_inCall;
+    // 说话时字幕让给播报段；其余阶段有执行输出就显示执行行。
+    final showExec = !idle && _phase != _Phase.speaking && _execLine.isNotEmpty;
     final text = idle
         ? (_history.isEmpty
               ? _t('嗨，我是V仔！点麦克风，我们聊聊想看什么。', 'Hi, I am V仔! Tap the mic and tell me what to watch.')
               : _t('点麦克风继续聊', 'Tap the mic to keep talking'))
+        : showExec
+        ? _execLine
         : _subtitle;
+    // 聆听转写逐字更新不换 key：同一行原地长大、字号平滑
+    // 缩小，不逐字滚动切换；其余阶段换段才滚动。
+    final childKey = ValueKey((
+      showExec,
+      showExec ? _execLineSeq : 0,
+      _phase,
+      _subtitleFromUser,
+      showExec || _phase == _Phase.listening ? '' : text,
+    ));
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: layout.contentMaxWidth),
         child: Padding(
           padding: EdgeInsets.fromLTRB(layout.wide ? 48 : 24, 4, layout.wide ? 48 : 24, 2),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: layout.veryCompactHeight && _cards.isNotEmpty ? 32 : layout.subtitleMinHeight),
-            child: Center(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 240),
-                child: Text(
-                  text,
-                  key: ValueKey((_phase, _subtitleFromUser, _phase == _Phase.speaking ? _subtitle : '')),
-                  textAlign: TextAlign.center,
-                  maxLines: layout.veryCompactHeight ? 2 : 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _subtitleFromUser && !idle ? Colors.white : Colors.white.withValues(alpha: 0.94),
-                    fontSize: idle ? layout.subtitleFontSize - 3 : layout.subtitleFontSize,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildReasoningLine(layout),
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: layout.veryCompactHeight && _cards.isNotEmpty ? 32 : layout.subtitleMinHeight),
+                child: Center(
+                  child: ClipRect(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 320),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      layoutBuilder: (currentChild, previousChildren) =>
+                          Stack(alignment: Alignment.center, children: [...previousChildren, ?currentChild]),
+                      transitionBuilder: (child, animation) {
+                        // 滚动方向：新行自下滚入，旧行向上滚出。
+                        final incoming = child.key == childKey;
+                        final offset = Tween<Offset>(begin: Offset(0, incoming ? 1.1 : -1.1), end: Offset.zero).animate(animation);
+                        return SlideTransition(
+                          position: offset,
+                          child: FadeTransition(opacity: animation, child: child),
+                        );
+                      },
+                      // 字幕/转写最多两行自适应；执行输出保持单行
+                      // 滚动。装不下自动缩小字号适配容器（极长触到
+                      // 字号下限才省略兜底）。
+                      child: _AutoFitText(
+                        text,
+                        key: childKey,
+                        maxLines: showExec ? 1 : 2,
+                        style: TextStyle(
+                          color: showExec
+                              ? Colors.white.withValues(alpha: 0.88)
+                              : _subtitleFromUser && !idle
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.94),
+                          fontSize: showExec ? layout.subtitleFontSize - 3 : (idle ? layout.subtitleFontSize - 3 : layout.subtitleFontSize),
+                          fontWeight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  /// 工具结果卡片：无外层包裹，标题/关闭悬浮一行；订阅源用横向
-  /// 长条逐条展示源信息，其余结果直接扇形铺开。整组高度随时间轴
+  /// 思考行：主流交互小字单行滚动，灰字加「思考」标识，
+  /// 与下方执行输出/实际文本明显区分。无思考时高度收起，
+  /// 字幕区空间不变。
+  Widget _buildReasoningLine(_AiLayout layout) {
+    final show = _phase == _Phase.thinking && _reasoningLine.isNotEmpty;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      child: show
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: ClipRect(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (currentChild, previousChildren) =>
+                      Stack(alignment: Alignment.center, children: [...previousChildren, ?currentChild]),
+                  transitionBuilder: (child, animation) {
+                    final incoming = child.key == ValueKey(_reasoningOrdinal);
+                    final offset = Tween<Offset>(begin: Offset(0, incoming ? 1.1 : -1.1), end: Offset.zero).animate(animation);
+                    return SlideTransition(
+                      position: offset,
+                      child: FadeTransition(opacity: animation, child: child),
+                    );
+                  },
+                  child: Row(
+                    key: ValueKey(_reasoningOrdinal),
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.psychology_alt_outlined, size: 13, color: Colors.white.withValues(alpha: 0.45)),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: _AutoFitText(
+                          _reasoningLine,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.55),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w400,
+                            height: 1.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+
+  /// 工具结果卡片：无外层包裹，标题/关闭悬浮一行；订阅源用横向滚动
+  /// 卡片展示源信息，其余结果直接扇形铺开。整组高度随时间轴
   /// 展开/收拢，页面布局不硬跳；标题淡入上浮。
   Widget _buildCardsOverlay(_AiLayout layout) {
     return AnimatedBuilder(
@@ -1288,7 +1428,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                               tooltip: _t('关闭', 'Dismiss'),
                               padding: EdgeInsets.zero,
                               visualDensity: VisualDensity.compact,
-                              onPressed: () => _dismissCards(clearPending: true),
+                              // 手动关闭不登记失败恢复，之后执行失败不把卡片推回来。
+                              onPressed: () {
+                                _tools.disarmReshowOnFailure();
+                                _dismissCards(clearPending: true);
+                              },
                               icon: Icon(Icons.close_rounded, color: Colors.white.withValues(alpha: 0.6), size: 19),
                             ),
                           ),
@@ -1297,7 +1441,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  if (_cards.isNotEmpty && _cards.first.isSubscription) _buildSubscriptionBars(layout) else _buildFanCards(layout),
+                  if (_cards.isNotEmpty && _cards.first.isSubscription) _buildSubscriptionCards(layout) else _buildFanCards(layout),
                 ],
               ),
             ),
@@ -1307,61 +1451,79 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     );
   }
 
-  /// 订阅源候选长条：只展示仓库作者头像、作者名/仓库名、
-  /// 源名称、源链接。没有添加按钮和其他信息；整条可点，
-  /// 点击添加后原地更新状态（添加中/已添加），不消失。
-  Widget _buildSubscriptionBars(_AiLayout layout) {
+  /// 订阅源候选横向滚动卡片：单行横滑，不再纵向长条占满空间。
+  /// 每张标编号（1 起，与语音「第几个」/工具 index 一致），
+  /// 只展示仓库作者头像、作者名/仓库名、源名称、源链接。
+  /// 没有添加按钮；整卡可点，点击添加后原地更新状态
+  /// （添加中/已添加），不消失。
+  Widget _buildSubscriptionCards(_AiLayout layout) {
     final cards = _cards.take(5).toList();
     final value = _cardsAnim.value.clamp(0.0, 1.0);
-    final barHeight = layout.compactHeight ? 68.0 : 78.0;
-    final gap = layout.compactHeight ? 8.0 : 10.0;
-    final maxListHeight = layout.veryCompactHeight
-        ? (layout.height * 0.4).clamp(130.0, 210.0)
+    final cardWidth = layout.veryCompactHeight
+        ? 198.0
         : layout.compactHeight
-        ? 320.0
-        : 420.0;
-    return Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 680, maxHeight: maxListHeight),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) SizedBox(height: gap),
-                Builder(
-                  builder: (context) {
-                    final start = i * 0.09;
-                    final t = Interval(start, start + 0.58, curve: Curves.easeOutBack).transform(value);
-                    final tc = t.clamp(0.0, 1.0);
-                    final hovered = !_cardsExiting && _hoverCardIndex == i;
-                    return Opacity(
-                      opacity: tc,
-                      child: Transform.translate(
-                        offset: Offset((1 - tc) * 36, (1 - tc) * 10),
-                        child: Transform.scale(
-                          scale: 0.97 + 0.03 * t,
-                          child: MouseRegion(
-                            onEnter: (_) {
-                              if (!_cardsExiting && _hoverCardIndex != i) {
-                                setState(() => _hoverCardIndex = i);
-                              }
-                            },
-                            onExit: (_) {
-                              if (_hoverCardIndex == i) setState(() => _hoverCardIndex = null);
-                            },
-                            child: _buildSubscriptionBar(cards[i], layout, height: barHeight, hovered: hovered),
+        ? 214.0
+        : 234.0;
+    final cardHeight = layout.veryCompactHeight
+        ? 118.0
+        : layout.compactHeight
+        ? 130.0
+        : 142.0;
+    final gap = layout.compactHeight ? 10.0 : 12.0;
+    final totalWidth = cards.length * cardWidth + (cards.length - 1) * gap;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final fits = totalWidth <= constraints.maxWidth;
+        return SizedBox(
+          // 上下留白给 hover 上浮与阴影，滚动区不裁切。
+          height: cardHeight + 18,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: fits ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 12),
+            child: ConstrainedBox(
+              // 内容装得下时居中，装不下时从左横滑。
+              constraints: BoxConstraints(minWidth: fits ? constraints.maxWidth - 8 : 0),
+              child: Row(
+                mainAxisAlignment: fits ? MainAxisAlignment.center : MainAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < cards.length; i++) ...[
+                    if (i > 0) SizedBox(width: gap),
+                    Builder(
+                      builder: (context) {
+                        final start = i * 0.09;
+                        final t = Interval(start, start + 0.58, curve: Curves.easeOutBack).transform(value);
+                        final tc = t.clamp(0.0, 1.0);
+                        final hovered = !_cardsExiting && _hoverCardIndex == i;
+                        return Opacity(
+                          opacity: tc,
+                          child: Transform.translate(
+                            offset: Offset((1 - tc) * 28, (1 - tc) * 12),
+                            child: Transform.scale(
+                              scale: 0.96 + 0.04 * t,
+                              child: MouseRegion(
+                                onEnter: (_) {
+                                  if (!_cardsExiting && _hoverCardIndex != i) {
+                                    setState(() => _hoverCardIndex = i);
+                                  }
+                                },
+                                onExit: (_) {
+                                  if (_hoverCardIndex == i) setState(() => _hoverCardIndex = null);
+                                },
+                                child: _buildSubscriptionCard(cards[i], layout, width: cardWidth, height: cardHeight, hovered: hovered),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ],
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1393,7 +1555,13 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildSubscriptionBar(AiResultItem item, _AiLayout layout, {required double height, bool hovered = false}) {
+  Widget _buildSubscriptionCard(
+    AiResultItem item,
+    _AiLayout layout, {
+    required double width,
+    required double height,
+    bool hovered = false,
+  }) {
     final compact = layout.compactHeight;
     final adding = _addingSubscriptionIndexes.contains(item.index);
     final repoLabel = item.repoOwner.isEmpty
@@ -1405,8 +1573,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       tween: Tween(end: hovered && !item.added ? 1.0 : 0.0),
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      builder: (context, lift, child) => Transform.translate(offset: Offset(0, -2 * lift), child: child),
+      builder: (context, lift, child) => Transform.translate(offset: Offset(0, -4 * lift), child: child),
       child: Container(
+        width: width,
         height: height,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
@@ -1432,54 +1601,64 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
           child: InkWell(
             onTap: item.added || adding ? null : () => unawaited(_addSubscription(item)),
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
-              child: Row(
+              padding: EdgeInsets.fromLTRB(compact ? 12 : 14, compact ? 10 : 12, compact ? 12 : 14, compact ? 10 : 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _repoAvatar(item, compact ? 42 : 48),
-                  SizedBox(width: compact ? 10 : 14),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          repoLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: Colors.white, fontSize: compact ? 14.5 : 15.5, fontWeight: FontWeight.w700),
+                  Row(
+                    children: [
+                      // 编号徽标：从 1 开始，与语音「第几个」一致。
+                      Container(
+                        constraints: const BoxConstraints(minWidth: 26),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(color: AppTheme.accent, borderRadius: BorderRadius.circular(999)),
+                        child: Text(
+                          '${item.index}',
+                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800, height: 1.1),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(width: 8),
+                      _repoAvatar(item, compact ? 32 : 36),
+                      const Spacer(),
+                      // 状态位：添加中转圈，已添加打勾；不是按钮。
+                      if (adding)
+                        const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
+                      else if (item.added)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.check_circle_rounded, color: AppTheme.bright, size: 20),
+                            const SizedBox(width: 4),
+                            Text(
+                              _t('已添加', 'Added'),
+                              style: TextStyle(color: AppTheme.bright, fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          item.tempSourceUrl ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11.5),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
-                  // 状态位：添加中转圈，已添加打勾；不是按钮。
-                  if (adding)
-                    const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white))
-                  else if (item.added)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.check_circle_rounded, color: AppTheme.bright, size: 20),
-                        const SizedBox(width: 4),
-                        Text(
-                          _t('已添加', 'Added'),
-                          style: TextStyle(color: AppTheme.bright, fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
-                      ],
-                    ),
+                  SizedBox(height: compact ? 8 : 10),
+                  Text(
+                    repoLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white, fontSize: compact ? 14.5 : 15.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    item.tempSourceUrl ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11.5),
+                  ),
                 ],
               ),
             ),
@@ -1888,7 +2067,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     );
   }
 
-  /// 通话控制坞：键盘 / 大麦克风（开始·说完·打断）/ 重说或挂断。
+  /// 语音控制坞：键盘 / 大语音按钮（开始·说完）/ 打断·重说或结束对话。
   Widget _buildControls(_AiLayout layout) {
     final busy = _phase == _Phase.thinking || _phase == _Phase.speaking;
     return Padding(
@@ -1928,12 +2107,12 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                   onTap: () => unawaited(_redoListen()),
                 )
               else if (_inCall)
-                _sideButton(layout, tooltip: _t('挂断', 'End call'), icon: Icons.call_end_rounded, danger: true, onTap: _endCall)
+                _sideButton(layout, tooltip: _t('结束对话', 'End conversation'), icon: Icons.mic_off_rounded, danger: true, onTap: _endCall)
               else
                 SizedBox(width: layout.sideButtonSize, height: layout.sideButtonSize),
               if (layout.veryCompactHeight && _inCall && _phase != _Phase.idle) ...[
                 SizedBox(width: layout.compactHeight ? 20 : 30),
-                _sideButton(layout, tooltip: _t('挂断', 'End call'), icon: Icons.call_end_rounded, danger: true, onTap: _endCall),
+                _sideButton(layout, tooltip: _t('结束对话', 'End conversation'), icon: Icons.mic_off_rounded, danger: true, onTap: _endCall),
               ],
             ],
           ),
@@ -1964,11 +2143,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                           _maxSoundLevel < 2.5
                       ? _t('声音有点小，靠近麦克风再说', 'Too quiet — move closer to the mic')
                       : _t('说完自动发送 · 识别错了点重说', 'Auto-sends when you finish · tap replay if misheard'),
-                _Phase.thinking =>
-                  _bargeAvailable ? _t('直接开口或点我，就能打断', 'Just start talking, or tap me, to interrupt') : _t('点我可以打断', 'Tap me to interrupt'),
-                _Phase.speaking =>
-                  _bargeAvailable ? _t('直接开口或点我，就能打断', 'Just start talking, or tap me, to interrupt') : _t('点我可以打断', 'Tap me to interrupt'),
-                _Phase.idle => _t('点麦克风开始语音通话', 'Tap the mic to start a voice call'),
+                _Phase.thinking => _t('点打断按钮可以打断', 'Tap the interrupt button to interrupt'),
+                _Phase.speaking => _t('点打断按钮可以打断', 'Tap the interrupt button to interrupt'),
+                _Phase.idle => _t('点语音按钮开始对话', 'Tap the voice button to start talking'),
               },
               style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 13),
               textAlign: TextAlign.center,
@@ -1982,8 +2159,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.symmetric(horizontal: 12, vertical: layout.compactHeight ? 2 : 8),
               ),
-              icon: const Icon(Icons.call_end_rounded, size: 17),
-              label: Text(_t('挂断', 'End call')),
+              icon: const Icon(Icons.mic_off_rounded, size: 17),
+              label: Text(_t('结束对话', 'End conversation')),
             ),
         ],
       ),
@@ -2029,8 +2206,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       label: listening
           ? _t('说完了，发送', 'Done talking, send')
           : busy
-          ? _t('打断并说话', 'Interrupt and talk')
-          : _t('开始语音通话', 'Start voice call'),
+          ? _t('V仔正在说话，点打断按钮可以打断', 'V仔 is talking — tap the interrupt button')
+          : _t('开始语音对话', 'Start voice conversation'),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
@@ -2050,11 +2227,10 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                   }
                 });
               }
-            } else if (busy) {
-              _interrupt();
-            } else {
+            } else if (!busy) {
               _startCall();
             }
+            // busy 时点语音按钮不打断：只能点打断按钮。
           },
           child: AnimatedBuilder(
             animation: _pulse,
@@ -2101,11 +2277,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                 ],
               ),
               child: Icon(
-                listening
-                    ? Icons.check_rounded
-                    : busy
-                    ? Icons.mic_rounded
-                    : Icons.call_rounded,
+                listening ? Icons.check_rounded : Icons.graphic_eq_rounded,
                 color: Colors.white,
                 size: layout.compactHeight ? 30 : 36,
               ),
@@ -2119,7 +2291,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   Widget _buildSetupGuide(_AiLayout layout) {
     final mascotSize = [layout.width * 0.42, layout.height * 0.24, 160.0].reduce((a, b) => a < b ? a : b).clamp(96.0, 160.0);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 10, 28, 24),
+      // 左 padding 7 与对话页眉一致：关闭图标字形距左边界 15px；
+      // 说明文字另加横向 padding 保持原阅读宽度。
+      padding: const EdgeInsets.fromLTRB(7, 10, 28, 24),
       children: [
         Center(
           child: ConstrainedBox(
@@ -2130,13 +2304,15 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: IconButton(
-                    tooltip: _t('返回', 'Back'),
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                    tooltip: _t('关闭', 'Close'),
+                    onPressed: () => AiAssistantOverlay.instance.minimize(),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
                   ),
                 ),
                 Center(
-                  child: AiMascot(state: AiMascotState.idle, size: mascotSize),
+                  child: _heroMascot(AiMascot(key: AiHomePage.mascotKey, state: AiMascotState.idle, size: mascotSize)),
                 ),
                 const SizedBox(height: 14),
                 Center(
@@ -2146,13 +2322,16 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  _t(
-                    '填入 AI 服务商的 API Key（也可以顺手填 Tavily Key 让推荐更准），我就能帮你找片、播片啦。',
-                    'Add your AI provider API key (a Tavily key helps recommendations too), and I can find and play shows for you.',
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 21),
+                  child: Text(
+                    _t(
+                      '填入 AI 服务商的 API Key（也可以顺手填 Tavily Key 让推荐更准），我就能帮你找片、播片啦。',
+                      'Add your AI provider API key (a Tavily key helps recommendations too), and I can find and play shows for you.',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 14.5, height: 1.55),
                   ),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 14.5, height: 1.55),
                 ),
                 const SizedBox(height: 26),
                 Center(

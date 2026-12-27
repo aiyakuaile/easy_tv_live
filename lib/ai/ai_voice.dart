@@ -1,55 +1,42 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
-
+import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sp_util/sp_util.dart';
-import 'package:speech_to_text/speech_to_text.dart';
+import 'package:video_player/video_player.dart';
 
 import '../util/log_util.dart';
+import 'ai_bailian_asr.dart';
+import 'ai_edge_tts.dart';
+import 'ai_config.dart';
+import 'ai_audio_hub.dart';
 import 'ai_vad_gate.dart';
+import 'ai_whisper_asr.dart';
 
-/// AI 页语音：speech_to_text 点按切换/长按说话实时转写 + 系统 TTS
-/// 短播报回复（可停）。只做封装，状态由页面持有。
+/// AI 页语音：阿里百炼 Qwen-Audio-ASR-Flash 实时流式识别（边说边出字）
+/// + 短播报（系统 TTS / Edge TTS 可选档，Edge 失败回落系统）。
+/// 本地只保留唤醒词与 Silero VAD：一条 PCM 流分发，VAD 判定
+/// 开口与说完，开口后音频流式送百炼，partial 实时上屏纠正。
+/// 风扇等持续噪音不判人声，不会送流；转写再过文本门限。
 ///
-/// Windows 识别就用 speech_to_text 插件的系统默认识别器（SAPI
-/// dictation，插件忽略 localeId），不另绕自研通道；识别语言由
-/// Windows 默认语音识别设置决定。插件的 hasPermission 恒 true、
-/// locales() 写死 en-US/en-GB 都不可信，所以只另外探一遍系统
-/// 默认识别器的语言给页面状态提示（胶囊显示实际语言、与系统
-/// 语言不一致时提示去改默认识别），探查不参与识别本身。
-/// SAPI 按短语逐段给 final，Windows 段落先累积，静默一小会儿
-/// 才整句提交，避免说半句停顿就被截断发送。
-///
-/// 系统识别没有真降噪，一点动静就可能出字：桌面端并行 Silero
-/// VAD 门控（见 ai_vad_gate.dart），风扇等持续噪音误识别出的
-/// 文字没有真人声佐证就挡下；移动端双路抢麦不启用，靠文本
-/// 门限：单字（明确指令字除外）/纯语气词/重复碎片不提交也不
-/// 上屏，低置信度或低电平的短句同样挡下。
-///
-/// TTS 不用 flutter_tts：其 Windows 插件构建依赖 nuget.exe 拉
-/// CppWinRT，本地没装 nuget 就编不过。改为自研：Android/iOS 走
-/// 原生通道（TextToSpeech / AVSpeechSynthesizer），桌面走系统命令
-/// （Windows SAPI PowerShell / macOS say / Linux spd-say·espeak）。
 /// 系统 TTS 音色（本机枚举）：[id] 平台内唯一标识，[locale] 语言标记。
 /// 语音识别失败分类，页面据此给可操作的提示（而非笼统「不可用」）。
 enum AiVoiceFailure {
   none,
 
-  /// 麦克风权限未给（移动端 initialize 后 hasPermission 仍 false）。
+  /// 麦克风权限未给。
   permissionDenied,
 
-  /// 系统没装系统语言对应的语音识别器。
-  noRecognizerForLanguage,
+  /// 语音识别还没配置（阿里百炼 API Key）。
+  speechConfigMissing,
 
-  /// initialize 本身失败（Windows 多为语音识别未设置/无默认识别器，
-  /// 桌面其它平台多为无识别服务）。
-  initFailed,
+  /// 云端识别请求失败（网络/凭据/额度），细节看 lastErrorDetail。
+  cloudFailed,
 
-  /// initialize 成功但 listen 没真正启动（Windows SetDictationState 失败
-  /// 时插件只回 false，speech_to_text 又把这个 false 吞了）。
+  /// 采集启动失败（设备占用/无麦克风）。
   listenFailed,
 
   /// 会话中途出错，细节看 [AiVoice.lastErrorDetail]。
@@ -72,7 +59,17 @@ class AiVoice {
   static String get selectedVoiceId => SpUtil.getString(_voiceKey, defValue: '') ?? '';
   static Future<void> setSelectedVoiceId(String id) async => SpUtil.putString(_voiceKey, id);
 
-  /// 系统语言（跟随系统走：zh 中文、ja 日文、en 英文…），识别与播报共用。
+  /// 播报引擎：system 系统 TTS（默认）/ edge Edge TTS 神经音色。
+  static const _ttsEngineKey = 'aiTtsEngine';
+  static const _edgeVoiceKey = 'aiEdgeVoiceId';
+  static String get ttsEngine => SpUtil.getString(_ttsEngineKey, defValue: 'system') == 'edge' ? 'edge' : 'system';
+  static Future<void> setTtsEngine(String engine) async => SpUtil.putString(_ttsEngineKey, engine == 'edge' ? 'edge' : 'system');
+
+  /// Edge 音色 id（空 = 按系统语言默认）。
+  static String get edgeVoiceId => SpUtil.getString(_edgeVoiceKey, defValue: '') ?? '';
+  static Future<void> setEdgeVoiceId(String id) async => SpUtil.putString(_edgeVoiceKey, id);
+
+  /// 系统语言（播报跟随系统走：zh 中文、ja 日文、en 英文…）。
   static String get systemLanguageCode => PlatformDispatcher.instance.locale.languageCode.toLowerCase();
   static String get systemLocaleTag {
     final l = PlatformDispatcher.instance.locale;
@@ -80,7 +77,6 @@ class AiVoice {
     return (country == null || country.isEmpty) ? l.languageCode : '${l.languageCode}-$country';
   }
 
-  /// 枚举本机可用音色，系统语言在前。失败返回空（设置页只剩系统默认）。
   static Future<List<AiTtsVoice>> listVoices() async {
     try {
       List<AiTtsVoice> voices;
@@ -147,71 +143,71 @@ class AiVoice {
 
   static const _ttsChannel = MethodChannel('easy_tv_live/tts');
 
-  final SpeechToText _stt = SpeechToText();
-
-  bool _sttReady = false;
   bool _speaking = false;
   Process? _ttsProcess;
   void Function()? _onSpeakDone;
 
-  bool get isListening => _stt.isListening;
+  bool get isListening => _audioSub != null;
   bool get isSpeaking => _speaking;
 
-  /// Silero VAD 门控（桌面端）。思考期人声确认回调页面可接，
-  /// 不必等 ASR 出字就能打断；风扇噪音不会触发。
+  /// Silero VAD 门控：判开口/说完，风扇噪音不触发上传。
   final AiVadGate vadGate = AiVadGate();
-  set onVadSpeechConfirmed(void Function()? cb) => vadGate.onSpeechConfirmed = cb;
 
   /// 本会话 VAD 人声是否足以佐证转写可信。门控不可用时放行
   /// （降级回文本门限），可用时要求累计人声达到下限——持续
   /// 环境噪音误识别的文字拿不到这个佐证。
   bool get _vadTrustsTranscript => !vadGate.available || vadGate.sessionSpeech >= const Duration(milliseconds: 64);
 
-  /// 当前会话实际用的识别语言（如 zh-CN / en-US），页面状态提示用。
-  /// Windows 为系统默认识别器的 Culture（探查所得），移动端为下发的 localeId。
-  String activeRecognizerLocale = '';
-
-  /// 实际识别语言是英文、与系统语言不一致时为 true，页面据此提示用户
-  /// （移动端为无系统语言识别器回落英文，Windows 为默认识别器是英文）。
-  bool recognizerFellBackToEnglish = false;
-
-  /// 最近一次结果置信度（-1 = 平台未给），只记日志排查用。
-  double lastConfidence = -1;
-
-  // —— Windows 短语段累积：SAPI 逐段 final，静默后整句提交 ——
-  final List<String> _segments = [];
-  Timer? _segmentTimer;
+  // —— 云端识别会话状态 ——
+  StreamSubscription<AiAudioFrame>? _audioSub;
+  int _sessionGen = 0;
+  bool _sessionDoneFired = true;
+  Duration _pauseFor = const Duration(milliseconds: 3500);
+  Timer? _silenceTimer;
+  DateTime _sessionStartedAt = DateTime.now();
   void Function(String text, bool isFinal)? _resultCb;
   void Function()? _doneCb;
-  bool _noSpaceSession = true;
-  bool _monitorSession = false;
-  bool _sessionDoneFired = true;
+  void Function(AiVoiceFailure failure, String detail)? _onSessionError;
+  void Function()? _onTranscribing;
 
-  // —— 噪音门限信号：本会话电平峰值/采样数（Windows 插件不回电平） ——
-  double _maxLevel = -1000;
-  int _levelSamples = 0;
+  /// 开口前预滚（最近约 1.5 秒）：VAD 判开口后先把预滚
+  /// 补送百炼，不丢句首；没开口不送流，不耗识别额度。
+  final List<Float32List> _preRoll = [];
+  int _preRollSamples = 0;
+  DateTime? _lastSpeechAt;
+  DateTime? _lastAudibleAt;
+  bool _speechSeen = false;
+  bool _transcribing = false;
+  AiBailianAsrSession? _asr;
 
-  /// 环境电平基线样本（跨会话保留）：持续底噪（风扇）会把基线
-  /// 抬高，真人声须明显高出基线才算突起。Windows 不回电平，
-  /// 那边基线由 VAD 门控的 PCM 电平维护。
-  final List<double> _recentLevels = [];
+  /// 本地 Whisper 档：整段样本攒齐，静默后离线转写；
+  /// 说话中每约 4 秒分段转写一次作 partial 滚动修正。
+  bool _useWhisper = false;
+  String _whisperModel = 'base';
+  final List<Float32List> _localChunks = [];
+  DateTime? _lastPartialAt;
+  bool _partialInFlight = false;
 
-  double? get _ambientLevelBaseline {
-    if (_recentLevels.length < 40) return null;
-    final sorted = [..._recentLevels]..sort();
-    return sorted[(sorted.length * 0.25).floor()];
-  }
+  String get _whisperLanguage => switch (systemLanguageCode) {
+    'zh' => 'zh',
+    'en' => 'en',
+    _ => '',
+  };
+
+  /// 转写代次：打断监听转主聆听（新一轮）时自增，上一轮
+  /// 回声转写迟到返回直接丢弃，不回头 teardown/reset 新一轮
+  /// 会话——旧实现转主聆听只改静默阈值，会话还停在
+  /// _transcribing 丢帧状态，页面显示聆听却一句都录不进去。
+  int _transcribeGen = 0;
+
+  /// 本会话最近收到音频帧的时刻（看门狗判采集流是否已死）。
+  DateTime? _lastFrameAt;
 
   /// 最近一次识别失败分类（成功开始聆听后重置为 none）。
   AiVoiceFailure lastFailure = AiVoiceFailure.none;
 
-  /// 失败细节：插件 errorMsg / 异常原文 / 已装识别器列表，记日志也给页面拼提示。
+  /// 失败细节，记日志也给页面拼提示。
   String lastErrorDetail = '';
-
-  /// 已探到的识别器语言列表（Windows 为 SAPI Culture，其余为 locales()）。
-  List<String> recognizerLocales = const [];
-
-  void Function(AiVoiceFailure failure, String detail)? _onSessionError;
 
   void _fail(AiVoiceFailure failure, String detail) {
     lastFailure = failure;
@@ -219,232 +215,361 @@ class AiVoice {
     LogUtil.e('AI 语音识别失败[$failure] $detail', tag: 'AiVoice');
   }
 
-  /// 初始化语音识别（申请麦克风权限）并探识别器语言（提示用）。
-  /// 失败返回 false 且 [lastFailure] 给出原因；不缓存失败，
-  /// 用户装好语言包/开好权限后下次点麦克风即可重试。
-  Future<bool> initStt() async {
-    if (_sttReady) return true;
-    lastFailure = AiVoiceFailure.none;
-    lastErrorDetail = '';
-    try {
-      _sttReady = await _stt.initialize(
-        onError: (error) {
-          // 会话中途的错误也走这里；transient（如没听清）只记日志不打扰。
-          LogUtil.e('AI 语音识别错误码 ${error.errorMsg} permanent=${error.permanent}', tag: 'AiVoice');
-          if (!error.permanent) return;
-          final failure = _classifyError(error.errorMsg);
-          lastFailure = failure;
-          lastErrorDetail = error.errorMsg;
-          _onSessionError?.call(failure, error.errorMsg);
-        },
-        onStatus: (status) => LogUtil.v('AI 语音识别状态 $status', tag: 'AiVoice'),
-      );
-    } catch (e) {
-      _sttReady = false;
-      _fail(AiVoiceFailure.initFailed, 'initialize 异常: $e');
-      return false;
-    }
-    if (!_sttReady) {
-      // Windows 的 hasPermission 恒 true，查了也白查；其余平台靠它分权限问题。
-      var permission = true;
-      if (!Platform.isWindows) {
-        try {
-          permission = await _stt.hasPermission;
-        } catch (_) {}
-      }
-      final code = _stt.lastError?.errorMsg ?? '';
-      _fail(
-        permission ? AiVoiceFailure.initFailed : AiVoiceFailure.permissionDenied,
-        'initialize=false hasPermission=$permission${code.isEmpty ? '' : ' error=$code'}',
-      );
-      return false;
-    }
-    // 探一遍识别器表（记日志/回落判定）；无系统语言识别器不硬拦，
-    // startListen 回落英文并置 recognizerFellBackToEnglish 提示。
-    await _probeRecognizers();
-    return true;
-  }
-
-  AiVoiceFailure _classifyError(String errorMsg) {
-    final m = errorMsg.toLowerCase();
-    if (m.contains('permission') || m.contains('not-allowed') || m.contains('audio')) {
-      return AiVoiceFailure.permissionDenied;
-    }
-    if (m.contains('language') || m.contains('locale')) return AiVoiceFailure.noRecognizerForLanguage;
-    return AiVoiceFailure.sessionError;
-  }
-
-  /// 探识别器表。探不到不硬拦，实际选择在 startListen 里做。
-  Future<void> _probeRecognizers() async {
-    try {
-      if (Platform.isWindows) {
-        // 插件 locales() 写死英文、hasPermission 恒 true，探一遍 SAPI
-        // 只为知道默认识别器实际语言给页面提示，识别仍走插件默认。
-        final r = await Process.run('powershell', [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          'Add-Type -AssemblyName System.Speech; '
-              '[System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | '
-              'ForEach-Object { \$_.Culture.Name }; '
-              // 插件用默认识别器且忽略 localeId：默认是英文时胶囊要如实
-              // 显示英文并提示改默认识别（无参构造即默认识别器）。
-              'try { \$e = New-Object System.Speech.Recognition.SpeechRecognitionEngine; '
-              '"DEFAULT:" + \$e.RecognizerInfo.Culture.Name; \$e.Dispose() } catch {}',
-        ]).timeout(const Duration(seconds: 8));
-        final lines = '${r.stdout}'.split(RegExp(r'\r?\n')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-        recognizerLocales = lines.where((s) => !s.startsWith('DEFAULT:')).toList();
-        final defaultLocale = lines.where((s) => s.startsWith('DEFAULT:')).map((s) => s.substring(8)).firstOrNull;
-        if (defaultLocale != null && defaultLocale.isNotEmpty) {
-          activeRecognizerLocale = defaultLocale;
-          LogUtil.v('AI 语音默认识别器: $defaultLocale，已装: ${recognizerLocales.join(', ')}', tag: 'AiVoice');
-          return;
-        }
-        // 探不到默认识别器时实际语言未知，别假装是中文。
-        activeRecognizerLocale = '';
-      } else {
-        recognizerLocales = (await _stt.locales()).map((l) => l.localeId).toList();
-        if (recognizerLocales.isNotEmpty && !recognizerLocales.any(_matchesSystemLanguage)) {
-          LogUtil.v('AI 语音 locales 无系统语言 $systemLocaleTag，将回落英文: ${recognizerLocales.join(', ')}', tag: 'AiVoice');
-        }
-        return;
-      }
-    } catch (e) {
-      LogUtil.e('AI 语音识别器检测失败，放行尝试: $e', tag: 'AiVoice');
-      return;
-    }
-    LogUtil.v('AI 语音已装识别器: ${recognizerLocales.join(', ')}', tag: 'AiVoice');
-  }
-
-  bool _matchesSystemLanguage(String locale) => locale.toLowerCase().replaceAll('_', '-').split('-').first == systemLanguageCode;
-
-  /// 开始聆听，[onResult] 实时回调转写文本（partial + final）。
-  /// [onDone] 在识别会话结束（结束 stop / 超时 / 出错）时回调一次；
-  /// 启动失败返回 false 且不回调 [onDone]，原因看 [lastFailure]。
-  /// [onError] 只报 permanent 会话错误。
+  /// 开始聆听：VAD 判开口/说完，整句上传云端转写后回调 final。
+  /// 说话期间回调一次空 partial（页面保持「我在听」形态），
+  /// 上传转写时回调 [onTranscribing] 显示识别中。
+  /// [onDone] 在会话结束时回调一次；启动失败返回 false 且不
+  /// 回调 [onDone]，原因看 [lastFailure]。
   Future<bool> startListen({
     required void Function(String text, bool isFinal) onResult,
     void Function()? onDone,
     void Function(AiVoiceFailure failure, String detail)? onError,
     void Function(double level)? onSoundLevel,
+    void Function()? onTranscribing,
 
-    /// 语音通话打断监听（barge-in）时为 false：边播报边听，
-    /// 听到用户开口由页面停 TTS，而不是开听就先停。
-    bool stopSpeaking = true,
+    /// 没开口多久判定本轮结束；开口后的断句由 VAD 静默判定。
+    Duration pauseFor = const Duration(milliseconds: 3500),
 
-    /// 静默多久判定说完。主聆听短（转轮快），打断监听长（少重启）。
-    Duration pauseFor = const Duration(milliseconds: 2600),
+    /// 当前上下文短语（卡片片名/频道/正在播放等），保留入参
+    /// 兼容页面调用；百炼热词需预建词表，暂不逐轮下发。
+    List<String> contextPhrases = const [],
   }) async {
+    final gen = ++_sessionGen;
+    // 新会话接管：先退掉上一会话的总线订阅。旧实现直接覆盖
+    // _audioSub，旧订阅泄漏且旧会话 teardown 会误取消新订阅，
+    // 唤醒常听时订阅叠加/误杀表现为对话没声音。
+    final previousSub = _audioSub;
+    _audioSub = null;
+    if (previousSub != null) unawaited(previousSub.cancel());
     _onSessionError = onError;
     _resultCb = onResult;
     _doneCb = onDone;
-    _noSpaceSession = const {'zh', 'ja', 'ko', 'th'}.contains(systemLanguageCode);
-    recognizerFellBackToEnglish = false;
-    _monitorSession = !stopSpeaking;
-    vadGate.markSessionStart();
-    // VAD 门控与识别并行启动，不阻塞开听；失败静默降级。
-    unawaited(vadGate.start());
-    _segments.clear();
-    _segmentTimer?.cancel();
+    _onTranscribing = onTranscribing;
+    _pauseFor = pauseFor;
     _sessionDoneFired = false;
-    _maxLevel = -1000;
-    _levelSamples = 0;
-    if (stopSpeaking) await stopSpeak();
+    _preRoll.clear();
+    _preRollSamples = 0;
+    _lastSpeechAt = null;
+    _lastAudibleAt = null;
+    _speechSeen = false;
+    _transcribing = false;
+    _transcribeGen++;
+    _lastFrameAt = null;
+    unawaited(_asr?.close());
+    _asr = null;
+    _localChunks.clear();
+    _lastPartialAt = null;
+    _partialInFlight = false;
+    _sessionStartedAt = DateTime.now();
+    vadGate.markSessionStart();
+    await stopSpeak();
+    if (gen != _sessionGen) return false;
 
-    // 全平台走 speech_to_text 插件；Windows 即系统默认识别器
-    // （插件忽略 localeId），识别语言跟随 Windows 默认语音设置。
-    if (!await initStt()) return false;
-    final localeId = await _resolveLocaleId();
-    if (!Platform.isWindows) {
-      activeRecognizerLocale = localeId.replaceAll('_', '-');
-    } else if (activeRecognizerLocale.isNotEmpty && systemLanguageCode != 'en' && activeRecognizerLocale.toLowerCase().startsWith('en')) {
-      // 默认识别器是英文、系统语言不是英文：如实提示，不假装跟随。
-      recognizerFellBackToEnglish = true;
-      LogUtil.e('AI 语音 Windows 默认识别器 $activeRecognizerLocale 与系统语言 $systemLocaleTag 不一致', tag: 'AiVoice');
-    }
-    try {
-      await _stt.listen(
-        onSoundLevelChange: (level) {
-          if (level > _maxLevel) _maxLevel = level;
-          _levelSamples++;
-          _recentLevels.add(level);
-          if (_recentLevels.length > 400) _recentLevels.removeAt(0);
-          onSoundLevel?.call(level);
-        },
-        onResult: (result) {
-          lastConfidence = result.confidence;
-          if (result.finalResult) {
-            LogUtil.v(
-              'AI 语音 final「${result.recognizedWords}」confidence=${result.confidence} '
-              'maxLevel=$_maxLevel locale=$activeRecognizerLocale',
-              tag: 'AiVoice',
-            );
-          }
-          _handleResult(result.recognizedWords, result.finalResult, confidence: result.confidence);
-        },
-        listenOptions: SpeechListenOptions(
-          localeId: localeId,
-          partialResults: true,
-          // dictation = 自由听写模型（安卓 FREE_FORM），比 confirmation 准。
-          listenMode: ListenMode.dictation,
-          listenFor: const Duration(seconds: 60),
-          pauseFor: pauseFor,
-          cancelOnError: true,
-          // 在线识别通常比离线准，不强制 onDevice；自动标点助断句。
-          autoPunctuation: true,
-        ),
-      );
-    } catch (e) {
-      _fail(AiVoiceFailure.listenFailed, 'listen 异常: $e');
+    final config = AiConfig.loadSync();
+    if (!config.speechReady) {
+      _fail(AiVoiceFailure.speechConfigMissing, config.useWhisper ? '本地 Whisper 模型还没下载，先到模型配置里下载' : '${config.speechProviderName}语音识别还没配置');
       return false;
     }
-    if (Platform.isWindows) {
-      // Windows listen 启动失败只回 false 且被 speech_to_text 吞掉，
-      // 表现为「点了没反应」：等状态回调一小会儿，没进入 listening 就报失败。
-      await Future<void>.delayed(const Duration(milliseconds: 450));
-      if (!_stt.isListening && lastFailure == AiVoiceFailure.none) {
-        _fail(AiVoiceFailure.listenFailed, 'listen 后未进入 listening 状态（SAPI dictation 未激活）');
-        return false;
-      }
+    _useWhisper = config.useWhisper;
+    _whisperModel = config.whisperModel;
+    if (_useWhisper) {
+      // 本地档开听即预加载模型，首句不用等加载。
+      unawaited(
+        AiWhisperAsr.instance.ensureLoaded(_whisperModel, _whisperLanguage).catchError((Object e) {
+          if (gen == _sessionGen) {
+            _fail(AiVoiceFailure.cloudFailed, '$e');
+            _onSessionError?.call(lastFailure, lastErrorDetail);
+          }
+        }),
+      );
+    } else {
+      // 百炼流式会话与 VAD 同帧启动，不阻塞开听；建连失败
+      // 直接报云端失败，不让页面对着死会话显示聆听。
+      _startAsrSession(gen, config);
+    }
+    unawaited(vadGate.start());
+    final sub = await AiAudioHub.instance.listen((frame) {
+      onSoundLevel?.call(frame.level);
+      _onFrame(frame, gen);
+    });
+    if (gen != _sessionGen) {
+      // 启动期间被新会话/取消接管：只退自己这条订阅，
+      // 不碰新会话的 _audioSub。
+      await sub?.cancel();
+      return false;
+    }
+    _audioSub = sub;
+    if (_audioSub == null) {
+      _fail(AiVoiceFailure.permissionDenied, '麦克风权限未授予或采集启动失败');
+      return false;
     }
     lastFailure = AiVoiceFailure.none;
     lastErrorDetail = '';
-    // 会话被系统结束（超时/出错）时兜底通知。
-    unawaited(
-      Future.doWhile(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        return isListening;
-      }).then((_) => _flushSegments()),
-    );
+    _armSilenceTimer(gen);
+    LogUtil.v(_useWhisper ? 'AI 本地 Whisper 开始聆听' : 'AI 百炼实时识别开始聆听', tag: 'AiVoice');
     return true;
   }
 
-  /// 选实际下发的 localeId：本机识别器表里匹配系统语言的优先
-  /// （精确地区 > 同语言任意地区）；表非空却无匹配则回落英文并置
-  /// [recognizerFellBackToEnglish]；表为空探不到时按系统语言尝试。
-  Future<String> _resolveLocaleId() async {
-    if (Platform.isWindows) return systemLocaleTag.replaceAll('-', '_'); // 插件忽略，仅占位
-    try {
-      final locales = (await _stt.locales()).map((l) => l.localeId).toList();
-      recognizerLocales = locales;
-      if (locales.isNotEmpty) {
-        final sys = systemLocaleTag.replaceAll('-', '_').toLowerCase();
-        for (final l in locales) {
-          if (l.replaceAll('-', '_').toLowerCase() == sys) return l;
+  void _startAsrSession(int gen, AiConfig config) {
+    final session = AiBailianAsrSession(
+      config,
+      onPartial: (text) {
+        // 边说边出字：partial 实时上屏滚动修正。
+        if (gen == _sessionGen && _speechSeen && !_transcribing && text.isNotEmpty && !isNoiseFragment(text)) {
+          _resultCb?.call(text, false);
         }
-        final same = locales.where(_matchesSystemLanguage).firstOrNull;
-        if (same != null) return same;
-        if (systemLanguageCode != 'en') {
-          recognizerFellBackToEnglish = true;
-          LogUtil.e('AI 语音无 $systemLocaleTag 识别器，回落英文', tag: 'AiVoice');
-        }
-        return locales.where((l) => l.toLowerCase().startsWith('en')).firstOrNull ?? 'en_US';
+      },
+    );
+    _asr = session;
+    unawaited(() async {
+      try {
+        await session.start();
+      } on AiBailianAsrException catch (e) {
+        if (gen != _sessionGen || _asr != session) return;
+        _fail(AiVoiceFailure.cloudFailed, e.message);
+        _onSessionError?.call(lastFailure, lastErrorDetail);
+        await _teardownSession(fireDone: true, gen: gen);
       }
-    } catch (_) {}
-    return systemLocaleTag.replaceAll('-', '_');
+    }());
   }
 
-  String get _joinedSegments => _segments.join(_noSpaceSession ? '' : ' ');
+  void _onFrame(AiAudioFrame frame, int gen) {
+    if (gen != _sessionGen || _audioSub == null) return;
+    _lastFrameAt = DateTime.now();
+    if (_transcribing) return;
+    final now = DateTime.now();
+    final baseline = vadGate.ambientBaselineDb;
+    final audible = vadGate.speechActive || (baseline != null && frame.levelDb >= baseline + 6) || frame.levelDb >= -38;
+    // VAD 起不来时电平兜底判开口（给它 1 秒启动时间，免得
+    // 启动瞬间把环境声当人声）；VAD 可用时只信 VAD，风扇不触发。
+    final speech =
+        vadGate.speechActive ||
+        (!vadGate.available && now.difference(_sessionStartedAt) > const Duration(seconds: 1) && frame.levelDb >= -38);
+    if (speech) {
+      _lastSpeechAt = now;
+      if (!_speechSeen) {
+        _speechSeen = true;
+        // 开口：预滚先补送，再流式送后续帧，句首不丢。
+        for (final chunk in _preRoll) {
+          if (_useWhisper) {
+            _localChunks.add(chunk);
+          } else {
+            _asr?.addSamples(chunk);
+          }
+        }
+        _preRoll.clear();
+        _preRollSamples = 0;
+        _resultCb?.call('', false);
+      }
+    }
+    if (audible) _lastAudibleAt = now;
+    if (!_speechSeen) {
+      _preRoll.add(frame.samples);
+      _preRollSamples += frame.samples.length;
+      while (_preRollSamples > 24000 && _preRoll.length > 1) {
+        _preRollSamples -= _preRoll.first.length;
+        _preRoll.removeAt(0);
+      }
+      return;
+    }
+    if (_useWhisper) {
+      _localChunks.add(frame.samples);
+      _maybeWhisperPartial(gen, now);
+    } else {
+      _asr?.addSamples(frame.samples);
+    }
+    // 说完判定：真静默（无 VAD 人声、无可听活动）满 1.6s
+    // 才收尾，防句中停顿截断；录音上限 60s 强制收尾。
+    final lastActivity = [_lastSpeechAt, _lastAudibleAt].whereType<DateTime>().fold(_sessionStartedAt, (a, b) => a.isAfter(b) ? a : b);
+    if (now.difference(lastActivity) >= const Duration(milliseconds: 1600) ||
+        now.difference(_sessionStartedAt) >= const Duration(seconds: 60)) {
+      unawaited(_transcribeAndFinish(gen));
+    }
+  }
+
+  Future<void> _transcribeAndFinish(int gen, {bool forced = false}) async {
+    if (_transcribing || gen != _sessionGen) return;
+    if (!_speechSeen) {
+      await _teardownSession(fireDone: true, gen: gen);
+      return;
+    }
+    _transcribing = true;
+    _silenceTimer?.cancel();
+    _onTranscribing?.call();
+    final tgen = _transcribeGen;
+    try {
+      final String text;
+      if (_useWhisper) {
+        final samples = _concatLocal();
+        text = await AiWhisperAsr.instance.transcribe(_whisperModel, _whisperLanguage, samples) ?? '';
+      } else {
+        final session = _asr;
+        if (session == null) throw const AiBailianAsrException('语音识别连接失败，检查网络后再试');
+        text = await session.finish();
+      }
+      if (gen != _sessionGen || tgen != _transcribeGen) return;
+      if (text.isEmpty || isNoiseFragment(text) || isRepetitiveNoise(text) || !_vadTrustsTranscript) {
+        LogUtil.v('AI 百炼识别噪音/空结果已挡「$text」', tag: 'AiVoice');
+        if (forced) {
+          await _teardownSession(fireDone: true, gen: gen);
+        } else {
+          // 主聆听误触发：清掉这段继续听，不结束通话轮转。
+          _resetSegment();
+        }
+        return;
+      }
+      LogUtil.v('AI 百炼识别 final「$text」', tag: 'AiVoice');
+      _resultCb?.call(text, true);
+      await _teardownSession(fireDone: true, gen: gen);
+    } on AiBailianAsrException catch (e) {
+      if (gen != _sessionGen || tgen != _transcribeGen) return;
+      _fail(AiVoiceFailure.cloudFailed, e.message);
+      _onSessionError?.call(lastFailure, lastErrorDetail);
+      await _teardownSession(fireDone: true, gen: gen);
+    } on AiWhisperException catch (e) {
+      if (gen != _sessionGen || tgen != _transcribeGen) return;
+      _fail(AiVoiceFailure.cloudFailed, e.message);
+      _onSessionError?.call(lastFailure, lastErrorDetail);
+      await _teardownSession(fireDone: true, gen: gen);
+    }
+  }
+
+  Float32List _concatLocal() {
+    final total = _localChunks.fold<int>(0, (a, c) => a + c.length);
+    final out = Float32List(total);
+    var offset = 0;
+    for (final chunk in _localChunks) {
+      out.setRange(offset, offset + chunk.length, chunk);
+      offset += chunk.length;
+    }
+    return out;
+  }
+
+  /// 本地档 partial：说话满约 4 秒分段转写上屏，忙时丢弃
+  /// 不排队，final 整段覆盖。
+  void _maybeWhisperPartial(int gen, DateTime now) {
+    if (_partialInFlight || _transcribing) return;
+    final last = _lastPartialAt ?? _sessionStartedAt;
+    if (now.difference(last) < const Duration(seconds: 4)) return;
+    _lastPartialAt = now;
+    _partialInFlight = true;
+    final samples = _concatLocal();
+    unawaited(() async {
+      try {
+        final text = await AiWhisperAsr.instance.transcribe(_whisperModel, _whisperLanguage, samples, dropIfBusy: true);
+        if (gen == _sessionGen && _speechSeen && !_transcribing && text != null && text.isNotEmpty && !isNoiseFragment(text)) {
+          _resultCb?.call(text, false);
+        }
+      } catch (_) {
+        // partial 失败不打扰，final 再报。
+      } finally {
+        _partialInFlight = false;
+      }
+    }());
+  }
+
+  void _resetSegment() {
+    // 误触发清段继续听：旧流式会话关掉，开新会话。
+    unawaited(_asr?.close());
+    _asr = null;
+    _preRoll.clear();
+    _preRollSamples = 0;
+    _lastSpeechAt = null;
+    _lastAudibleAt = null;
+    _speechSeen = false;
+    _transcribing = false;
+    _localChunks.clear();
+    _lastPartialAt = null;
+    _sessionStartedAt = DateTime.now();
+    vadGate.markSessionStart();
+    if (!_useWhisper) _startAsrSession(_sessionGen, AiConfig.loadSync());
+    _armSilenceTimer(_sessionGen);
+  }
+
+  /// 残留会话转新一轮主聆听：同一订阅不重启，但会话状态
+  /// 必须整段重置——播报回声的录音段、_speechSeen、
+  /// _transcribing 丢帧状态、VAD 累计全部清掉，在途回声
+  /// 转写代次失效。旧实现只改静默阈值，上一轮还在
+  /// 上传回声时新一轮帧被 _transcribing 整帧丢弃，页面
+  /// 显示「我在听」实际一句都录不进去。返回 false 表示
+  /// 订阅已死，调用方须重新 startListen。
+  bool convertToMainListen() {
+    if (_audioSub == null) return false;
+    _transcribeGen++;
+    _pauseFor = const Duration(milliseconds: 3500);
+    _resetSegment();
+    LogUtil.v('AI 打断监听转主聆听（会话状态已重置）', tag: 'AiVoice');
+    return true;
+  }
+
+  /// 静默计时：pauseFor 内没判到人声，本轮结束通知页面
+  /// 重听。开口后由 VAD 断句
+  /// 收尾，这里只兜没开口的会话，绝不截断正在说的话。
+  void _armSilenceTimer(int gen) {
+    _silenceTimer?.cancel();
+    _silenceTimer = Timer.periodic(const Duration(milliseconds: 300), (timer) {
+      if (gen != _sessionGen || _audioSub == null) {
+        timer.cancel();
+        return;
+      }
+      // 采集流看门狗：订阅还在但 1.8 秒没来一帧 = 总线流已死
+      // （系统回收/音频焦点切换后静默断流），重启采集让帧恢复，
+      // 别让页面对着死流显示聆听。转写期帧仍在收，不误判。
+      final lastFrame = _lastFrameAt ?? _sessionStartedAt;
+      if (DateTime.now().difference(lastFrame) >= const Duration(milliseconds: 1800)) {
+        LogUtil.v('AI 聆听无帧到达，重启采集流', tag: 'AiVoice');
+        _lastFrameAt = DateTime.now();
+        AiAudioHub.instance.restartCaptureIfStale();
+      }
+      if (!_speechSeen && !_transcribing && DateTime.now().difference(_sessionStartedAt) >= _pauseFor) {
+        timer.cancel();
+        unawaited(_teardownSession(fireDone: true, gen: gen));
+      }
+    });
+  }
+
+  /// 点麦克风立即结束：已开口就整段上传转写，没开口直接结束。
+  Future<void> stopListen() async {
+    if (_audioSub == null) {
+      await _teardownSession(fireDone: true, force: true);
+      return;
+    }
+    await _transcribeAndFinish(_sessionGen, forced: true);
+  }
+
+  Future<void> cancelListen() async {
+    final gen = ++_sessionGen;
+    await _teardownSession(fireDone: false, force: true);
+    // VAD 随会话停，免得无人对话时还占着总线引用不放麦；
+    // 期间已有新会话开听则不许停它的 VAD。
+    if (gen == _sessionGen) await vadGate.stop();
+  }
+
+  /// 结束会话。带 [gen] 时只有仍是当前会话才执行，旧会话
+  /// 迟到的收尾（转写返回/静默计时）不误杀新会话的订阅；
+  /// [force] 为显式取消，当前订阅一律退掉。
+  Future<void> _teardownSession({required bool fireDone, int? gen, bool force = false}) async {
+    if (!force && gen != null && gen != _sessionGen) return;
+    _silenceTimer?.cancel();
+    _silenceTimer = null;
+    final sub = _audioSub;
+    _audioSub = null;
+    await sub?.cancel();
+    unawaited(_asr?.close());
+    _asr = null;
+    _preRoll.clear();
+    _preRollSamples = 0;
+    _localChunks.clear();
+    _speechSeen = false;
+    _transcribing = false;
+    if (fireDone) _fireDone();
+  }
+
+  void _fireDone() {
+    if (_sessionDoneFired) return;
+    _sessionDoneFired = true;
+    _doneCb?.call();
+  }
 
   /// 噪音碎片判定（纯文本）：单字非指令、纯语气词、重复字碎片。
   /// 页面静默超时提交 partial 前也用它挡一遍。明确短指令放行：
@@ -512,135 +637,6 @@ class AiVoice {
     }
     final maxRepeat = bigrams.values.fold(0, (a, b) => a > b ? a : b);
     return maxRepeat >= 3 && bigrams.length <= 4;
-  }
-
-  bool _isNoiseFinal(String text, double confidence) {
-    if (isNoiseFragment(text) || isRepetitiveNoise(text)) return true;
-    // VAD 门控：本会话没有真人声佐证的 final 是环境噪音误识别。
-    if (!_vadTrustsTranscript) {
-      LogUtil.v('AI 语音无 VAD 人声佐证已挡「${text.trim()}」sessionSpeech=${vadGate.sessionSpeech.inMilliseconds}ms', tag: 'AiVoice');
-      return true;
-    }
-    final len = text.replaceAll(RegExp(r'[\s，。！？、,.!?；;：:]'), '').runes.length;
-    if (!Platform.isWindows && confidence >= 0 && confidence < 0.3 && len <= 6) return true;
-    if (_levelSamples >= 3 && len <= 4) {
-      // 安卓 RMS 约 -2..10，正常说话多在 4 以上；峰值还不到 2 是动静。
-      // 有环境基线时更严：峰值须高出持续底噪（风扇）一截。
-      final base = _ambientLevelBaseline;
-      if (Platform.isAndroid && _maxLevel < (base == null ? 2.0 : math.max(2.0, base + 1.5))) return true;
-      // iOS 电平为 dB（负数），峰值低于 -50 基本没人声。
-      if (Platform.isIOS && _maxLevel < (base == null ? -50.0 : math.max(-50.0, base + 8))) return true;
-    }
-    return false;
-  }
-
-  /// 结果入口：噪音碎片不上屏不提交；非 Windows 透传；Windows
-  /// 逐段 final 先累积，静默一小会儿（主聆听 1.6s / 打断监听
-  /// 0.9s）才整句 final，避免说半句停顿就被提交、后半句丢失。
-  void _handleResult(String text, bool isFinal, {double confidence = -1}) {
-    if (!isFinal) {
-      // 碎片 partial 不上屏（单字/语气词），长成真话再显示；
-      // 已有定稿段落时 partial 是续句，不挡。
-      if (_segments.isEmpty && isNoiseFragment(text)) return;
-      // VAD 门控可用却还没判到人声：多半是风扇误识别，先不上屏，
-      // 真开口后 VAD 确认、后续 partial 自然显示。
-      if (_segments.isEmpty && vadGate.available && vadGate.sessionSpeech == Duration.zero) return;
-      if (!Platform.isWindows) {
-        _resultCb?.call(text, false);
-        return;
-      }
-      final trimmed = text.trim();
-      // hypothesis 是当前短语的临时稿，拼在已定稿段落之后上屏。
-      final shown = _joinedSegments + (_segments.isEmpty || trimmed.isEmpty ? trimmed : (_noSpaceSession ? trimmed : ' $trimmed'));
-      if (shown.isNotEmpty) _resultCb?.call(shown, false);
-      // 只有已有定稿段落时才靠静默整句提交；纯 hypothesis 等 final。
-      if (_segments.isNotEmpty) _armSegmentTimer();
-      return;
-    }
-    if (_isNoiseFinal(text, confidence)) {
-      LogUtil.v('AI 语音噪音碎片已挡「${text.trim()}」confidence=$confidence maxLevel=$_maxLevel', tag: 'AiVoice');
-      if (Platform.isWindows && _segments.isNotEmpty) {
-        // 前面已有真话段落：丢掉这段噪音，静默后整句提交真话。
-        _armSegmentTimer();
-      } else {
-        // 无真话：结束本会话通知页面重听。Windows 插件 final 后
-        // 同会话后续结果会被其 Dart 层丢弃，必须停掉重开新会话，
-        // 不能留着等静默超时把用户下一句吞了。
-        if (_stt.isListening) unawaited(_stt.stop());
-        _fireDone();
-      }
-      return;
-    }
-    if (!Platform.isWindows) {
-      _resultCb?.call(text, true);
-      _fireDone();
-      return;
-    }
-    final trimmed = text.trim();
-    if (trimmed.isNotEmpty && (_segments.isEmpty || _segments.last != trimmed)) {
-      _segments.add(trimmed);
-    }
-    if (_joinedSegments.isNotEmpty) _resultCb?.call(_joinedSegments, false);
-    _armSegmentTimer();
-  }
-
-  void _armSegmentTimer() {
-    _segmentTimer?.cancel();
-    _segmentTimer = Timer(Duration(milliseconds: _monitorSession ? 900 : 1600), () => _flushSegments());
-  }
-
-  /// 整句提交并结束本会话（Windows 累积段落时用）。
-  void _flushSegments() {
-    _segmentTimer?.cancel();
-    if (!Platform.isWindows) {
-      _fireDone();
-      return;
-    }
-    final text = _joinedSegments.trim();
-    _segments.clear();
-    if (text.isNotEmpty && !isNoiseFragment(text) && !isRepetitiveNoise(text) && _vadTrustsTranscript) _resultCb?.call(text, true);
-    if (_stt.isListening) unawaited(_stt.stop());
-    _fireDone();
-  }
-
-  void _fireDone() {
-    if (_sessionDoneFired) return;
-    _sessionDoneFired = true;
-    _doneCb?.call();
-  }
-
-  /// 会话中途改静默判定：打断监听（长静默）转主聆听（短静默）时用，
-  /// 同一会话不重启，已听到的字不丢。Windows 累积段落同步切主聆听口径。
-  void changePauseFor(Duration pauseFor) {
-    _monitorSession = pauseFor > const Duration(seconds: 5);
-    // 会话可能已被系统结束（静默超时）而页面 _listenActive 还没清，
-    // speech_to_text 未监听时 changePauseFor 抛 ListenNotStartedException，必须守卫。
-    if (_stt.isListening) {
-      try {
-        _stt.changePauseFor(pauseFor);
-      } on ListenNotStartedException {
-        // 守卫与调用之间会话刚结束：静默判定改不了就算了，页面侧会重开会话。
-      }
-    }
-    if (_segments.isNotEmpty) _armSegmentTimer();
-  }
-
-  /// 松手结束聆听，等待 final 结果回调。
-  Future<void> stopListen() async {
-    if (Platform.isWindows && _segments.isNotEmpty) {
-      _flushSegments();
-      return;
-    }
-    if (_stt.isListening) await _stt.stop();
-  }
-
-  Future<void> cancelListen() async {
-    // 等门控停完再返回，避免下一会话 start 与本次 stop 竞态误杀。
-    await vadGate.stop();
-    _segmentTimer?.cancel();
-    _segments.clear();
-    _sessionDoneFired = true;
-    if (_stt.isListening) await _stt.cancel();
   }
 
   /// 播报代次：stopSpeak/新一轮 speak 自增，旧分段循环据此退出，
@@ -714,15 +710,160 @@ class AiVoice {
     _speaking = true;
     _onSpeakDone = onDone;
     try {
-      for (final segment in segments) {
-        if (gen != _speakGen || !_speaking) return;
-        onSegment?.call(segment);
-        await _speakOne(segment, lang, gen);
+      if (ttsEngine == 'edge') {
+        await _speakEdge(shortenForSpeech(text), segments, lang, gen, onSegment);
+      } else {
+        for (final segment in segments) {
+          if (gen != _speakGen || !_speaking) return;
+          onSegment?.call(segment);
+          await _speakOne(segment, lang, gen);
+        }
       }
     } catch (_) {
       // 单段失败不卡死整轮，下面统一收尾。
     }
     if (gen == _speakGen) _finishSpeak();
+  }
+
+  /// Edge 播报：整段文本一次合成、一次播放。
+  ///
+  /// Edge 单次请求远不止几十字的额度（播报上限才 90 字），
+  /// 旧实现把给字幕切的约 38 字分段当合成单元逐段合成、逐段
+  /// 新建播放器：每段语调重置、段间有建连/起播间隙，听感
+  /// 就是念一点跳下一段、不连贯。分段只用于字幕推进——按
+  /// 各段字数占比把估算总时长切开，定时推进字幕，音频本身
+  /// 一条连续播完。合成/播放失败整轮回落系统 TTS 逐段念。
+  Future<void> _speakEdge(String wholeText, List<String> segments, String lang, int gen, void Function(String segment)? onSegment) async {
+    final voiceId = AiEdgeTts.voiceById(edgeVoiceId, systemLanguageCode).id;
+    Uint8List? bytes;
+    try {
+      bytes = await AiEdgeTts.synthesize(wholeText, voiceId: voiceId);
+    } catch (e) {
+      LogUtil.v('Edge TTS 回落系统播报: $e', tag: 'AiVoice');
+    }
+    if (gen != _speakGen || !_speaking) return;
+    if (bytes == null) {
+      for (final segment in segments) {
+        if (gen != _speakGen || !_speaking) return;
+        onSegment?.call(segment);
+        await _speakOne(segment, lang, gen);
+      }
+      return;
+    }
+    // 字幕定时推进：48kbps 固定码率，字节数换算总时长是准的；
+    // 各段按字数占比分摊。首段立即显示，其余到点切换；
+    // 被打断（gen 变）后定时器自失效，不会把字幕推进到旧轮次。
+    final estimatedMs = bytes.length * 8 / 48;
+    final totalChars = segments.fold<int>(0, (sum, s) => sum + s.length);
+    final timers = <Timer>[];
+    onSegment?.call(segments.first);
+    var elapsedChars = 0;
+    for (var i = 1; i < segments.length; i++) {
+      elapsedChars += segments[i - 1].length;
+      final atMs = totalChars == 0 ? 0 : (estimatedMs * elapsedChars / totalChars).round();
+      final segment = segments[i];
+      timers.add(
+        Timer(Duration(milliseconds: atMs), () {
+          if (gen == _speakGen && _speaking) onSegment?.call(segment);
+        }),
+      );
+    }
+    final played = await _playMp3(bytes, gen);
+    for (final timer in timers) {
+      timer.cancel();
+    }
+    if (!played && gen == _speakGen && _speaking) {
+      // 播放器起不来（平台解码问题）：整轮回落系统逐段念完。
+      for (final segment in segments) {
+        if (gen != _speakGen || !_speaking) return;
+        onSegment?.call(segment);
+        await _speakOne(segment, lang, gen);
+      }
+    }
+  }
+
+  VideoPlayerController? _edgePlayer;
+  Completer<void>? _edgePlayDone;
+
+  /// 播一段 Edge mp3（落临时文件走现有 video_player 内核，
+  /// 不新增音频依赖）。播完返回 true；起播失败返回 false
+  /// 供回落；被 stopSpeak 打断也返回 false 且 gen 已变，
+  /// 调用方不会误回落。
+  Future<bool> _playMp3(Uint8List bytes, int gen) async {
+    File? file;
+    VideoPlayerController? controller;
+    try {
+      final dir = await getTemporaryDirectory();
+      file = File('${dir.path}/ai_edge_tts_${DateTime.now().microsecondsSinceEpoch}.mp3');
+      await file.writeAsBytes(bytes, flush: true);
+      if (gen != _speakGen || !_speaking) return false;
+      controller = VideoPlayerController.file(file);
+      _edgePlayer = controller;
+      await controller.initialize();
+      if (gen != _speakGen || !_speaking) return false;
+      final done = Completer<void>();
+      _edgePlayDone = done;
+      // 输出格式固定 48kbps，按字节数算的时长是准的；播放器
+      // 报的 duration 对无 Xing 头的 mp3 常为 0 或严重偏小。
+      final estimated = Duration(milliseconds: (bytes.length * 8 / 48).round());
+      // 真正开播过才认完成：起播前 isPlaying=false、position=0，
+      // 不能被完成判定误触发把整段掐掉。
+      var started = false;
+      DateTime? startedAt;
+      void listener() {
+        final value = controller!.value;
+        if (!started && (value.isPlaying || value.position > const Duration(milliseconds: 200))) {
+          started = true;
+          startedAt = DateTime.now();
+        }
+        // video_player 内部 _updatePosition 把 position 钳到
+        // duration 并置 isCompleted=(position==duration)：duration
+        // 误报偏小（甚至 0）时刚开播就「完成」，旧判定立刻
+        // dispose 跳下一段，就是念一点就断。完成必须同时满足
+        // 实际播放墙钟已接近估算时长，误报的完成信号直接忽略，
+        // 真正播到文件尾时 completed 事件还会再来。
+        final playedLongEnough =
+            startedAt != null && DateTime.now().difference(startedAt!) >= Duration(milliseconds: (estimated.inMilliseconds * 0.8).round());
+        final finished =
+            started &&
+            playedLongEnough &&
+            (value.isCompleted ||
+                (value.duration > Duration.zero &&
+                    !value.isPlaying &&
+                    value.position >= value.duration - const Duration(milliseconds: 40)));
+        if ((finished || value.hasError) && !done.isCompleted) done.complete();
+      }
+
+      controller.addListener(listener);
+      await controller.play();
+      LogUtil.v('Edge TTS 播放 bytes=${bytes.length} estimated=$estimated reported=${controller.value.duration}', tag: 'AiVoice');
+      final reported = controller.value.duration;
+      final limit = (reported > estimated ? reported : estimated) + const Duration(seconds: 5);
+      await done.future.timeout(
+        limit,
+        onTimeout: () {
+          LogUtil.v(
+            'Edge TTS 播放超时兜底 bytes=${bytes.length} duration=${controller!.value.duration} position=${controller.value.position}',
+            tag: 'AiVoice',
+          );
+        },
+      );
+      controller.removeListener(listener);
+      // 完成判定在尾部 40ms 内触发，立刻 dispose 会掐掉最后
+      // 一个音节；没被打断时留一小段尾音再收尾。
+      if (gen == _speakGen && _speaking && !controller.value.hasError) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      return !controller.value.hasError;
+    } catch (e) {
+      LogUtil.v('Edge TTS 播放失败: $e', tag: 'AiVoice');
+      return false;
+    } finally {
+      if (identical(_edgePlayer, controller)) _edgePlayer = null;
+      _edgePlayDone = null;
+      if (controller != null) unawaited(controller.dispose().catchError((_) {}));
+      if (file != null) unawaited(file.delete().catchError((_) => file!));
+    }
   }
 
   Future<void> _speakOne(String segment, String lang, int gen) async {
@@ -778,6 +919,11 @@ class AiVoice {
   Future<void> stopSpeak() async {
     if (!_speaking) return;
     _speakGen++;
+    final edgePlayer = _edgePlayer;
+    _edgePlayer = null;
+    if (edgePlayer != null) unawaited(edgePlayer.pause().catchError((_) {}));
+    final edgeDone = _edgePlayDone;
+    if (edgeDone != null && !edgeDone.isCompleted) edgeDone.complete();
     _ttsProcess?.kill();
     _ttsProcess = null;
     if (Platform.isAndroid || Platform.isIOS) {

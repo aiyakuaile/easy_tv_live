@@ -8,7 +8,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
   fvp
   record_windows
   screen_brightness_windows
-  speech_to_text_windows
   url_launcher_windows
 )
 

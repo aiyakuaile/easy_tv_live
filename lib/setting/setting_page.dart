@@ -23,9 +23,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../ai/ai_config.dart';
-import '../ai/ai_home_page.dart';
+import '../ai/ai_overlay_controller.dart';
 import '../ai/ai_setting_page.dart';
 import '../generated/l10n.dart';
+import '../widget/app_toast.dart';
 import '../widget/adaptive_sub_page.dart';
 import '../provider/theme_provider.dart';
 
@@ -67,6 +68,8 @@ class _SettingPageState extends State<SettingPage> {
   static const double _twoPaneMaxWidth = 1180;
 
   VersionEntity? _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
+
+  double? _aiFloatingSizeDraft;
 
   /// 双栏形态当前选中的分组下标。
   int _selectedGroupIndex = 0;
@@ -340,6 +343,8 @@ class _SettingPageState extends State<SettingPage> {
       // 表现为按返回没退出、还跳回上一个左栏选中项）。
       canPop: !_focusInContent,
       onPopInvokedWithResult: (didPop, _) {
+        // V仔全屏展开时这次返回先收悬浮窗，设置页不连带动作。
+        if (AiAssistantOverlay.instance.isOpen) return;
         // 上面还压着弹窗（如源设置）时，这次返回是关弹窗的。
         if (didPop || ModalRoute.of(context)?.isCurrent != true) return;
         if (_focusInContent) _focusCurrentNavItem();
@@ -430,10 +435,34 @@ class _SettingPageState extends State<SettingPage> {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdaptiveSubPage(child: SettingFontPage())));
   }
 
-  /// AI 配置入口（非 TV）：回来刷新分组副标题的配置状态。
+  /// 模型配置入口（非 TV）：回来刷新分组副标题的配置状态。
   Future<void> _openAiSettings(BuildContext context) async {
-    // AI 配置页背景铺满全屏，仅内容限宽居中，不走 AdaptiveSubPage 面板约束。
+    // 模型配置页背景铺满全屏，仅内容限宽居中，不走 AdaptiveSubPage 面板约束。
     await Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiSettingPage()));
+    if (mounted) setState(() {});
+  }
+
+  /// 「显示 V仔」开关：开启前校验云端语音识别与 AI 模型
+  /// 配置，两项都通过才开启；任一未就绪保持关闭并提示先
+  /// 到模型配置里完成。
+  Future<void> _toggleShowVzai(bool zh) async {
+    final config = AiConfig.loadSync();
+    if (config.floatingEnabled) {
+      await AiConfig.setFloatingEnabled(false);
+      if (mounted) setState(() {});
+      return;
+    }
+    if (!config.speechReady || !config.isReady) {
+      final message = switch ((config.speechReady, config.isReady)) {
+        (false, false) => zh ? '请先在模型配置中完成语音识别和 AI 模型配置' : 'Finish speech and AI model setup in Model Settings first',
+        (false, true) => zh ? '请先在模型配置中完成语音识别配置' : 'Finish speech recognition setup in Model Settings first',
+        (true, false) => zh ? '请先在模型配置中完成 AI 模型配置' : 'Finish AI model setup in Model Settings first',
+        (true, true) => '',
+      };
+      AppToast.show(message);
+      return;
+    }
+    await AiConfig.setFloatingEnabled(true);
     if (mounted) setState(() {});
   }
 
@@ -592,28 +621,60 @@ class _SettingPageState extends State<SettingPage> {
           ),
         ],
       ),
-      // V仔仅非 TV（手机/桌面）：打开主页与配置都在这一组，
-      // 直播首页没有功能区入口时也能从这里进。
+      // AI助手仅非 TV：V仔入口只能从悬浮窗进，这里控制显示开关
+      // （开启前校验云端语音识别与 AI 模型配置）、悬浮大小、
+      // 语音唤醒与模型配置。
       if (!EnvUtil.isTV())
         _SettingGroupDef(
-          title: t('V仔', 'V仔'),
+          title: t('AI助手', 'AI Assistant'),
           icon: Icons.auto_awesome_outlined,
           rows: [
             _SettingRow(
               icon: Icons.smart_toy_outlined,
-              title: t('打开 V仔', 'Open V仔'),
-              subtitle: aiConfig.isReady
-                  ? t('已配置 ${AiConfig.templateById(aiConfig.providerId).name} · ${aiConfig.model}', 'Configured · ${aiConfig.model}')
-                  : t('还没配置，点开按引导填 Key', 'Not set up yet — tap to add your key'),
-              onTap: () {
-                // AI 主页全屏沉浸，不走 AdaptiveSubPage 的大屏居中面板约束。
-                Navigator.of(context).push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AiHomePage()));
+              title: t('显示 V仔', 'Show V仔'),
+              subtitle: aiConfig.floatingEnabled
+                  ? t('悬浮在任意页面，点它开始对话', 'Floating on every page, tap to talk')
+                  : t('开启后悬浮在任意页面，点它开始对话', 'Floats on every page once enabled'),
+              trailing: _SettingSwitch(value: aiConfig.floatingEnabled),
+              onTap: () => _toggleShowVzai(zh),
+            ),
+            if (aiConfig.floatingEnabled)
+              _SettingRow(
+                icon: Icons.open_in_full_outlined,
+                title: t('V仔大小', 'V仔 Size'),
+                subtitle: t('悬浮按钮大小', 'Floating button size'),
+                trailing: SizedBox(
+                  width: 180,
+                  child: Slider(
+                    value: (_aiFloatingSizeDraft ?? aiConfig.floatingSize).clamp(AiConfig.minFloatingSize, AiConfig.maxFloatingSize),
+                    min: AiConfig.minFloatingSize,
+                    max: AiConfig.maxFloatingSize,
+                    divisions: 12,
+                    activeColor: AppTheme.bright,
+                    onChanged: (v) {
+                      setState(() => _aiFloatingSizeDraft = v);
+                      AiConfig.setFloatingSize(v);
+                    },
+                  ),
+                ),
+                onTap: () {},
+              ),
+            _SettingRow(
+              icon: Icons.mic_outlined,
+              title: t('开启语音唤醒', 'Voice Wake-up'),
+              subtitle: t('显示 V仔后，前台任意页面说「你好V仔」唤醒对话', 'With V仔 shown, say "你好V仔" on any page'),
+              trailing: _SettingSwitch(value: aiConfig.wakeEnabled),
+              onTap: () async {
+                await AiConfig.setWakeEnabled(!aiConfig.wakeEnabled);
+                if (mounted) setState(() {});
               },
             ),
             _SettingRow(
               icon: Icons.tune_outlined,
-              title: t('AI 配置', 'AI Settings'),
-              subtitle: t('服务商、API Key、模型与联网找源', 'Provider, API key, model and online search'),
+              title: t('模型配置', 'Model Settings'),
+              subtitle: aiConfig.isReady
+                  ? t('已配置 ${AiConfig.templateById(aiConfig.providerId).name} · ${aiConfig.model}', 'Configured · ${aiConfig.model}')
+                  : t('服务商、API Key、模型、语音识别与联网找源', 'Provider, API key, model, speech and online search'),
               onTap: () => _openAiSettings(context),
             ),
           ],

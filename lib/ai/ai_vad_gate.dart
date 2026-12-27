@@ -1,36 +1,29 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
-import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import '../util/log_util.dart';
+import 'ai_audio_hub.dart';
+import 'ai_sherpa_bindings.dart';
 
 /// Silero VAD 语音门控（sherpa-onnx，模型 0.64MB MIT）。
 ///
-/// 系统 ASR（speech_to_text）拿不到 PCM、降噪后的音频也喂不回去，
-/// 所以 RNNoise/DeepFilterNet 这类降噪对识别链路无从下手；成熟
-/// 做法是并行一路麦克风 PCM 过神经 VAD，只把「真有人声」作为
-/// 转写可信的门：风扇等持续环境噪音 Silero 不判人声，ASR 被
-/// 噪音误识别出的文字没有 VAD 人声佐证就挡下。
+/// 从音频总线的同一条 PCM 流取帧（不再单独开麦）：风扇等持续
+/// 环境噪音 Silero 不判人声，噪音误触发的录音没有
+/// VAD 人声佐证就挡下。
 ///
-/// 只在桌面端启用：Windows/macOS/Linux 麦克风共享模式可与系统
-/// 识别并行采集；移动端双路抢麦易冲突，那边继续用文本门限。
-/// 启动失败（无权限/设备占用/模型异常）静默降级为不可用，
-/// 调用方回落原有门限，不阻塞识别。
+/// 全平台启用（总线单路采集，无抢麦问题）。启动失败（无权限/
+/// 模型异常）静默降级为不可用，调用方回落文本门限，不阻塞识别。
 class AiVadGate {
-  static bool get supported => Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+  static bool get supported => true;
 
-  static bool _bindingsReady = false;
-
-  final AudioRecorder _recorder = AudioRecorder();
   sherpa.VoiceActivityDetector? _vad;
-  StreamSubscription<Uint8List>? _sub;
-  bool _starting = false;
+  StreamSubscription<AiAudioFrame>? _sub;
+  int _gen = 0;
 
   /// 门控是否在跑。false 时调用方不要用它挡转写（降级）。
   bool get available => _vad != null && _sub != null;
@@ -47,14 +40,9 @@ class AiVadGate {
   /// 本会话首次判到人声的时刻。
   DateTime? sessionFirstSpeechAt;
 
-  /// 人声持续确认回调（本会话累计首次越过 300ms 时触发一次），
-  /// 页面思考期据此立即打断，不必等 ASR 出字。
-  void Function()? onSpeechConfirmed;
-  bool _confirmedFired = false;
-
-  // —— 环境噪音基线：窗口 RMS dB 环形样本，低分位即持续底噪 ——
+  // —— 环境噪音基线：帧电平 dB 环形样本，低分位即持续底噪 ——
   final List<double> _recentDb = [];
-  static const _maxDbSamples = 600; // 32ms/窗 ≈ 19 秒
+  static const _maxDbSamples = 600;
 
   /// 环境底噪基线 dBFS（样本不足返回 null）。风扇持续转时基线
   /// 随之抬高，持续低电平不算人声突起。
@@ -76,32 +64,38 @@ class AiVadGate {
   void markSessionStart() {
     sessionSpeech = Duration.zero;
     sessionFirstSpeechAt = null;
-    _confirmedFired = false;
   }
 
-  Future<bool> start() async {
-    if (!supported || available) return available;
-    if (_starting) return false;
-    _starting = true;
+  /// 启停串行链：对话每轮 cancelListen 停 VAD、下一轮又启，
+  /// 旧实现 stop 的 await 恢复后会把新会话刚建的 _vad/_sub
+  /// 一并 free/置空，VAD 整轮不可用、开口判定回落电平，
+  /// 表现为说话没反应。现在 start/stop 排队依次执行，
+  /// stop 只动自己那一代的局部引用，绝不误杀新会话。
+  Future<void> _lifecycle = Future<void>.value();
+
+  Future<bool> start() {
+    final result = _lifecycle.then((_) => _start());
+    _lifecycle = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<bool> _start() async {
+    if (available) return true;
+    final gen = ++_gen;
     try {
-      if (!await _recorder.hasPermission(request: false)) {
-        LogUtil.v('AI VAD 无麦克风权限，门控降级', tag: 'AiVad');
-        return false;
-      }
       final modelPath = await _extractModel();
-      if (!_bindingsReady) {
-        sherpa.initBindings();
-        _bindingsReady = true;
-      }
-      _vad = sherpa.VoiceActivityDetector(
+      if (gen != _gen) return false;
+      ensureSherpaBindings();
+      final vad = sherpa.VoiceActivityDetector(
         config: sherpa.VadModelConfig(
           sileroVad: sherpa.SileroVadModelConfig(
             model: modelPath,
-            // 风扇场景门限略严于默认 0.5；最短人声 0.15s 保住
-            // 「停」这类短指令，静默 0.4s 判定说完。
-            threshold: 0.55,
+            // 正常音量远讲概率偏低，门限放宽到 0.35（默认 0.5
+            // 要大声才判人声）；风扇持续噪音 Silero 仍不判，
+            // 靠神经判定而非电平。最短人声 0.1s 保短指令。
+            threshold: 0.35,
             minSilenceDuration: 0.4,
-            minSpeechDuration: 0.15,
+            minSpeechDuration: 0.1,
             windowSize: 512,
             maxSpeechDuration: 30,
           ),
@@ -111,32 +105,29 @@ class AiVadGate {
         ),
         bufferSizeInSeconds: 30,
       );
-      final stream = await _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-          // 平台支持时开回声消除+噪音抑制：播报期 VAD 少被
-          // 自己的 TTS 触发，风扇底噪也先压一层再进 VAD。
-          echoCancel: true,
-          noiseSuppress: true,
-        ),
-      );
-      _sub = stream.listen(
-        _onPcm,
-        onError: (Object e) {
-          LogUtil.e('AI VAD 采集出错，门控降级: $e', tag: 'AiVad');
-          unawaited(stop());
-        },
-      );
-      LogUtil.v('AI VAD 门控已启动（Silero）', tag: 'AiVad');
+      _vad = vad;
+      // 旁路门控不弹窗要权限：没权限就降级，主聆听会去申请。
+      final sub = await AiAudioHub.instance.listen(_onFrame, requestPermission: false);
+      if (gen != _gen) {
+        await sub?.cancel();
+        if (identical(_vad, vad)) {
+          _vad = null;
+          vad.free();
+        }
+        return false;
+      }
+      if (sub == null) {
+        LogUtil.v('AI VAD 无麦克风权限，门控降级', tag: 'AiVad');
+        if (identical(_vad, vad)) _vad = null;
+        vad.free();
+        return false;
+      }
+      _sub = sub;
+      LogUtil.v('AI VAD 门控已启动（Silero，总线 PCM）', tag: 'AiVad');
       return true;
     } catch (e) {
       LogUtil.e('AI VAD 启动失败，门控降级: $e', tag: 'AiVad');
-      await stop();
       return false;
-    } finally {
-      _starting = false;
     }
   }
 
@@ -150,17 +141,15 @@ class AiVadGate {
     return file.path;
   }
 
-  void _onPcm(Uint8List bytes) {
+  void _onFrame(AiAudioFrame frame) {
     final vad = _vad;
     if (vad == null) return;
-    final view = ByteData.sublistView(bytes);
-    for (var i = 0; i + 1 < bytes.length; i += 2) {
-      _pending.add(view.getInt16(i, Endian.little) / 32768.0);
-    }
+    _recentDb.add(frame.levelDb);
+    if (_recentDb.length > _maxDbSamples) _recentDb.removeAt(0);
+    _pending.addAll(frame.samples);
     while (_pending.length >= 512) {
       final window = Float32List.fromList(_pending.sublist(0, 512));
       _pending.removeRange(0, 512);
-      _trackLevel(window);
       try {
         vad.acceptWaveform(window);
         speechActive = vad.isDetected();
@@ -178,39 +167,29 @@ class AiVadGate {
         lastSpeechAt = now;
         sessionFirstSpeechAt ??= now;
         sessionSpeech += const Duration(milliseconds: 32);
-        if (!_confirmedFired && sessionSpeech >= const Duration(milliseconds: 300)) {
-          _confirmedFired = true;
-          onSpeechConfirmed?.call();
-        }
       }
     }
   }
 
-  void _trackLevel(Float32List window) {
-    var sum = 0.0;
-    for (final s in window) {
-      sum += s * s;
-    }
-    final rms = math.sqrt(sum / window.length);
-    final db = rms <= 0 ? -90.0 : 20 * (math.log(rms) / math.ln10);
-    _recentDb.add(db);
-    if (_recentDb.length > _maxDbSamples) _recentDb.removeAt(0);
+  Future<void> stop() {
+    final result = _lifecycle.then((_) => _stop());
+    _lifecycle = result.then((_) {}, onError: (_) {});
+    return result;
   }
 
-  Future<void> stop() async {
-    await _sub?.cancel();
+  Future<void> _stop() async {
+    _gen++;
+    // 只摘自己这一代的引用：串行链保证执行时没有并行 start，
+    // 摘完再 await 取消订阅也不会碰到新会话的对象。
+    final sub = _sub;
     _sub = null;
-    try {
-      await _recorder.stop();
-    } catch (_) {}
-    _vad?.free();
+    final vad = _vad;
     _vad = null;
     speechActive = false;
     _pending.clear();
+    await sub?.cancel();
+    vad?.free();
   }
 
-  Future<void> dispose() async {
-    await stop();
-    await _recorder.dispose();
-  }
+  Future<void> dispose() => stop();
 }

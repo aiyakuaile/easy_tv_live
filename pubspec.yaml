@@ -61,7 +61,6 @@ dependencies:
   crypto: ^3.0.8
   encrypt: ^5.0.3
   openai_dart: ^14.0.0
-  speech_to_text: ^7.5.0
   record: ^7.2.0
   sherpa_onnx: ^2.0.4
 

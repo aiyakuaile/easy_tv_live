@@ -13,6 +13,7 @@ import 'package:dpad/dpad.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'ai/ai_overlay_controller.dart';
 import 'ai/ai_playback_bus.dart';
 import 'channel_drawer_page.dart';
 import 'entity/play_channel_list_model.dart';
@@ -327,7 +328,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
   }
 
   Future<void> _parseData([bool isSkipRestSerialNum = false]) async {
-    if (mounted && !_isRequesting) setState(() => _isRequesting = true);
+    if (!mounted) return;
+    if (!_isRequesting) setState(() => _isRequesting = true);
     final PlayChannelListModel? resMap;
     try {
       resMap = await M3uUtil.getDefaultM3uData();
@@ -336,6 +338,9 @@ class _LiveHomePageState extends State<LiveHomePage> {
       // 占位，播放中缓冲再由缓冲状态驱动同一位置小转圈。
       if (mounted && _isRequesting) setState(() => _isRequesting = false);
     }
+    // 拉取期间切走首页/订阅管理返回时页面可能已 dispose，
+    // 后续 setState 与起播一律不再执行。
+    if (!mounted) return;
     _channelListModel = resMap;
     _sourceIndex = 0;
     if (mounted && !isSkipRestSerialNum) {
@@ -411,6 +416,8 @@ class _LiveHomePageState extends State<LiveHomePage> {
           return PopScope(
             canPop: false,
             onPopInvokedWithResult: (didPop, _) {
+              // V仔全屏展开时这次返回先收悬浮窗，直播页不连带动作。
+              if (!didPop && AiAssistantOverlay.instance.isOpen) return;
               if (!didPop) {
                 SystemChrome.setPreferredOrientations([
                   DeviceOrientation.portraitUp,
