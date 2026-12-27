@@ -52,6 +52,14 @@ android {
                 }
         }
     }
+
+    // 原生库在 APK 内压缩存放、安装时解压：sherpa-onnx 等 .so 不再原样占包体积，
+    // 下载包明显变小；安装后占用与运行时加载方式不变，运行时代码无需改。
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 kotlin {
