@@ -11,7 +11,7 @@ class AiWebResult {
   final String url;
   final String snippet;
 
-  /// bing / tavily / github
+  /// langsearch / tavily / github
   final String origin;
 
   /// 检索结果配图（Tavily include_images），无则空。
@@ -45,19 +45,25 @@ class AiWebResult {
   });
 }
 
-/// 豆瓣榜单一条推荐（标题/理由/封面/榜单名）。
-class AiDoubanPick {
-  final String title;
-  final String reason;
-  final String cover;
-  final String sourceName;
+/// 一次联网检索的结果：实际用了哪家搜索引擎、哪些家不可用。
+/// [engine] 为 langsearch/tavily，空表示两家都没给出结果；
+/// [unavailable] 是不可用原因清单（如「LangSearch 请求失败」），
+/// 两家都不可用时上层据此如实告知用户，不拿空结果糊弄。
+class AiWebSearchOutcome {
+  final List<AiWebResult> results;
+  final String engine;
+  final List<String> unavailable;
+  const AiWebSearchOutcome({required this.results, this.engine = '', this.unavailable = const []});
 
-  const AiDoubanPick({required this.title, this.reason = '', this.cover = '', required this.sourceName});
+  /// 配了 Key 的搜索引擎全部失败或无结果。
+  bool get allUnavailable => results.isEmpty && unavailable.isNotEmpty;
 }
 
 /// 联网找源的检索层：GitHub 仓库搜索优先（订阅源多托管于此），
-/// 全网补充时配置了 Tavily 优先用它，失败/无 key 再用
-/// Bing HTML（免费、无 key，大陆可达 cn.bing.com）。
+/// 全网补充走 LangSearch / Tavily 搜索引擎，同一时间只用一家
+/// （优先哪家由用户在设置里选），这家失败或无结果才切另一家，
+/// 两家都不可用就如实报告。各自用用户自备的 Key，
+/// 没配的那家自动跳过。
 /// 只负责发现候选链接，校验/探活在 ai_tools。
 /// GitHub 资源下载走数据代理（中文自动代理、失败回落直连）。
 ///
@@ -66,9 +72,17 @@ class AiDoubanPick {
 /// 防止被诱导请求局域网服务（插件内网禁止同理）。
 class AiWebSearch {
   final String tavilyKey;
+  final String langsearchKey;
+
+  /// 用户选的优先引擎：langsearch（默认）/ tavily。优先的那家
+  /// 没配 Key 时自动排到配了 Key 的另一家后面，不硬等。
+  final String priority;
   final Dio _dio;
 
-  AiWebSearch({this.tavilyKey = '', Dio? dio})
+  /// 两家联网检索至少配了一家的 Key。
+  bool get hasSearchKey => tavilyKey.trim().isNotEmpty || langsearchKey.trim().isNotEmpty;
+
+  AiWebSearch({this.tavilyKey = '', this.langsearchKey = '', this.priority = 'langsearch', Dio? dio})
     : _dio =
           dio ??
           Dio(
@@ -116,41 +130,75 @@ class AiWebSearch {
     return results;
   }
 
-  /// 全网补充检索：配置了 Tavily 优先用它（质量/稳定性更好），
-  /// Tavily 全部失败或无结果、或没配 key 时，再用 Bing
-  /// 免费检索。两边不同时跑，避免重复请求和结果互相稀释。
-  /// [includeDomains] 限定权威站点（Tavily 走 include_domains 参数，
-  /// Bing 靠调用方在检索词里写 site: 限定，两边都生效）。
-  /// [tavilyQueries] Tavily 实际执行的检索词组数（默认 2 组控成本，
-  /// 热门推荐这类要多站点覆盖的可放宽）。
-  /// [tavilyCountry]/[bingLocale] 设备所在区域（热门推荐按区域检索时传）：
-  /// Tavily 走 country 参数给该国结果加权，Bing 走 cc/setlang 区域语言参数，
-  /// 与检索词里的区域关键词一起把结果收敛到用户所在地区。
-  Future<List<AiWebResult>> searchWeb(
+  /// 全网补充检索：搜索引擎只用一家——用户选的优先引擎先跑
+  /// （默认 LangSearch），它整组检索词全部失败或无结果
+  /// 才切另一家；一家只要给出结果就用这家的，不再跑另一家，
+  /// 不并行汇总。两家都不可用时 outcome.allUnavailable 为真，
+  /// 上层告知用户。哪家没配 Key 就跳过哪家。
+  /// 不指定搜索渠道/站点：不传 include_domains/includeDomains，
+  /// 结果来源由搜索 API 自行决定。
+  /// [maxQueries] 实际执行的检索词组数（默认 2 组控成本，
+  /// 热门推荐这类要多词组覆盖的可放宽）。
+  /// [country] 设备所在区域（Tavily country 参数给该国结果加权；
+  /// LangSearch 无区域参数，靠检索词本身收敛）。
+  /// [freshness] LangSearch 时效过滤（oneDay/oneWeek/oneMonth/
+  /// oneYear），热门推荐传 oneMonth 把旧榜单挡在外面；
+  /// 切到 Tavily 时无此参数，靠检索词里的年月收敛。
+  /// [onSwitch] 切换搜索引擎时回调（from/to 为展示名），
+  /// 上层可播报「切换另一家继续找」。
+  Future<AiWebSearchOutcome> searchWebOutcome(
     List<String> queries, {
-    List<String> includeDomains = const [],
-    int tavilyQueries = 2,
-    String tavilyCountry = '',
-    String bingLocale = '',
+    int maxQueries = 2,
+    String country = '',
+    String freshness = '',
+    void Function(String from, String to)? onSwitch,
   }) async {
-    if (tavilyKey.trim().isNotEmpty) {
-      final tavily = await _merge([
-        for (final q in queries.take(tavilyQueries)) _tavily(q, includeDomains: includeDomains, country: tavilyCountry),
-      ]);
-      // Tavily 有结果就短路是旧毛病：只回一两条也直接返回，
-      // 热门推荐抽完只剩一条。结果够多才短路，少了用 Bing
-      // 补齐合并（Tavily 排前，权重不受影响）。
-      if (tavily.length >= 8) return tavily;
-      LogUtil.v('AI Tavily 检索仅 ${tavily.length} 条，Bing 免费检索补齐');
-      final bing = await _merge([for (final q in queries) _bing(q, locale: bingLocale)]);
+    final picked = queries.where((q) => q.trim().isNotEmpty).take(maxQueries).toList();
+    if (picked.isEmpty) return const AiWebSearchOutcome(results: []);
+    final langsearch = (id: 'langsearch', name: 'LangSearch', run: (q) => _langsearch(q, freshness: freshness));
+    final tavily = (id: 'tavily', name: 'Tavily', run: (q) => _tavily(q, country: country));
+    // 顺序即用户选的优先顺序；没配 Key 的一家不进队列，
+    // 所以只配了一家时它自然就是优先（也是唯一）引擎。
+    final ordered = priority == 'tavily' ? [tavily, langsearch] : [langsearch, tavily];
+    final engines = <({String id, String name, Future<List<AiWebResult>> Function(String) run})>[
+      for (final e in ordered)
+        if ((e.id == 'langsearch' ? langsearchKey : tavilyKey).trim().isNotEmpty) e,
+    ];
+    final unavailable = <String>[];
+    for (var i = 0; i < engines.length; i++) {
+      final engine = engines[i];
+      if (i > 0) onSwitch?.call(engines[i - 1].name, engine.name);
+      var failures = 0;
+      final batches = await Future.wait(
+        picked.map(
+          (q) => engine.run(q).catchError((Object e) {
+            failures++;
+            LogUtil.v('AI 联网检索 ${engine.name} 失败「$q」: $e');
+            return <AiWebResult>[];
+          }),
+        ),
+      );
       final seen = <String>{};
-      return [
-        for (final r in [...tavily, ...bing])
-          if (r.url.isNotEmpty && seen.add(r.url)) r,
+      final results = [
+        for (final batch in batches)
+          for (final r in batch)
+            if (r.url.isNotEmpty && seen.add(r.url)) r,
       ];
+      if (results.isNotEmpty) {
+        return AiWebSearchOutcome(results: results, engine: engine.id, unavailable: unavailable);
+      }
+      unavailable.add(failures >= picked.length ? '${engine.name} 请求失败' : '${engine.name} 无结果');
+      LogUtil.v(
+        'AI 联网检索 ${engine.name} 不可用（失败 $failures/${picked.length} 组），${i + 1 < engines.length ? '切换 ${engines[i + 1].name}' : '无备用搜索引擎'}',
+      );
     }
-    return _merge([for (final q in queries) _bing(q, locale: bingLocale)]);
+    return AiWebSearchOutcome(results: const [], unavailable: unavailable);
   }
+
+  /// 同 [searchWebOutcome]，只要结果列表的调用方用这个
+  /// （如联网找直播源的全网补充，GitHub 主链还在前面）。
+  Future<List<AiWebResult>> searchWeb(List<String> queries, {int maxQueries = 2, String country = '', String freshness = ''}) async =>
+      (await searchWebOutcome(queries, maxQueries: maxQueries, country: country, freshness: freshness)).results;
 
   /// GitHub 先行、全网补充，合并时 GitHub 结果排前，
   /// 候选截断时优先保留 GitHub 候选。
@@ -164,98 +212,57 @@ class AiWebSearch {
     ];
   }
 
-  Future<List<AiWebResult>> _merge(List<Future<List<AiWebResult>>> tasks) async {
-    final batches = await Future.wait(
-      tasks.map(
-        (t) => t.catchError((Object e) {
-          LogUtil.v('AI 联网检索渠道失败: $e');
-          return <AiWebResult>[];
-        }),
-      ),
+  /// LangSearch 联网检索（api.langsearch.com/v1/web-search，
+  /// Bearer Key）：count 条结果在 data.webPages.value，
+  /// 每条 name/url/snippet，contents.highlights 带与检索词
+  /// 相关的摘录段，拼进摘要供上层抽作品名。
+  Future<List<AiWebResult>> _langsearch(String query, {String freshness = ''}) async {
+    final resp = await _dio.post<dynamic>(
+      'https://api.langsearch.com/v1/web-search',
+      data: {
+        'query': query,
+        'count': 10,
+        if (freshness.isNotEmpty) 'freshness': freshness,
+        'contents': {'highlights': true},
+      },
+      options: Options(contentType: Headers.jsonContentType, headers: {'Authorization': 'Bearer ${langsearchKey.trim()}'}),
     );
-    final seen = <String>{};
+    final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+    if (data is! Map) return const [];
+    final code = data['code'];
+    if (code is num && code != 200) {
+      throw StateError('LangSearch 检索失败 code=$code ${data['msg'] ?? ''}');
+    }
+    final pages = (data['data'] is Map ? (data['data'] as Map)['webPages'] : null);
+    final value = pages is Map ? pages['value'] : null;
+    if (value is! List) return const [];
     return [
-      for (final batch in batches)
-        for (final r in batch)
-          if (r.url.isNotEmpty && seen.add(r.url)) r,
+      for (final e in value.whereType<Map>())
+        if ((e['url']?.toString() ?? '').isNotEmpty)
+          AiWebResult(
+            title: e['name']?.toString() ?? '',
+            url: e['url'].toString(),
+            snippet: [
+              if ((e['snippet']?.toString() ?? '').isNotEmpty) e['snippet'].toString(),
+              if (e['highlights'] is List)
+                for (final h in (e['highlights'] as List))
+                  if (h.toString().isNotEmpty) h.toString(),
+            ].join(' '),
+            origin: 'langsearch',
+          ),
     ];
   }
 
-  Future<List<AiWebResult>> _bing(String query, {String locale = ''}) async {
-    // locale 形如 zh-CN/en-US/ja-JP：拆 cc（国家）+ setlang（语言）。
-    // 大陆走 cn.bing.com（大陆可达），其余走 www.bing.com。
-    final parts = locale.split('-');
-    final cc = parts.length > 1 ? parts.last.toUpperCase() : '';
-    final host = cc == 'CN' ? 'cn.bing.com' : 'www.bing.com';
-    final resp = await _dio.get<String>(
-      'https://$host/search',
-      queryParameters: {'q': query, 'count': '20', if (cc.isNotEmpty) 'cc': cc, if (locale.isNotEmpty) 'setlang': locale},
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: {if (locale.isNotEmpty) 'Accept-Language': '$locale,${parts.first};q=0.9'},
-      ),
-    );
-    return parseBingHtml(resp.data ?? '');
-  }
-
-  /// 解析 Bing 结果页：每条结果在 li.b_algo 里，标题链接在 h2>a，
-  /// 摘要在 b_caption 的 p 里。链接可能是真实地址，也可能是
-  /// bing.com/ck/a 跳转（u=a1+base64url 真实地址）。纯函数，便于单测。
-  static List<AiWebResult> parseBingHtml(String html) {
-    final results = <AiWebResult>[];
-    final blockRe = RegExp(r'<li[^>]+class="[^"]*\bb_algo\b[^"]*"[^>]*>(.*?)</li>', dotAll: true);
-    // h2 与 a 之间可能夹 span/图标节点，不能要求紧贴。
-    final linkRe = RegExp(r'<h2[^>]*>.*?<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', dotAll: true);
-    final snippetRe = RegExp(r'class="[^"]*\bb_caption\b[^"]*"[^>]*>.*?<p[^>]*>(.*?)</p>', dotAll: true);
-    final anyParaRe = RegExp(r'<p[^>]*>(.*?)</p>', dotAll: true);
-    for (final block in blockRe.allMatches(html)) {
-      final body = block.group(1) ?? '';
-      final m = linkRe.firstMatch(body);
-      if (m == null) continue;
-      final url = _unwrapBing(_htmlUnescape(m.group(1) ?? ''));
-      if (url.isEmpty) continue;
-      final snippet = _stripHtml(snippetRe.firstMatch(body)?.group(1) ?? anyParaRe.firstMatch(body)?.group(1) ?? '');
-      results.add(AiWebResult(title: _stripHtml(m.group(2) ?? ''), url: url, snippet: snippet, origin: 'bing'));
-      if (results.length >= 20) break;
-    }
-    return results;
-  }
-
-  static String _unwrapBing(String href) {
-    final uri = Uri.tryParse(href.startsWith('//') ? 'https:$href' : href);
-    if (uri == null) return '';
-    if (uri.host.endsWith('bing.com') && uri.path.startsWith('/ck/')) {
-      final u = uri.queryParameters['u'] ?? '';
-      // u=a1<base64url(真实地址)>，a1 是版本前缀。
-      if (u.length > 2 && u.startsWith('a1')) {
-        try {
-          var b64 = u.substring(2).replaceAll('-', '+').replaceAll('_', '/');
-          b64 += '=' * ((4 - b64.length % 4) % 4);
-          final decoded = utf8.decode(base64Decode(b64));
-          if (decoded.startsWith('http://') || decoded.startsWith('https://')) return decoded;
-        } catch (_) {
-          return '';
-        }
-      }
-      return '';
-    }
-    return (uri.scheme == 'http' || uri.scheme == 'https') ? href : '';
-  }
-
-  Future<List<AiWebResult>> _tavily(String query, {List<String> includeDomains = const [], String country = ''}) async {
-    // site: 是给 Bing 的限定写法；Tavily 已有 include_domains，
-    // 词里再带 site: 会被当字面词双重收窄，结果骤减。
-    final cleaned = query.replaceAll(RegExp(r'site:\S+\s*'), '').trim();
+  Future<List<AiWebResult>> _tavily(String query, {String country = ''}) async {
     final resp = await _dio.post<dynamic>(
       'https://api.tavily.com/search',
       data: {
         'api_key': tavilyKey.trim(),
-        'query': cleaned.isEmpty ? query : cleaned,
+        'query': query,
         'max_results': 8,
         'search_depth': 'basic',
         'include_images': true,
         'include_image_descriptions': true,
-        if (includeDomains.isNotEmpty) 'include_domains': includeDomains,
         // country 给设备所在国的结果加权（小写英文国名）。
         if (country.isNotEmpty) 'country': country,
       },
@@ -302,7 +309,7 @@ class AiWebSearch {
     ];
   }
 
-  /// 抓页面 og:image 作海报（豆瓣条目页/猫眼详情页都有）。
+  /// 抓页面 og:image 作海报（条目页一般都有）。
   /// 只取 head 区域、公网地址复检；失败返回空，卡片回落图标。
   Future<String> fetchOgImage(String pageUrl) async {
     try {
@@ -335,330 +342,21 @@ class AiWebSearch {
     return '';
   }
 
-  /// 豆瓣榜单推荐（模糊需求主链路）：口碑榜集合 → 近期热门 →
-  /// 热门标签三条内部接口依次尝试，免 Key、带 UA/Referer。
-  /// 任一条拿到够数清单即返回；每条只拿到几部时跨接口合并去重；
-  /// 全部失败/被反爬拦（403/验证码）返回已拿到的部分或空，
-  /// 由调用方回退 Tavily/Bing 网络检索。类别/偏好映射不出
-  /// 豆瓣口径（如「适合下雨天」这类场景偏好）时直接返回空，
-  /// 不拿无关榜单凑数，交给网络检索按语义找。
-  /// [excludeCores] 本次会话已推荐过的作品名核心（换一波时传）：
-  /// 榜单本身每次返回同一批、顺序不变，不排除就永远是前 5 部。
-  /// 排除后按新鲜部数计够数：第一条接口的新鲜货不够 5 部时
-  /// 自动继续查下一条接口补齐，而不是把旧的再端上来。
-  Future<List<AiDoubanPick>> fetchDoubanTrending({
-    required String category,
-    String preference = '',
-    Set<String> excludeCores = const {},
-  }) async {
-    final endpoints = _doubanEndpoints(category, preference);
-    if (endpoints.isEmpty) return const [];
-    final merged = <AiDoubanPick>[];
-    final seen = <String>{};
-    for (final ep in endpoints) {
-      try {
-        final resp = await _dio
-            .get<dynamic>(
-              ep.url,
-              queryParameters: ep.query,
-              options: Options(
-                headers: {'Referer': ep.referer, 'Accept': 'application/json', 'Accept-Language': 'zh-CN,zh;q=0.9'},
-                receiveTimeout: const Duration(seconds: 8),
-              ),
-            )
-            .timeout(const Duration(seconds: 9));
-        final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
-        final picks = parseDoubanPicks(data, ep.sourceName);
-        LogUtil.v('AI 豆瓣榜单 ${ep.sourceName} 拿到 ${picks.length} 部（$category）');
-        for (final pick in picks) {
-          final core = titleCore(pick.title);
-          if (seen.add(core) && !excludeCores.contains(core)) merged.add(pick);
-        }
-        if (merged.length >= 5) return merged.take(12).toList();
-      } catch (e) {
-        LogUtil.v('AI 豆瓣榜单 ${ep.sourceName} 不可用，回退下一条/网络检索: $e');
-      }
-    }
-    return merged.take(12).toList();
-  }
-
-  /// 类别+偏好 → 豆瓣接口链。类型偏好（悬疑/喜剧…）只有
-  /// search_subjects 的 tag 口径对得上，口碑榜是全类型榜，
-  /// 拿它答类型需求只会给无关清单，所以类型偏好只走 tag 接口，
-  /// 失败直接回退网络检索；无偏好/区域/时效偏好走完整三条链。
-  static List<({String url, Map<String, String> query, String sourceName, String referer})> _doubanEndpoints(
-    String category,
-    String preference,
-  ) {
-    final cat = category.trim();
-    final pref = preference.trim();
-    final text = '$cat $pref';
-    // 媒介判定：综艺/动漫/纪录片/电视剧/电影；类别本身是类型词
-    // （「喜剧」）时按电影类型处理。
-    final medium = cat.contains('综艺') || cat.contains('真人秀')
-        ? 'show'
-        : (cat.contains('动漫') || cat.contains('动画') || cat.contains('番剧'))
-        ? 'anime'
-        : cat.contains('纪录')
-        ? 'doc'
-        : (cat.contains('电视剧') ||
-              cat.contains('剧集') ||
-              cat.contains('美剧') ||
-              cat.contains('英剧') ||
-              cat.contains('韩剧') ||
-              cat.contains('日剧') ||
-              cat.contains('港剧') ||
-              cat.contains('国产剧') ||
-              (cat.contains('剧') && !cat.contains('剧情') && !cat.contains('喜剧')))
-        ? 'tv'
-        : (cat.contains('电影') || cat.contains('影片') || cat.contains('片子') || _doubanGenreTag(cat) != null)
-        ? 'movie'
-        : '';
-    if (medium.isEmpty) return const [];
-
-    final genre = _doubanGenreTag(pref) ?? (medium == 'movie' ? _doubanGenreTag(cat) : null);
-    // 区域偏好：国产/华语 vs 国外各国，决定口碑榜与标签口径。
-    final foreign = RegExp(r'国外|海外|欧美|美国|美剧|英国|英剧|韩国|韩剧|日本|日剧|港剧|香港').hasMatch(text);
-    final regionTag = switch (medium) {
-      'movie' =>
-        text.contains('韩国')
-            ? '韩国'
-            : text.contains('日本')
-            ? '日本'
-            : RegExp(r'欧美|美国|英国').hasMatch(text)
-            ? '欧美'
-            : RegExp(r'国产|华语|中国').hasMatch(text)
-            ? '华语'
-            : null,
-      'tv' =>
-        text.contains('美剧') || RegExp(r'欧美|美国').hasMatch(text)
-            ? '美剧'
-            : text.contains('英剧') || text.contains('英国')
-            ? '英剧'
-            : text.contains('韩剧') || text.contains('韩国')
-            ? '韩剧'
-            : text.contains('日剧') || text.contains('日本')
-            ? '日剧'
-            : text.contains('港剧') || text.contains('香港')
-            ? '港剧'
-            : RegExp(r'国产|华语|中国').hasMatch(text)
-            ? '国产剧'
-            : null,
-      _ => null,
-    };
-    // 时效/口碑偏好映射到豆瓣现成口径。
-    final qualityTag = RegExp(r'高分|评分高|口碑好').hasMatch(pref)
-        ? '豆瓣高分'
-        : RegExp(r'最新|新片|新上映|刚上映').hasMatch(pref)
-        ? '最新'
-        : pref.contains('经典')
-        ? '经典'
-        : pref.contains('冷门')
-        ? '冷门佳片'
-        : null;
-    // 偏好存在但豆瓣口径表达不了（场景/心情类）→ 不走豆瓣，
-    // 交网络检索按语义找，避免给一份无关榜单。
-    if (pref.isNotEmpty && genre == null && regionTag == null && qualityTag == null && !foreign) {
-      final generic = RegExp(r'^(热门|好看|推荐|最新|最近|热播|口碑|高分|火|流行|随便|都行|无所谓|近期|当下|现在|有什么|一些|几部|的|了|\s)+$');
-      if (!generic.hasMatch(pref)) return const [];
-    }
-
-    final isMovie = medium == 'movie';
-    final searchType = isMovie ? 'movie' : 'tv';
-    final defaultTag = switch (medium) {
-      'show' => '综艺',
-      'anime' => '日本动画',
-      'doc' => '纪录片',
-      _ => '热门',
-    };
-    final tag = genre ?? regionTag ?? qualityTag ?? defaultTag;
-    final searchSubjects = (
-      url: 'https://movie.douban.com/j/search_subjects',
-      query: {'type': searchType, 'tag': tag, 'sort': qualityTag == '最新' ? 'time' : 'recommend', 'page_limit': '20', 'page_start': '0'},
-      sourceName: '豆瓣$tag',
-      referer: 'https://movie.douban.com/',
-    );
-    if (genre != null) return [searchSubjects];
-
-    final collectionId = switch (medium) {
-      'show' => foreign ? 'show_global_best_weekly' : 'show_chinese_best_weekly',
-      'tv' => foreign ? 'tv_global_best_weekly' : 'tv_chinese_best_weekly',
-      'movie' => 'movie_weekly_best',
-      _ => '',
-    };
-    final recentHot = (
-      url: 'https://m.douban.com/rexxar/api/v2/subject/recent_hot/$searchType',
-      query: {
-        'start': '0',
-        'limit': '20',
-        'category': switch (medium) {
-          'show' => 'show',
-          'movie' => qualityTag ?? '热门',
-          _ => 'tv',
-        },
-        'type': switch (medium) {
-          'show' => foreign ? '国外综艺' : '国内综艺',
-          'anime' => '动画',
-          'doc' => '纪录片',
-          'movie' => regionTag ?? '全部',
-          _ => regionTag ?? '国产剧',
-        },
-      },
-      sourceName: '豆瓣近期热门',
-      referer: 'https://m.douban.com/',
-    );
-    return [
-      if (collectionId.isNotEmpty)
-        (
-          url: 'https://m.douban.com/rexxar/api/v2/subject_collection/$collectionId/items',
-          query: {'start': '0', 'count': '20', 'for_mobile': '1'},
-          sourceName: '豆瓣口碑榜',
-          referer: 'https://m.douban.com/',
-        ),
-      recentHot,
-      searchSubjects,
-    ];
-  }
-
-  /// 类型词 → 豆瓣 tag；「搞笑」归喜剧、「适合孩子」归动画。
-  static String? _doubanGenreTag(String text) {
-    const map = {
-      '喜剧': '喜剧',
-      '搞笑': '喜剧',
-      '悬疑': '悬疑',
-      '烧脑': '悬疑',
-      '科幻': '科幻',
-      '动作': '动作',
-      '爱情': '爱情',
-      '恐怖': '恐怖',
-      '惊悚': '惊悚',
-      '犯罪': '犯罪',
-      '战争': '战争',
-      '武侠': '武侠',
-      '奇幻': '奇幻',
-      '冒险': '冒险',
-      '动画': '动画',
-      '孩子': '动画',
-      '儿童': '动画',
-      '剧情': '剧情',
-    };
-    for (final e in map.entries) {
-      if (text.contains(e.key)) return e.value;
-    }
-    return null;
-  }
-
-  /// 解析豆瓣三条接口的返回（形态各异，容错抽取）：
-  /// search_subjects 的 subjects[]（rate/cover/title）、
-  /// 口碑榜 subject_collection_items[]（rating.value/cover.url/
-  /// card_subtitle）、recent_hot 的 subjects[]（pic.normal/
-  /// rating.value/card_subtitle），条目也可能包在 target/subject 里。
-  /// 纯函数，便于单测。
-  static List<AiDoubanPick> parseDoubanPicks(dynamic data, String sourceName) {
-    if (data is! Map) return const [];
-    List<dynamic>? items;
-    for (final key in ['subject_collection_items', 'subjects', 'items']) {
-      final v = data[key];
-      if (v is List && v.isNotEmpty) {
-        items = v;
-        break;
-      }
-      if (v is Map && v['items'] is List) {
-        items = v['items'] as List;
-        break;
-      }
-    }
-    if (items == null) return const [];
-    final picks = <AiDoubanPick>[];
-    final seen = <String>{};
-    for (final e in items.whereType<Map>()) {
-      final m = (e['target'] is Map
-          ? e['target'] as Map
-          : e['subject'] is Map
-          ? e['subject'] as Map
-          : e);
-      final title = (m['title'] ?? m['name'])?.toString().trim() ?? '';
-      if (title.length < 2 || title.length > 60) continue;
-      if (!seen.add(titleCore(title))) continue;
-      var cover = '';
-      final coverRaw = m['cover'] ?? m['cover_url'] ?? m['pic'] ?? m['image'] ?? m['poster'];
-      if (coverRaw is String) cover = coverRaw;
-      if (coverRaw is Map) {
-        cover = (coverRaw['url'] ?? coverRaw['large'] ?? coverRaw['normal'] ?? '').toString();
-      }
-      if (cover.startsWith('http://')) cover = 'https://${cover.substring(7)}';
-      if (!isPublicHttpUrl(cover)) cover = '';
-      // 签名直链默认高 120 太糊，参数可调高（签名不含尺寸）。
-      cover = cover.replaceAll(RegExp(r'/h/\d+/'), '/h/400/');
-      final ratingRaw = m['rate'] ?? (m['rating'] is Map ? (m['rating'] as Map)['value'] : m['rating']) ?? m['score'];
-      final rating = double.tryParse(ratingRaw?.toString() ?? '') ?? 0;
-      final subtitle = (m['card_subtitle'] ?? m['info'] ?? m['subtitle'] ?? m['year'])?.toString().trim() ?? '';
-      final reason = [if (rating > 0) '评分 ${rating.toStringAsFixed(1)}', if (subtitle.isNotEmpty) subtitle].join(' · ');
-      picks.add(
-        AiDoubanPick(
-          title: title,
-          reason: reason.length > 48 ? '${reason.substring(0, 48)}…' : reason,
-          cover: cover,
-          sourceName: sourceName,
-        ),
-      );
-      if (picks.length >= 20) break;
-    }
-    return picks;
-  }
-
-  /// 按作品名查海报（推荐卡配图兜底）。根源：榜单站条目页
-  /// （豆瓣/IMDb 等）对无 cookie 的程序请求普遍反爬 403，
-  /// og:image 抓不到；改走公开搜索接口拿封面：
-  /// 中文区豆瓣移动端条目搜索（影视综艺都在，封面签名直链
-  /// 无需 Referer），动画补 Bangumi，全球电视/综艺补 TVmaze。
-  /// 只认标题对得上的条目，防配错图；失败返回空。
+  /// 按作品名查海报（推荐卡配图兜底）。根源：条目页
+  /// 对无 cookie 的程序请求普遍反爬 403，og:image 抓不到；
+  /// 改走公开搜索接口拿封面：动画走 Bangumi，全球电视/综艺
+  /// 走 TVmaze，中文区先 Bangumi（中文名对得上），其余先
+  /// TVmaze。只认标题对得上的条目，防配错图；失败返回空。
   Future<String> fetchPosterByTitle(String title, {String languageCode = '', String countryCode = ''}) async {
     final name = title.trim();
     if (name.isEmpty) return '';
     final zh = languageCode.toLowerCase() == 'zh' || const {'CN', 'TW', 'HK', 'SG'}.contains(countryCode.toUpperCase());
-    if (zh) {
-      final douban = await _doubanPoster(name);
-      if (douban.isNotEmpty) return douban;
-      final bangumi = await _bangumiPoster(name);
-      if (bangumi.isNotEmpty) return bangumi;
-    }
-    final tvmaze = await _tvmazePoster(name);
-    if (tvmaze.isNotEmpty) return tvmaze;
-    if (!zh) {
-      final bangumi = await _bangumiPoster(name);
-      if (bangumi.isNotEmpty) return bangumi;
+    final order = zh ? [_bangumiPoster, _tvmazePoster] : [_tvmazePoster, _bangumiPoster];
+    for (final fetch in order) {
+      final cover = await fetch(name);
+      if (cover.isNotEmpty) return cover;
     }
     return '';
-  }
-
-  Future<String> _doubanPoster(String name) async {
-    try {
-      final resp = await _dio.get<dynamic>(
-        'https://m.douban.com/rexxar/api/v2/search/subjects',
-        queryParameters: {'q': name, 'type': 'movie', 'count': '5'},
-        options: Options(headers: const {'Referer': 'https://m.douban.com/', 'Accept': 'application/json'}),
-      );
-      final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
-      final items = (data is Map ? data['subjects'] : null) is Map ? (data['subjects'] as Map)['items'] : null;
-      if (items is! List) return '';
-      String? fuzzy;
-      for (final e in items.whereType<Map>()) {
-        final target = e['target'];
-        if (target is! Map) continue;
-        final t = target['title']?.toString().trim() ?? '';
-        var cover = target['cover_url']?.toString() ?? '';
-        if (t.isEmpty || cover.isEmpty || !isPublicHttpUrl(cover)) continue;
-        // 签名直链默认高 120 太糊，参数可调高（签名不含尺寸）。
-        cover = cover.replaceAll(RegExp(r'/h/\d+/'), '/h/400/');
-        if (_sameTitle(t, name)) return cover;
-        fuzzy ??= (titleCore(t) == titleCore(name) || t.contains(name) || name.contains(t)) ? cover : null;
-      }
-      return fuzzy ?? '';
-    } catch (e) {
-      LogUtil.v('AI 豆瓣查海报失败 $name: $e');
-      return '';
-    }
   }
 
   Future<String> _bangumiPoster(String name) async {
@@ -717,8 +415,8 @@ class AiWebSearch {
     return x.isNotEmpty && x == y;
   }
 
-  /// 图床防盗链 Referer：豆瓣图床无 Referer 返回 418，
-  /// 带任意 Referer 即出图；猫眼/美团、Bangumi 同理带站内来源。
+  /// 图床防盗链 Referer：部分图床无 Referer 不出图，
+  /// 带站内来源即出图；Bangumi 同理。
   /// 显示（Image.network headers）与验证共用。
   static Map<String, String>? imageHeaders(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
@@ -1222,8 +920,6 @@ class AiWebSearch {
     );
     return re.allMatches(text).map((m) => m.group(0)!.replaceAll(RegExp(r'[.,;]+$'), '')).toList();
   }
-
-  static String _stripHtml(String s) => _htmlUnescape(s.replaceAll(RegExp(r'<[^>]+>'), '')).replaceAll(RegExp(r'\s+'), ' ').trim();
 
   static String _htmlUnescape(String s) => s
       .replaceAll('&amp;', '&')

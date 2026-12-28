@@ -18,7 +18,11 @@ class AiAssistantOverlay extends ChangeNotifier with WidgetsBindingObserver {
   /// 对话页是否已构建（首次展开后保活）。
   bool _built = false;
   bool _autoStartPending = false;
-  bool _closeConversationPending = false;
+
+  /// AI 任务是否正在执行（思考/工具/播报/点卡动作）：界面
+  /// 收起后任务继续在后台跑，悬浮层据此暂停唤醒常听，避免
+  /// 播报声或环境声把对话误展开；任务结束再恢复唤醒。
+  final ValueNotifier<bool> taskRunning = ValueNotifier<bool>(false);
 
   bool get isOpen => _open;
   bool get isBuilt => _built;
@@ -50,16 +54,15 @@ class AiAssistantOverlay extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  /// 消费一次返回：用户主动关闭全屏对话，收成小悬浮按钮并
-  /// 结束本轮对话（停思考/播报/聆听），不留后台状态占用。
-  /// 系统返回（didPopRoute）与借顶层路由的 PopEntry 共用。
-  void handleBack() => closeConversation();
+  /// 消费一次返回：只把全屏界面收成小悬浮按钮，不中断正在
+  /// 执行的 AI 任务。系统返回（didPopRoute）与借顶层路由的
+  /// PopEntry 共用。
+  void handleBack() => minimize();
 
   /// 完整展开全屏对话。[autoStartCall] 为唤醒词招呼进来时自动
   /// 开始聆听。
   void show({bool autoStartCall = false}) {
     _built = true;
-    _closeConversationPending = false;
     if (autoStartCall) _autoStartPending = true;
     if (_open) {
       // 已在对话中被唤醒词再次招呼：只补自动聆听请求。
@@ -70,30 +73,17 @@ class AiAssistantOverlay extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// 缩回小悬浮按钮的内部动作，只由 [closeConversation] 调用。
-  /// 外部回悬浮一律走结束对话，不留思考/播报/聆听在后台占状态。
-  void _minimize() {
-    if (!_open) return;
-    _open = false;
-    notifyListeners();
-  }
-
-  /// 回悬浮并结束对话：关闭按钮/系统返回/打开模型配置、工具
+  /// 只收起界面回悬浮：关闭按钮/系统返回/打开模型配置、工具
   /// 导航到播放/详情/直播/页面、命令执行完自动缩回、聆听
-  /// 超时，全部走这里——停掉思考、播报与聆听，状态复位待机，
-  /// 不再被一轮没人听的回复占着。历史与卡片保活，再展开还在。
-  void closeConversation() {
+  /// 超时，全部走这里。界面形态与任务生命周期解耦——正在
+  /// 执行的思考、工具与播报不取消，继续在后台完成；对话页
+  /// 只停聆听（悬浮时不开麦），历史、卡片与执行状态保活，
+  /// 再展开直接接上。真正的打断只有红色打断按钮/结束对话。
+  void minimize() {
     if (!_open) return;
     _autoStartPending = false;
-    _closeConversationPending = true;
-    _minimize();
-  }
-
-  /// 对话页取走待处理的主动关闭请求（只生效一次）。
-  bool consumeCloseConversation() {
-    final pending = _closeConversationPending;
-    _closeConversationPending = false;
-    return pending;
+    _open = false;
+    notifyListeners();
   }
 
   /// 对话页取走待处理的自动聆听请求（只生效一次）。

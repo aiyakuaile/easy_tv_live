@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fvp/fvp.dart' as fvp;
+import 'package:fvp/mdk.dart' as mdk;
 
 /// 播放场景：直播与点播只差 fvp 缓冲大小（直播小缓冲快切台，点播大缓冲求稳）。
 enum PlaybackScene { live, vod }
@@ -38,14 +40,38 @@ class PlayerKernelUtil {
       // 该选项会丢帧追赶缓冲末端、压小探测时长，点播上还会播快乱跳，完全不用。
       // 缓冲 min+max（毫秒）：直播小缓冲快切台；点播放大，避免网络抖动就卡顿重连。
       'player': {'cc': '0', 'buffer': isLive ? '1000+15000' : '3000+60000'},
-      'global': {'logLevel': 'Error'},
+      // fvp/libmdk 日志全关：mdk 自身 logLevel Off，ffmpeg 层 quiet。
+      // 应用自己的播放日志走 LogUtil，不受影响。
+      'global': {'logLevel': 'Off', 'ffmpeg.loglevel': 'quiet'},
     };
+  }
+
+  /// 压住 fvp 日志。不能只靠 registerWith 的 global 选项：
+  /// fvp 的 dartPluginClass 会在 main 前自动注册一次，其内部
+  /// _setupMdk 延迟执行并把 log 设为 all；安卓/iOS 初始注册
+  /// platforms 不含本平台时 registerWith 提前返回、global 选项
+  /// 根本没存进去，自动注册那次的 all 就一直生效刷屏。
+  /// 因此每次注册后同步关一次，再延迟一拍关一次，保证排在
+  /// fvp 内部延迟的 _setupMdk 之后执行、最终状态为 Off。
+  static void _silenceFvpLog() {
+    void apply() {
+      try {
+        mdk.setGlobalOption('logLevel', 'Off');
+        mdk.setGlobalOption('ffmpeg.loglevel', 'quiet');
+      } catch (_) {
+        // 原生库未就绪时忽略，registerWith 的 global 选项兜底。
+      }
+    }
+
+    apply();
+    unawaited(Future<void>.delayed(Duration.zero, apply));
   }
 
   /// 启动时注册：桌面端 fvp，安卓/iOS 先用原生，播放时按源再切。
   static void registerInitial() {
     _scene = PlaybackScene.live;
     fvp.registerWith(options: _options(includeMobile: false, scene: _scene));
+    _silenceFvpLog();
     _fvpActive = false;
   }
 
@@ -59,6 +85,7 @@ class PlayerKernelUtil {
     if (!Platform.isAndroid && !Platform.isIOS) {
       if (sceneChanged) {
         fvp.registerWith(options: _options(includeMobile: false, scene: scene));
+        _silenceFvpLog();
       }
       return;
     }
@@ -68,6 +95,7 @@ class PlayerKernelUtil {
     fvp.registerWith(
       options: _options(includeMobile: useFvp, scene: scene),
     );
+    _silenceFvpLog();
     _fvpActive = useFvp;
   }
 

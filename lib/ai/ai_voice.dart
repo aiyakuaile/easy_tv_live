@@ -162,7 +162,7 @@ class AiVoice {
   StreamSubscription<AiAudioFrame>? _audioSub;
   int _sessionGen = 0;
   bool _sessionDoneFired = true;
-  Duration _pauseFor = const Duration(seconds: 8);
+  Duration _pauseFor = const Duration(seconds: 32);
   Timer? _silenceTimer;
   DateTime _sessionStartedAt = DateTime.now();
   void Function(String text, bool isFinal)? _resultCb;
@@ -264,7 +264,7 @@ class AiVoice {
     void Function()? onListenReset,
 
     /// 没开口多久判定本轮结束；开口后的断句由 VAD 静默判定。
-    Duration pauseFor = const Duration(seconds: 8),
+    Duration pauseFor = const Duration(seconds: 32),
 
     /// 当前上下文短语（卡片片名/频道/正在播放等），保留入参
     /// 兼容页面调用；百炼热词需预建词表，暂不逐轮下发。
@@ -541,7 +541,7 @@ class AiVoice {
   bool convertToMainListen() {
     if (_audioSub == null) return false;
     _transcribeGen++;
-    _pauseFor = const Duration(seconds: 8);
+    _pauseFor = const Duration(seconds: 32);
     _resetSegment();
     LogUtil.v('AI 打断监听转主聆听（会话状态已重置）', tag: 'AiVoice');
     return true;

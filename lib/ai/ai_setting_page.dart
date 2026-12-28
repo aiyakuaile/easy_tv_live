@@ -17,7 +17,7 @@ import 'ai_voice.dart';
 import 'ai_whisper_asr.dart';
 
 /// 模型配置页（非 TV）：选服务商模板回填接口地址/模型，
-/// 填 API Key 即可用；Tavily Key 可选，联网找源可关。
+/// 填 API Key 即可用；Tavily/LangSearch Key 可选，联网找源可关。
 /// 样式与设置子页一致：黑底氛围背景 + 深色面板卡片 + 图标徽标行。
 /// 文案走中英双语小 helper，不进 arb（与 AI 主页同一套路）。
 class AiSettingPage extends StatefulWidget {
@@ -31,6 +31,10 @@ class _AiSettingPageState extends State<AiSettingPage> {
   late String _providerId;
   late bool _webSearchEnabled;
 
+  /// 搜索引擎优先：langsearch / tavily，用户自选，默认 LangSearch。
+  /// 只有填了 Key 的一家才能被选为优先（见 [_effectiveSearchPriority]）。
+  late String _searchPriority;
+
   /// 每家供应商一份独立草稿（接口地址/Key/模型），切换只换草稿，
   /// 绝不把上一家的 Key 带到下一家；保存时各进各的槽。
   late final Map<String, AiConfig> _drafts;
@@ -38,6 +42,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
   late final TextEditingController _apiKeyController;
   late final TextEditingController _modelController;
   late final TextEditingController _tavilyKeyController;
+  late final TextEditingController _langsearchKeyController;
   late final TextEditingController _bailianApiKeyController;
   late final TextEditingController _bailianWorkspaceController;
   late String _bailianModel;
@@ -52,6 +57,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
 
   bool _obscureApiKey = true;
   bool _obscureTavilyKey = true;
+  bool _obscureLangsearchKey = true;
   bool _testing = false;
   List<AiTtsVoice> _voices = const [];
   String _voiceId = AiVoice.selectedVoiceId;
@@ -75,6 +81,20 @@ class _AiSettingPageState extends State<AiSettingPage> {
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
   String _t(String zh, String en) => _zh ? zh : en;
 
+  bool get _hasTavilyKey => _tavilyKeyController.text.trim().isNotEmpty;
+  bool get _hasLangsearchKey => _langsearchKeyController.text.trim().isNotEmpty;
+
+  /// 实际生效的优先引擎：选中的那家填了 Key 就用它；没填则自动
+  /// 落到填了 Key 的另一家（只填一家时它自然优先）；两家都没填
+  /// 时保留用户上次的选择，等填了 Key 再生效。
+  String get _effectiveSearchPriority {
+    if (_searchPriority == 'tavily' && _hasTavilyKey) return 'tavily';
+    if (_searchPriority == 'langsearch' && _hasLangsearchKey) return 'langsearch';
+    if (_hasLangsearchKey) return 'langsearch';
+    if (_hasTavilyKey) return 'tavily';
+    return _searchPriority;
+  }
+
   /// 下拉菜单最大高度：不超过屏幕一半，选项多时菜单内滚动，
   /// 不撑满全屏（服务商/模型/音色列表都长）。
   double get _dropdownMenuMaxHeight => MediaQuery.sizeOf(context).height / 2;
@@ -91,6 +111,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
     _modelController = TextEditingController(text: config.model);
     _customModel = !AiConfig.templateById(config.providerId).models.contains(config.model);
     _tavilyKeyController = TextEditingController(text: config.tavilyKey);
+    _langsearchKeyController = TextEditingController(text: config.langsearchKey);
+    _searchPriority = config.searchPriority;
     _bailianApiKeyController = TextEditingController(text: config.bailianApiKey);
     _bailianWorkspaceController = TextEditingController(text: config.bailianWorkspaceId);
     _bailianModel = config.bailianModel;
@@ -111,6 +133,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
     _apiKeyController.dispose();
     _modelController.dispose();
     _tavilyKeyController.dispose();
+    _langsearchKeyController.dispose();
     _bailianApiKeyController.dispose();
     _bailianWorkspaceController.dispose();
     _fetchDebounce?.cancel();
@@ -125,6 +148,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
     apiKey: _apiKeyController.text.trim(),
     model: _modelController.text.trim(),
     tavilyKey: _tavilyKeyController.text.trim(),
+    langsearchKey: _langsearchKeyController.text.trim(),
+    searchPriority: _effectiveSearchPriority,
     bailianApiKey: _bailianApiKeyController.text.trim(),
     bailianWorkspaceId: _bailianWorkspaceController.text.trim(),
     bailianModel: _bailianModel,
@@ -273,6 +298,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
         activeProviderId: _providerId,
         providers: _drafts.values,
         tavilyKey: _tavilyKeyController.text.trim(),
+        langsearchKey: _langsearchKeyController.text.trim(),
+        searchPriority: _effectiveSearchPriority,
         speechConfig: config,
         webSearchEnabled: _webSearchEnabled,
         floatingEnabled: AiConfig.loadSync().floatingEnabled,
@@ -363,13 +390,29 @@ class _AiSettingPageState extends State<AiSettingPage> {
                                 ),
                               ),
                               const SettingPaneDivider(),
+                              _searchPrioritySelector(),
                               _field(
                                 label: _t('Tavily Key（可选）', 'Tavily Key (optional)'),
                                 controller: _tavilyKeyController,
-                                hint: _t('填了联网检索更准，不填走免费检索', 'Improves web search; free search is used when empty'),
+                                hint: _t('填入 Tavily Key', 'Enter your Tavily key'),
+                                note: _t(
+                                  '与 LangSearch 任填一个即可；填了 Key 才能选为优先',
+                                  'Fill either one; a key is required to make it the preferred engine',
+                                ),
                                 icon: Icons.search,
                                 obscure: _obscureTavilyKey,
                                 onToggleObscure: () => setState(() => _obscureTavilyKey = !_obscureTavilyKey),
+                                onChanged: (_) => setState(() {}),
+                              ),
+                              _field(
+                                label: _t('LangSearch Key（可选）', 'LangSearch Key (optional)'),
+                                controller: _langsearchKeyController,
+                                hint: _t('填入 LangSearch Key', 'Enter your LangSearch key'),
+                                note: _t('填了 Key 才能选为优先', 'A key is required to make it the preferred engine'),
+                                icon: Icons.travel_explore_outlined,
+                                obscure: _obscureLangsearchKey,
+                                onToggleObscure: () => setState(() => _obscureLangsearchKey = !_obscureLangsearchKey),
+                                onChanged: (_) => setState(() {}),
                               ),
                               const SizedBox(height: 10),
                             ],
@@ -480,10 +523,10 @@ class _AiSettingPageState extends State<AiSettingPage> {
       children: [
         SettingPaneRow(
           icon: Icons.mic_outlined,
-          title: _t('语音识别', 'Speech Recognition'),
+          title: _t('语音识别（可选）', 'Speech Recognition (optional)'),
           subtitle: _speechEngine == 'whisper'
-              ? _t('本地 Whisper 离线识别，免 Key 免额度', 'Local Whisper offline, no key or quota')
-              : _t('阿里百炼实时流式识别', 'Alibaba Bailian realtime streaming'),
+              ? _t('本地 Whisper 离线识别，免 Key 免额度；不配置就打字输入', 'Local Whisper offline, no key or quota; type instead if not set up')
+              : _t('阿里百炼实时流式识别；不配置就打字输入', 'Alibaba Bailian realtime streaming; type instead if not set up'),
         ),
         const SettingPaneDivider(),
         Padding(
@@ -916,6 +959,79 @@ class _AiSettingPageState extends State<AiSettingPage> {
     );
   }
 
+  /// 搜索引擎优先选择：两家各一个胶囊，填了 Key 的才能点选；
+  /// 只填一家时它自动优先，另一家灰显；两家都填可自由切换，
+  /// 优先的那家失败或无结果自动切另一家。
+  Widget _searchPrioritySelector() {
+    final effective = _effectiveSearchPriority;
+    final both = _hasLangsearchKey && _hasTavilyKey;
+    final none = !_hasLangsearchKey && !_hasTavilyKey;
+    final firstName = effective == 'tavily' ? 'Tavily' : 'LangSearch';
+    final secondName = effective == 'tavily' ? 'LangSearch' : 'Tavily';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_t('搜索引擎优先', 'Preferred Search Engine'), style: const TextStyle(fontSize: 15, color: Colors.white)),
+          const SizedBox(height: 6),
+          Text(
+            none
+                ? _t('先填任意一家的 Key，才能选优先', 'Enter a key for either engine to choose the preferred one')
+                : both
+                ? _t('先用 $firstName，失败或无结果自动切 $secondName', '$firstName first; falls back to $secondName on failure or no results')
+                : _t(
+                    '已填 Key 的 $firstName 自动优先；再填 $secondName 可作备用并切换优先',
+                    '$firstName is preferred; add $secondName as a fallback to switch',
+                  ),
+            style: TextStyle(fontSize: 12.5, color: Colors.white.withValues(alpha: 0.55)),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _searchPriorityChip('langsearch', 'LangSearch', enabled: _hasLangsearchKey, selected: !none && effective == 'langsearch'),
+              _searchPriorityChip('tavily', 'Tavily', enabled: _hasTavilyKey, selected: !none && effective == 'tavily'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchPriorityChip(String id, String label, {required bool enabled, required bool selected}) {
+    return Opacity(
+      opacity: enabled ? 1 : 0.38,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: enabled ? () => setState(() => _searchPriority = id) : null,
+          borderRadius: BorderRadius.circular(999),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: selected ? AppTheme.accent : Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: selected ? AppTheme.accent : Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (selected) ...[const Icon(Icons.check, size: 16, color: Colors.white), const SizedBox(width: 6)],
+                Text(
+                  label,
+                  style: TextStyle(fontSize: 14.5, fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _ttsChip(String id, String label) {
     final selected = _ttsEngine == id;
     return Material(
@@ -1117,6 +1233,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
     required String label,
     required TextEditingController controller,
     required String hint,
+    String? note,
     required IconData icon,
     TextInputType? keyboardType,
     bool obscure = false,
@@ -1136,6 +1253,13 @@ class _AiSettingPageState extends State<AiSettingPage> {
             label,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54, letterSpacing: 0.6),
           ),
+          if (note != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text(note, style: const TextStyle(fontSize: 12.5, height: 1.45, color: Colors.white38)),
+            ),
+          ],
           const SizedBox(height: 8),
           TextField(
             controller: controller,

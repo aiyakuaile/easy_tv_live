@@ -92,6 +92,7 @@ flutter:
     - assets/images/
     - assets/audio/
     - assets/models/
+    - assets/flow/
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware.
   # For details regarding adding assets from package dependencies, see

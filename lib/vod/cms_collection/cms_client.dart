@@ -163,9 +163,20 @@ class CmsCollectionClient {
     return VodPage(page.videos.map(_itemOf).toList(), page.hasNext ? '${pageNumber + 1}' : null);
   }
 
-  Future<VodPage<VodItem>> search(String query, {String? cursor}) async {
+  /// 搜索。pageSize 传给 MacCMS 官方 pagesize 参数（最大 100）；
+  /// 个别魔改源带 pagesize 回空/异常，retryWithoutPageSize 时
+  /// 去参重试一次，避免把源误判为无结果。
+  Future<VodPage<VodItem>> search(String query, {String? cursor, int? pageSize, bool retryWithoutPageSize = false}) async {
     final pageNumber = int.tryParse(cursor ?? '') ?? 1;
-    final page = await _fetch({'ac': 'videolist', 'wd': query, 'pg': '$pageNumber'});
+    var page = await _fetch({
+      'ac': 'videolist',
+      'wd': query,
+      'pg': '$pageNumber',
+      if (pageSize != null && pageSize > 0) 'pagesize': '${pageSize.clamp(1, 100)}',
+    });
+    if (page.videos.isEmpty && pageSize != null && retryWithoutPageSize) {
+      page = await _fetch({'ac': 'videolist', 'wd': query, 'pg': '$pageNumber'});
+    }
     return VodPage(page.videos.map(_itemOf).toList(), page.hasNext ? '${pageNumber + 1}' : null);
   }
 

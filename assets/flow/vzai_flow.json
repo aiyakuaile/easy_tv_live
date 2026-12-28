@@ -1,0 +1,599 @@
+{
+  "version": 1,
+  "id": "vzai",
+  "title": "V仔 AI 工作流",
+  "nodes": [
+    {
+      "id": "intent",
+      "title": "理解意图",
+      "kind": "start",
+      "description": "区分直播/影视/推荐/订阅/配置/闲聊，拆片名/版本/季数，集数只记录待播放",
+      "column": 0,
+      "row": 2,
+      "x": 16,
+      "y": 200
+    },
+    {
+      "id": "confirm",
+      "title": "确认关键信息",
+      "kind": "decision",
+      "description": "信息不足先问，一次一个问题",
+      "column": 1,
+      "row": 2,
+      "x": 222,
+      "y": 200
+    },
+    {
+      "id": "find.disambiguate",
+      "title": "版本确认/消歧",
+      "kind": "wait",
+      "description": "拆片名/版本/季数与已明确版本，集数只记录待播放不进搜索词；多版本先搜索引擎检索候选版本问用户，确认前不搜源；无歧义直接按季定搜索词",
+      "column": 1,
+      "row": 0,
+      "x": 222,
+      "y": 16
+    },
+    {
+      "id": "find.current",
+      "title": "搜当前订阅",
+      "kind": "action",
+      "description": "当前影视订阅全部源，每源最多5条汇总",
+      "column": 2,
+      "row": 0,
+      "x": 428,
+      "y": 16
+    },
+    {
+      "id": "find.rerank",
+      "title": "AI重新排序",
+      "kind": "action",
+      "description": "汇总重排取前20，判定是否符合需要",
+      "column": 3,
+      "row": 0,
+      "x": 634,
+      "y": 16
+    },
+    {
+      "id": "find.other",
+      "title": "搜本地其他订阅",
+      "kind": "action",
+      "description": "其他订阅全部源汇总合并重排",
+      "column": 2,
+      "row": 1,
+      "x": 428,
+      "y": 108
+    },
+    {
+      "id": "cards",
+      "title": "卡组上屏",
+      "kind": "wait",
+      "description": "左右滑动大卡常驻，新卡组才替换，等用户选/换源",
+      "column": 4,
+      "row": 0,
+      "x": 840,
+      "y": 16
+    },
+    {
+      "id": "find.askOnline",
+      "title": "询问联网",
+      "kind": "wait",
+      "description": "本地搜完停下，问是否联网搜订阅源",
+      "column": 4,
+      "row": 1,
+      "x": 840,
+      "y": 108
+    },
+    {
+      "id": "subs.discover",
+      "title": "订阅源发现",
+      "kind": "action",
+      "description": "GitHub找公开订阅源，协议优先级排序",
+      "column": 5,
+      "row": 1,
+      "x": 1046,
+      "y": 108
+    },
+    {
+      "id": "find.tempTest",
+      "title": "临时源测试",
+      "kind": "action",
+      "description": "候选逐个临时搜，命中持久化设使用中",
+      "column": 6,
+      "row": 1,
+      "x": 1252,
+      "y": 108
+    },
+    {
+      "id": "play.decide",
+      "title": "判断剧集/单集",
+      "kind": "decision",
+      "description": "开详情看集数：单集直接播；剧集看用户指定集，没指定续播/第一集，指定集没有回卡组",
+      "column": 5,
+      "row": 0,
+      "x": 1046,
+      "y": 16
+    },
+    {
+      "id": "play.media",
+      "title": "播放影视",
+      "kind": "action",
+      "description": "设源使用中，切影视首页，推播放页播判断出的那一集，触发后立即退回悬浮",
+      "column": 6,
+      "row": 0,
+      "x": 1252,
+      "y": 16
+    },
+    {
+      "id": "find.exhausted",
+      "title": "全部搜完",
+      "kind": "end",
+      "description": "如实说明，建议核对片名",
+      "column": 7,
+      "row": 1,
+      "x": 1458,
+      "y": 108
+    },
+    {
+      "id": "live.local",
+      "title": "本地直播源",
+      "kind": "action",
+      "description": "本地有源直接切频道",
+      "column": 2,
+      "row": 2,
+      "x": 428,
+      "y": 200
+    },
+    {
+      "id": "live.discover",
+      "title": "联网找直播源",
+      "kind": "action",
+      "description": "找源校验添加，含目标频道才留",
+      "column": 3,
+      "row": 2,
+      "x": 634,
+      "y": 200
+    },
+    {
+      "id": "play.live",
+      "title": "播放直播",
+      "kind": "action",
+      "description": "设直播源使用中，切直播首页播频道",
+      "column": 4,
+      "row": 2,
+      "x": 840,
+      "y": 200
+    },
+    {
+      "id": "recommend.trending",
+      "title": "热门榜单",
+      "kind": "action",
+      "description": "按区域备多组检索词，至多10部，换一波不重复",
+      "column": 2,
+      "row": 3,
+      "x": 428,
+      "y": 292
+    },
+    {
+      "id": "web.search",
+      "title": "搜索引擎",
+      "kind": "decision",
+      "description": "只用一家：用户选优先（需配Key），失败/无结果切另一家，都不可用告知用户",
+      "column": 3,
+      "row": 3,
+      "x": 634,
+      "y": 292
+    },
+    {
+      "id": "recommend.pick",
+      "title": "选定作品",
+      "kind": "wait",
+      "description": "用户选定后进找片链",
+      "column": 4,
+      "row": 3,
+      "x": 840,
+      "y": 292
+    },
+    {
+      "id": "subs.candidates",
+      "title": "订阅候选",
+      "kind": "wait",
+      "description": "候选卡确认添加",
+      "column": 2,
+      "row": 4,
+      "x": 428,
+      "y": 384
+    },
+    {
+      "id": "subs.manage",
+      "title": "订阅管理",
+      "kind": "action",
+      "description": "添加/删除/切换/刷新订阅",
+      "column": 3,
+      "row": 4,
+      "x": 634,
+      "y": 384
+    },
+    {
+      "id": "library",
+      "title": "续播收藏",
+      "kind": "action",
+      "description": "继续观看/收藏卡组",
+      "column": 2,
+      "row": 5,
+      "x": 428,
+      "y": 476
+    },
+    {
+      "id": "playback",
+      "title": "播放控制",
+      "kind": "action",
+      "description": "暂停/快进/倍速/换台/换线路",
+      "column": 3,
+      "row": 5,
+      "x": 634,
+      "y": 476
+    },
+    {
+      "id": "config",
+      "title": "配置与页面",
+      "kind": "action",
+      "description": "设置/远程配置/打开页面/查版本",
+      "column": 2,
+      "row": 6,
+      "x": 428,
+      "y": 568
+    },
+    {
+      "id": "chat",
+      "title": "闲聊指代",
+      "kind": "end",
+      "description": "直接回复不调工具",
+      "column": 2,
+      "row": 7,
+      "x": 428,
+      "y": 660
+    },
+    {
+      "id": "done",
+      "title": "完成缩回",
+      "kind": "end",
+      "description": "命令完成只收起界面回悬浮，不中断任务",
+      "column": 7,
+      "row": 0,
+      "x": 1458,
+      "y": 16
+    }
+  ],
+  "edges": [
+    {
+      "from": "intent",
+      "event": "needConfirm",
+      "to": "confirm",
+      "label": "信息不足"
+    },
+    {
+      "from": "confirm",
+      "event": "confirmed",
+      "to": "intent",
+      "label": "确认后"
+    },
+    {
+      "from": "intent",
+      "event": "findMedia",
+      "to": "find.disambiguate",
+      "label": "影视找片先消歧"
+    },
+    {
+      "from": "intent",
+      "event": "live",
+      "to": "live.local",
+      "label": "直播"
+    },
+    {
+      "from": "intent",
+      "event": "recommend",
+      "to": "recommend.trending",
+      "label": "模糊推荐"
+    },
+    {
+      "from": "intent",
+      "event": "subscriptions",
+      "to": "subs.candidates",
+      "label": "订阅管理"
+    },
+    {
+      "from": "intent",
+      "event": "library",
+      "to": "library",
+      "label": "续播收藏"
+    },
+    {
+      "from": "intent",
+      "event": "playback",
+      "to": "playback",
+      "label": "播放控制"
+    },
+    {
+      "from": "intent",
+      "event": "config",
+      "to": "config",
+      "label": "配置"
+    },
+    {
+      "from": "intent",
+      "event": "chat",
+      "to": "chat",
+      "label": "闲聊"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "clear",
+      "to": "find.current",
+      "label": "已明确版本/无歧义，定搜索词搜当前订阅"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "clearOther",
+      "to": "find.other",
+      "label": "无当前影视订阅，搜本地其他订阅"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "clearOnline",
+      "to": "subs.discover",
+      "label": "无歧义，联网找订阅源"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "confirmed",
+      "to": "find.current",
+      "label": "用户确认版本，定搜索词搜当前订阅"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "confirmedOther",
+      "to": "find.other",
+      "label": "用户确认版本，搜本地其他订阅"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "confirmedOnline",
+      "to": "subs.discover",
+      "label": "用户确认版本，联网找订阅源"
+    },
+    {
+      "from": "find.disambiguate",
+      "event": "askVersion",
+      "to": "confirm",
+      "label": "多版本等用户确认，确认前不搜源"
+    },
+    {
+      "from": "find.current",
+      "event": "collected",
+      "to": "find.rerank",
+      "label": "汇总交重排序"
+    },
+    {
+      "from": "find.other",
+      "event": "collected",
+      "to": "find.rerank",
+      "label": "合并汇总交重排序"
+    },
+    {
+      "from": "find.rerank",
+      "event": "satisfactory",
+      "to": "cards",
+      "label": "有符合结果"
+    },
+    {
+      "from": "find.rerank",
+      "event": "unsatisfactory",
+      "to": "find.other",
+      "label": "当前没有，续搜其他"
+    },
+    {
+      "from": "find.rerank",
+      "event": "noOther",
+      "to": "cards",
+      "label": "无其他订阅，上屏问联网"
+    },
+    {
+      "from": "find.rerank",
+      "event": "localDone",
+      "to": "cards",
+      "label": "本地搜完上屏"
+    },
+    {
+      "from": "cards",
+      "event": "pick",
+      "to": "play.decide",
+      "label": "选卡先判断剧集/单集"
+    },
+    {
+      "from": "cards",
+      "event": "nextStage",
+      "to": "find.other",
+      "label": "不满意换源"
+    },
+    {
+      "from": "cards",
+      "event": "askOnline",
+      "to": "find.askOnline",
+      "label": "本地已完"
+    },
+    {
+      "from": "find.askOnline",
+      "event": "confirmedOnline",
+      "to": "subs.discover",
+      "label": "确认联网"
+    },
+    {
+      "from": "find.askOnline",
+      "event": "declined",
+      "to": "find.exhausted",
+      "label": "不联网"
+    },
+    {
+      "from": "subs.discover",
+      "event": "candidates",
+      "to": "find.tempTest",
+      "label": "候选就绪"
+    },
+    {
+      "from": "subs.discover",
+      "event": "none",
+      "to": "find.exhausted",
+      "label": "无候选"
+    },
+    {
+      "from": "find.tempTest",
+      "event": "hit",
+      "to": "cards",
+      "label": "命中持久化上屏"
+    },
+    {
+      "from": "find.tempTest",
+      "event": "miss",
+      "to": "find.exhausted",
+      "label": "全部没命中"
+    },
+    {
+      "from": "play.decide",
+      "event": "single",
+      "to": "play.media",
+      "label": "单集直接播"
+    },
+    {
+      "from": "play.decide",
+      "event": "episodeSpecified",
+      "to": "play.media",
+      "label": "剧集播用户指定集"
+    },
+    {
+      "from": "play.decide",
+      "event": "episodeDefault",
+      "to": "play.media",
+      "label": "剧集没指定，续播/第一集"
+    },
+    {
+      "from": "play.decide",
+      "event": "episodeUnavailable",
+      "to": "cards",
+      "label": "指定集没有，回卡组"
+    },
+    {
+      "from": "play.decide",
+      "event": "noPlayable",
+      "to": "cards",
+      "label": "无可播集，回卡组"
+    },
+    {
+      "from": "play.media",
+      "event": "started",
+      "to": "done",
+      "label": "已触发播放，退回悬浮"
+    },
+    {
+      "from": "play.media",
+      "event": "failed",
+      "to": "cards",
+      "label": "打开失败回卡组"
+    },
+    {
+      "from": "live.local",
+      "event": "found",
+      "to": "play.live",
+      "label": "本地有频道"
+    },
+    {
+      "from": "live.local",
+      "event": "notFound",
+      "to": "live.discover",
+      "label": "本地没有"
+    },
+    {
+      "from": "live.discover",
+      "event": "found",
+      "to": "play.live",
+      "label": "联网找到"
+    },
+    {
+      "from": "play.live",
+      "event": "played",
+      "to": "done",
+      "label": "播放中"
+    },
+    {
+      "from": "recommend.trending",
+      "event": "search",
+      "to": "web.search",
+      "label": "交搜索引擎检索"
+    },
+    {
+      "from": "web.search",
+      "event": "broaden",
+      "to": "web.search",
+      "label": "抽不满10部放宽再搜"
+    },
+    {
+      "from": "web.search",
+      "event": "shown",
+      "to": "recommend.pick",
+      "label": "推荐上屏"
+    },
+    {
+      "from": "web.search",
+      "event": "unavailable",
+      "to": "chat",
+      "label": "两家都不可用，告知用户"
+    },
+    {
+      "from": "web.search",
+      "event": "noPicks",
+      "to": "chat",
+      "label": "抽不出清单，如实回复"
+    },
+    {
+      "from": "recommend.pick",
+      "event": "picked",
+      "to": "find.disambiguate",
+      "label": "选定先消歧再找源"
+    },
+    {
+      "from": "recommend.pick",
+      "event": "refresh",
+      "to": "recommend.trending",
+      "label": "换一波"
+    },
+    {
+      "from": "subs.candidates",
+      "event": "confirmed",
+      "to": "subs.manage",
+      "label": "确认添加"
+    },
+    {
+      "from": "subs.manage",
+      "event": "done",
+      "to": "done",
+      "label": ""
+    },
+    {
+      "from": "library",
+      "event": "pick",
+      "to": "play.decide",
+      "label": "选卡先判断剧集/单集"
+    },
+    {
+      "from": "playback",
+      "event": "done",
+      "to": "done",
+      "label": ""
+    },
+    {
+      "from": "config",
+      "event": "done",
+      "to": "done",
+      "label": ""
+    }
+  ]
+}

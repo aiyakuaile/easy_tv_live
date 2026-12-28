@@ -30,16 +30,26 @@ class AiProviderTemplate {
 
 /// V仔配置。每个供应商一份独立数据（接口地址/Key/模型各自存槽），
 /// 切换供应商只换槽，绝不把上一家的 Key/模型带过去。
-/// Tavily Key 与联网开关是全局项，不属于任何供应商。
-/// apiKey/tavilyKey 只存本地 SpUtil，不进日志、不回传。
+/// Tavily/LangSearch Key 与联网开关是全局项，不属于任何供应商。
+/// apiKey/tavilyKey/langsearchKey 只存本地 SpUtil，不进日志、不回传。
 class AiConfig {
   final String providerId;
   final String baseUrl;
   final String apiKey;
   final String model;
 
-  /// Tavily 联网检索 key，可空（空则只用免费检索）。全局共享。
+  /// Tavily 联网检索 key，可空。全局共享。
   final String tavilyKey;
+
+  /// LangSearch 联网检索 key，可空，与 Tavily 任填一个即可
+  /// 联网检索；两个都填只用一家（优先哪家由用户在设置里选，
+  /// 见 [searchPriority]），失败或无结果自动切另一家。全局共享。
+  final String langsearchKey;
+
+  /// 搜索引擎优先顺序：langsearch / tavily，用户在设置里选，
+  /// 默认 LangSearch。选中的那家没配 Key 时自动用配了 Key 的
+  /// 另一家（设置页也只允许选已填 Key 的一家）。全局共享。
+  final String searchPriority;
 
   /// 语音识别：阿里百炼实时流式（模型下拉自选）。全局共享，
   /// 与对话模型供应商互不影响。业务空间 ID 可空（空走通用域名）。
@@ -81,6 +91,9 @@ class AiConfig {
   /// 已存模型不在清单里（下线/手改）时回落默认，保证下拉值唯一存在。
   static String normalizeSpeechModel(String? id) => speechModels.contains(id) ? id! : defaultSpeechModel;
 
+  /// 搜索引擎优先值归一：只认 tavily，其余一律 langsearch（默认）。
+  static String normalizeSearchPriority(String? id) => id == 'tavily' ? 'tavily' : 'langsearch';
+
   static const double minFloatingSize = 64;
   static const double maxFloatingSize = 112;
 
@@ -90,6 +103,8 @@ class AiConfig {
     this.apiKey = '',
     this.model = 'meta-llama/llama-3.3-70b-instruct:free',
     this.tavilyKey = '',
+    this.langsearchKey = '',
+    this.searchPriority = 'langsearch',
     this.bailianApiKey = '',
     this.bailianWorkspaceId = '',
     this.bailianModel = defaultSpeechModel,
@@ -234,6 +249,8 @@ class AiConfig {
     String? apiKey,
     String? model,
     String? tavilyKey,
+    String? langsearchKey,
+    String? searchPriority,
     String? bailianApiKey,
     String? bailianWorkspaceId,
     String? bailianModel,
@@ -249,6 +266,8 @@ class AiConfig {
     apiKey: apiKey ?? this.apiKey,
     model: model ?? this.model,
     tavilyKey: tavilyKey ?? this.tavilyKey,
+    langsearchKey: langsearchKey ?? this.langsearchKey,
+    searchPriority: normalizeSearchPriority(searchPriority ?? this.searchPriority),
     bailianApiKey: bailianApiKey ?? this.bailianApiKey,
     bailianWorkspaceId: bailianWorkspaceId ?? this.bailianWorkspaceId,
     bailianModel: normalizeSpeechModel(bailianModel ?? this.bailianModel),
@@ -264,6 +283,8 @@ class AiConfig {
   // baseUrl/apiKey/model 存自己的槽 ai_provider_<id>_xxx，互不串。
   static const _activeProviderKey = 'ai_provider_id';
   static const _tavilyKeyKey = 'ai_tavily_key';
+  static const _langsearchKeyKey = 'ai_langsearch_key';
+  static const _searchPriorityKey = 'ai_search_priority';
   static const _bailianApiKeyKey = 'ai_speech_bailian_api_key';
   static const _bailianWorkspaceIdKey = 'ai_speech_bailian_workspace_id';
   static const _bailianModelKey = 'ai_speech_bailian_model';
@@ -303,6 +324,8 @@ class AiConfig {
       apiKey: SpUtil.getString(_slotKey(template.id, 'api_key'), defValue: '') ?? '',
       model: SpUtil.getString(_slotKey(template.id, 'model'), defValue: template.defaultModel) ?? template.defaultModel,
       tavilyKey: SpUtil.getString(_tavilyKeyKey, defValue: '') ?? '',
+      langsearchKey: SpUtil.getString(_langsearchKeyKey, defValue: '') ?? '',
+      searchPriority: normalizeSearchPriority(SpUtil.getString(_searchPriorityKey, defValue: 'langsearch')),
       bailianApiKey: SpUtil.getString(_bailianApiKeyKey, defValue: '') ?? '',
       bailianWorkspaceId: SpUtil.getString(_bailianWorkspaceIdKey, defValue: '') ?? '',
       bailianModel: normalizeSpeechModel(SpUtil.getString(_bailianModelKey, defValue: defaultSpeechModel)),
@@ -372,6 +395,8 @@ class AiConfig {
     await _saveSlot();
     await SpUtil.putString(_activeProviderKey, providerId);
     await SpUtil.putString(_tavilyKeyKey, tavilyKey.trim());
+    await SpUtil.putString(_langsearchKeyKey, langsearchKey.trim());
+    await SpUtil.putString(_searchPriorityKey, normalizeSearchPriority(searchPriority));
     await _saveSpeech();
     await SpUtil.putBool(_webSearchKey, webSearchEnabled);
     await SpUtil.putBool(_floatingKey, floatingEnabled);
@@ -398,6 +423,8 @@ class AiConfig {
     required String activeProviderId,
     required Iterable<AiConfig> providers,
     required String tavilyKey,
+    required String langsearchKey,
+    String searchPriority = 'langsearch',
     AiConfig? speechConfig,
     required bool webSearchEnabled,
     bool floatingEnabled = false,
@@ -409,6 +436,8 @@ class AiConfig {
     }
     await SpUtil.putString(_activeProviderKey, activeProviderId);
     await SpUtil.putString(_tavilyKeyKey, tavilyKey.trim());
+    await SpUtil.putString(_langsearchKeyKey, langsearchKey.trim());
+    await SpUtil.putString(_searchPriorityKey, normalizeSearchPriority(searchPriority));
     if (speechConfig != null) await speechConfig._saveSpeech();
     await SpUtil.putBool(_webSearchKey, webSearchEnabled);
     await SpUtil.putBool(_floatingKey, floatingEnabled);

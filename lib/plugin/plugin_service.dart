@@ -256,8 +256,10 @@ class VodSourceSession {
     return _itemPage(value);
   }
 
-  Future<VodPage<VodItem>> search(String query, {String? cursor}) async {
-    if (_isCms) return _cms!.search(query, cursor: cursor);
+  /// 搜索。pageSize 只对 CMS 源生效（pagesize 参数）；插件协议
+  /// 无条数参数，返回多少由插件决定，调用方自行截取。
+  Future<VodPage<VodItem>> search(String query, {String? cursor, int? pageSize, bool retryWithoutPageSize = false}) async {
+    if (_isCms) return _cms!.search(query, cursor: cursor, pageSize: pageSize, retryWithoutPageSize: retryWithoutPageSize);
     final value = await _withRuntime((rt) => rt.call('search', 'search', {'query': query, 'cursor': ?cursor}, timeout: _readTimeout(rt)));
     return _itemPage(value);
   }

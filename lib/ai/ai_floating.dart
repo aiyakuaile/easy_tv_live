@@ -143,6 +143,7 @@ class _AiFloatingOverlayState extends State<AiFloatingOverlay> with TickerProvid
     super.initState();
     AiConfig.settingsRevision.addListener(_onSettingsChanged);
     _overlay.addListener(_onOverlayChanged);
+    _overlay.taskRunning.addListener(_syncWake);
     AiOverlayRouteObserver.instance.addListener(_syncPopEntry);
     _syncPopEntry();
     AiWakeWord.instance.onWake = _onWake;
@@ -174,6 +175,7 @@ class _AiFloatingOverlayState extends State<AiFloatingOverlay> with TickerProvid
   void dispose() {
     AiConfig.settingsRevision.removeListener(_onSettingsChanged);
     _overlay.removeListener(_onOverlayChanged);
+    _overlay.taskRunning.removeListener(_syncWake);
     AiOverlayRouteObserver.instance.removeListener(_syncPopEntry);
     _popRoute?.unregisterPopEntry(this);
     _popRoute = null;
@@ -305,6 +307,9 @@ class _AiFloatingOverlayState extends State<AiFloatingOverlay> with TickerProvid
   /// - 缩回悬浮：延迟 600ms 再恢复常听——对话页取消聆听
   ///   会话与 TTS 尾音还没散就恢复，会把尾音当唤醒词
   ///   立刻重新展开抢话；延迟期间再展开则取消恢复。
+  /// - 悬浮期间 AI 任务还在后台执行（含播报）：唤醒常听
+  ///   继续暂停，不被播报声误触发展开，点悬浮按钮展开
+  ///   不受影响；任务结束经 taskRunning 通知再恢复常听。
   void _syncWake({bool immediate = false}) {
     _wakeResumeTimer?.cancel();
     _wakeResumeTimer = null;
@@ -314,14 +319,14 @@ class _AiFloatingOverlayState extends State<AiFloatingOverlay> with TickerProvid
       unawaited(AiWakeWord.instance.stop());
       return;
     }
-    if (_overlay.isOpen) {
+    if (_overlay.isOpen || _overlay.taskRunning.value) {
       AiWakeWord.instance.pause();
       return;
     }
     void resume() {
       // 延迟到期复查最新状态：期间可能已展开/关开关。
       _config = AiConfig.loadSync();
-      if (!_config.floatingEnabled || !_config.wakeEnabled || _overlay.isOpen) {
+      if (!_config.floatingEnabled || !_config.wakeEnabled || _overlay.isOpen || _overlay.taskRunning.value) {
         _syncWake();
         return;
       }

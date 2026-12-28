@@ -442,9 +442,8 @@ class _SettingPageState extends State<SettingPage> {
     if (mounted) setState(() {});
   }
 
-  /// 「显示 V仔」开关：开启前校验云端语音识别与 AI 模型
-  /// 配置，两项都通过才开启；任一未就绪保持关闭并提示先
-  /// 到模型配置里完成。
+  /// 「显示 V仔」开关：开启只校验 AI 模型配置。语音识别
+  /// 是可选的，没配置时展开后走打字输入，不挡开启。
   Future<void> _toggleShowVzai(bool zh) async {
     final config = AiConfig.loadSync();
     if (config.floatingEnabled) {
@@ -452,14 +451,8 @@ class _SettingPageState extends State<SettingPage> {
       if (mounted) setState(() {});
       return;
     }
-    if (!config.speechReady || !config.isReady) {
-      final message = switch ((config.speechReady, config.isReady)) {
-        (false, false) => zh ? '请先在模型配置中完成语音识别和 AI 模型配置' : 'Finish speech and AI model setup in Model Settings first',
-        (false, true) => zh ? '请先在模型配置中完成语音识别配置' : 'Finish speech recognition setup in Model Settings first',
-        (true, false) => zh ? '请先在模型配置中完成 AI 模型配置' : 'Finish AI model setup in Model Settings first',
-        (true, true) => '',
-      };
-      AppToast.show(message);
+    if (!config.isReady) {
+      AppToast.show(zh ? '请先在模型配置中完成 AI 模型配置' : 'Finish AI model setup in Model Settings first');
       return;
     }
     await AiConfig.setFloatingEnabled(true);
@@ -622,7 +615,7 @@ class _SettingPageState extends State<SettingPage> {
         ],
       ),
       // AI助手仅非 TV：V仔入口只能从悬浮窗进，这里控制显示开关
-      // （开启前校验云端语音识别与 AI 模型配置）、悬浮大小、
+      // （开启只校验 AI 模型配置，语音识别可选）、悬浮大小、
       // 语音唤醒与模型配置。
       if (!EnvUtil.isTV())
         _SettingGroupDef(
