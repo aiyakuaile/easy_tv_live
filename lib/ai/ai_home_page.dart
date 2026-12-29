@@ -276,6 +276,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 点卡动作进行中防重复点（卡组常驻，执行期间仍可点）。
   bool _cardActionInProgress = false;
 
+  /// 点卡动作代次：打断/结束对话自增作废进行中的点卡动作，
+  /// 其收尾（续听/结束会话/提示）全部不再执行，不把已打断
+  /// 或已结束的会话自动开麦复活。
+  int _cardActionSeq = 0;
+
   /// 任务在悬浮期间完成、结果还没被用户展开看过：展开时先
   /// 展示结果/卡组/字幕，不自动开麦把结果盖掉；用户点麦克风、
   /// 打字或点卡开始下一步时清掉。
@@ -283,7 +288,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
 
   /// AI 任务执行中（思考/工具/播报/点卡动作）：界面收起/展开
   /// 都不中断它，只有红色打断按钮/结束对话才取消。
-  bool get _taskRunning => _phase == _Phase.thinking || _phase == _Phase.speaking || _cardActionInProgress;
+  bool get _taskRunning =>
+      _phase == _Phase.thinking || _phase == _Phase.speaking || _cardActionInProgress || _addingSubscriptionIndexes.isNotEmpty;
 
   void _syncTaskRunning() {
     final running = _taskRunning;
@@ -396,6 +402,15 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     if (AiAssistantOverlay.instance.isOpen) {
       if (!_pulse.isAnimating) _pulse.repeat();
       unawaited(_loadConfig());
+      if (_completedWhileMinimized) {
+        // 这次展开就是看结果：字幕区优先显示保留的结果，
+        // 看过即清标记——下次展开恢复自动开麦，不再每次
+        // 展开都不开麦。清标记延后到本帧渲染之后，本帧
+        // 仍按未看状态展示结果且不开麦。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && AiAssistantOverlay.instance.isOpen) _completedWhileMinimized = false;
+        });
+      }
     } else {
       _pulse.stop();
       _cancelAutoStart();
@@ -476,7 +491,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     _autoStartTimer = Timer(const Duration(milliseconds: 950), () {
       _autoStartTimer = null;
       if (!mounted || seq != _autoStartSeq) return;
-      if (!AiAssistantOverlay.instance.isOpen || !_ready || _cardActionInProgress) return;
+      if (!AiAssistantOverlay.instance.isOpen || !_ready || _cardActionInProgress || _addingSubscriptionIndexes.isNotEmpty) return;
       if (_phase != _Phase.idle) return;
       // 没配语音识别：展开直接进打字输入，不自动开听。
       if (!_speechReady) {
@@ -523,6 +538,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   }
 
   Future<void> _loadConfig() async {
+    // 展开看结果的标记在本帧后就清（见 _onOverlayChanged），
+    // 先记下本次展开是不是来看结果的，await 回来别误开麦。
+    final viewingMinimizedResult = _completedWhileMinimized;
     final config = await AiConfig.load();
     if (!mounted) return;
     final autoStart = AiAssistantOverlay.instance.consumeAutoStart();
@@ -543,7 +561,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       _loading = false;
     });
     // 悬浮期间完成的结果还没看：展开先展示，不自动开麦盖掉。
-    if (AiAssistantOverlay.instance.isOpen && autoStart && config.isReady && !_completedWhileMinimized) {
+    if (AiAssistantOverlay.instance.isOpen && autoStart && config.isReady && !viewingMinimizedResult) {
       _scheduleAutoStart();
     }
   }
@@ -762,6 +780,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     _cancelAutoStart();
     _autoListenRound = false;
     _turnSeq++;
+    _cardActionSeq++;
+    _tools.clearPendingVersionConfirmation();
     _client?.cancelCurrent();
     unawaited(_voice.stopSpeak());
     unawaited(_cancelListenSession());
@@ -836,6 +856,9 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 提交一句话：思考（可语音/点按打断）→ 说话（可打断）→
   /// 自动触发下一轮聆听，30 秒没回答停止对话回悬浮。
   Future<void> _submit(String raw) async {
+    // 点卡动作/订阅添加执行中不并发提交新一轮：两边抢工具
+    // 状态与卡组。输入框文字保留，动作结束再发。
+    if (_cardActionInProgress || _addingSubscriptionIndexes.isNotEmpty) return;
     _cancelNoSpeechCountdown();
     _autoListenRound = false;
     final text = raw.trim();
@@ -1009,9 +1032,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 点打断按钮立即打断思考/说话，转入聆听。
   /// 说话打断已去掉，这是唯一打断入口。
   void _interrupt() {
-    if (_phase != _Phase.thinking && _phase != _Phase.speaking) return;
+    if (_phase != _Phase.thinking && _phase != _Phase.speaking && !_cardActionInProgress) return;
     _completedWhileMinimized = false;
     _turnSeq++;
+    _cardActionSeq++;
+    _tools.clearPendingVersionConfirmation();
     _client?.cancelCurrent();
     unawaited(_voice.stopSpeak());
     // 没配语音识别打断后回打字输入，不转聆听。
@@ -1252,7 +1277,10 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 卡片不消失、不退场，不打断通话轮转。
   Future<void> _addSubscription(AiResultItem item) async {
     if (item.added || _addingSubscriptionIndexes.contains(item.index)) return;
+    // 添加算任务（_taskRunning 含添加中）：缩回悬浮不恢复
+    // 唤醒、展开不自动开麦，不与添加并发。
     setState(() => _addingSubscriptionIndexes.add(item.index));
+    _syncTaskRunning();
     try {
       final result = await _tools.execute(
         context,
@@ -1275,6 +1303,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       }
     } finally {
       if (mounted) setState(() => _addingSubscriptionIndexes.remove(item.index));
+      _syncTaskRunning();
     }
   }
 
@@ -1282,6 +1311,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     if (_cardActionInProgress) return;
     _completedWhileMinimized = false;
     _cardActionInProgress = true;
+    final seq = ++_cardActionSeq;
+    bool cancelled() => seq != _cardActionSeq;
     _syncTaskRunning();
     // 点卡不退场：卡组常驻，只给被点卡选中高亮。播放失败
     // 卡组原样还在，用户直接选另一张，不剔除失败源；推荐卡
@@ -1291,7 +1322,14 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     _client?.cancelCurrent();
     await _voice.stopSpeak();
     await _cancelListenSession();
-    if (!mounted) return;
+    if (!mounted || cancelled()) {
+      _cardActionInProgress = false;
+      _syncTaskRunning();
+      if (mounted && _selectedCardIndex == item.index) {
+        setState(() => _selectedCardIndex = null);
+      }
+      return;
+    }
     setState(() {
       _phase = _Phase.thinking;
       _subtitle = item.title;
@@ -1317,12 +1355,15 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
             : 'play_media',
         {'index': item.index},
         onResults: (results) {
-          if (mounted) _showCards(results);
+          if (mounted && !cancelled()) _showCards(results);
         },
         onStatus: (status) {
-          if (mounted) _pushExecLine(status);
+          if (mounted && !cancelled()) _pushExecLine(status);
         },
       );
+      // 打断/结束对话后工具返回：不再弹提示、不再走收尾，
+      // 页面状态由打断/结束动作接管。
+      if (cancelled()) return;
       if (item.isRecommendation && result['ok'] == true && (result['count'] as int? ?? 0) == 0 && result['cancelled'] != true && mounted) {
         final text = result['needsOnlineConfirmation'] == true
             ? _t('本地源都搜完了，没有符合的。说“联网找”我就联网搜订阅源继续找', 'No local source matched. Say “search online” and I will look for subscription sources')
@@ -1342,7 +1383,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText)));
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && !cancelled()) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_t('播放失败，换一个试试', 'Could not play this one'))));
       }
     } finally {
@@ -1351,7 +1392,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
       if (mounted && _selectedCardIndex == item.index) {
         setState(() => _selectedCardIndex = null);
       }
-      if (mounted && !AiAssistantOverlay.instance.isOpen) {
+      // 被打断/结束对话作废的点卡动作不收尾：不续听、不结束
+      // 会话、不自动开麦复活。
+      if (cancelled()) {
+        // 状态已由打断/结束动作接管。
+      } else if (mounted && !AiAssistantOverlay.instance.isOpen) {
         // 点卡任务在悬浮期间完成（找源出新卡组/播放已触发/
         // 失败原因在执行行）：直接结束会话不等倒计时，
         // 结果保留等展开看，不清字幕与执行行。
@@ -1580,9 +1625,15 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 先换行用满两行、仍装不下再缩字号自适应。
   Widget _buildSubtitle(_AiLayout layout) {
     final idle = _phase == _Phase.idle && !_inCall;
+    // 悬浮期间完成的结果还没看：idle 也优先显示保留的
+    // 字幕/执行行（最后一句结果或失败原因），不被
+    // 「点麦克风继续聊」盖掉。
+    final retainedResult = idle && _completedWhileMinimized ? (_execLine.isNotEmpty ? _execLine : _subtitle) : '';
     // 说话时字幕让给播报段；其余阶段有执行输出就显示执行行。
     final showExec = !idle && _phase != _Phase.speaking && _execLine.isNotEmpty;
-    final text = idle
+    final text = retainedResult.isNotEmpty
+        ? retainedResult
+        : idle
         ? (_history.isEmpty
               ? _speechReady
                     ? _t('嗨，我是V仔！点麦克风，我们聊聊想看什么。', 'Hi, I am V仔! Tap the mic and tell me what to watch.')

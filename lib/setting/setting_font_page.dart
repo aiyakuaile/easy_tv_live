@@ -247,6 +247,7 @@ class _SettingFontPageState extends State<SettingFontPage> {
                     model.fontKey!,
                     progressCallback: (double progress) {
                       LogUtil.v('progress=========$progress');
+                      if (!mounted) return;
                       setState(() {
                         model.progress = progress;
                       });

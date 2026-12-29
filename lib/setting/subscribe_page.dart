@@ -97,6 +97,7 @@ class _SubScribePageState extends State<SubScribePage> {
   Future<void> _bindRemoteIP() async {
     if (EnvUtil.isTV() || _remoteIP == null || _remoteIP == '') return;
     final response = await HttpUtil().postRequest('http://$_remoteIP:$_port/ip', data: {'ip': _ip});
+    if (!mounted) return;
     if (response != null) {
       AppToast.success(S.current.setDeviceConnected);
     } else {

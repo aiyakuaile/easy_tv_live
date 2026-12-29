@@ -729,13 +729,17 @@ class _PlayFlowContext {
   /// 用户指定集数（本轮说的优先，其次找片时说的）；null 没指定。
   final int? wantedEpisode;
 
+  /// 播放动作代次（取自工具层搜索代次）：打断/结束对话
+  /// 自增代次后，本次播放作废——详情打开再久也不推播放页。
+  final int generation;
+
   VodDetail? detail;
   VodPlaylist? playlist;
   int episodeIndex = 0;
   Duration? resume;
   bool isSeries = false;
   Map<String, dynamic>? result;
-  _PlayFlowContext({required this.card, required this.session, required this.item, required this.wantedEpisode});
+  _PlayFlowContext({required this.card, required this.session, required this.item, required this.wantedEpisode, required this.generation});
 }
 
 /// 推荐链流程上下文：recommend.trending 备检索词，
@@ -792,6 +796,14 @@ class AiTools {
     _searchGeneration++;
     _activeJudgeClient?.close();
     _activeJudgeClient = null;
+  }
+
+  /// 打断/结束对话时清掉待确认版本状态：不清的话下一轮
+  /// stateContext 还注入「正在等确认版本」，新话题被旧消歧
+  /// 状态带偏。只在打断/结束对话入口调用——新一轮提交本身
+  /// 可能就是在回答版本，不能在 cancelSearch 里顺手清。
+  void clearPendingVersionConfirmation() {
+    _mediaSearchState?.awaitingVersion = false;
   }
 
   int _resultGroupSeq = 0;
@@ -962,7 +974,6 @@ class AiTools {
   static const _maxRecommendCards = 10;
   static const _perSourceMax = 5;
   static const _maxSearchCards = 20;
-  static const _searchTimeout = Duration(seconds: 14);
 
   List<Tool> get definitions => [
     Tool.function(
@@ -1766,11 +1777,14 @@ class AiTools {
       final i = int.parse(indexMatch.group(1)!);
       if (i >= 1 && i <= state.versionOptions.length) matched = state.versionOptions[i - 1];
     }
+    // 「不要美版要英版」先剔掉否定段再匹配，否则按选项顺序
+    // 取第一个被包含的，被否定的版本排前面就选错。
+    final positive = text.replaceAll(RegExp(r'(?:不要|不是|别选|不选|排除|不用)\s*[^，。；、]*?(?=(?:要|选|，|。|；|、|$))'), '');
     matched ??= state.versionOptions
-        .where((o) => text.contains(o.searchTerm) || o.label.contains(text) || text.contains(o.label))
+        .where((o) => positive.contains(o.searchTerm) || o.label.contains(positive) || positive.contains(o.label))
         .firstOrNull;
-    final label = _stripEpisodeConstraint(matched?.label ?? text);
-    final term = _stripEpisodeConstraint(matched?.searchTerm ?? (_versionWords.firstMatch(text)?.group(0) ?? text));
+    final label = _stripEpisodeConstraint(matched?.label ?? positive);
+    final term = _stripEpisodeConstraint(matched?.searchTerm ?? (_versionWords.firstMatch(positive)?.group(0) ?? positive));
     state.versionConstraint = label;
     if (!state.requirement.contains(label)) {
       state.requirement = '${state.requirement} $label'.trim();
@@ -2123,7 +2137,10 @@ class AiTools {
   Future<List<_SearchEntry>> _collectOneSource(_MediaSearchState state, _SearchSource source, int generation) async {
     VodSourceSession? session;
     try {
-      session = await VodSourceSession.open(source.info).timeout(_searchTimeout);
+      // 与手动搜索同口径不套外层超时：插件走声明读超时
+      // （默认 30 秒），采集源走自身连接/重试链，AI 外层
+      // 再套更短上限会把慢源提前判死、误判当前订阅无满意。
+      session = await VodSourceSession.open(source.info);
       if (!session.hasSearch) {
         session.dispose();
         return const [];
@@ -2135,9 +2152,11 @@ class AiTools {
         final variant = state.variants[v];
         state.attemptedQueries.add(variant);
         try {
-          final page = await session
-              .search(variant, pageSize: _perSourceMax, retryWithoutPageSize: v == state.variants.length - 1)
-              .timeout(_searchTimeout);
+          final page = await session.search(
+            variant,
+            pageSize: _perSourceMax,
+            retryWithoutPageSize: v == state.variants.length - 1,
+          );
           for (final item in page.items) {
             if (entries.length >= _perSourceMax) break;
             if (item.id.isEmpty || item.title.isEmpty || !seen.add(item.id)) continue;
@@ -2424,20 +2443,31 @@ class AiTools {
     return {'ok': true, 'count': 0, 'cancelled': true, 'query': state.query, 'message': '搜索已停止，不要自动继续；用户再要求时按其新指令处理。'};
   }
 
-  /// 中文数字转 int（一~九十九），解析季/集用。
+  /// 中文数字转 int（一~九百九十九），解析季/集用。
   static int? _cnNumber(String s) {
     final n = int.tryParse(s);
     if (n != null) return n;
-    const digits = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9};
-    if (s == '十') return 10;
-    if (s.contains('十')) {
-      final parts = s.split('十');
+    const digits = {'零': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9};
+    var rest = s;
+    var total = 0;
+    if (rest.contains('百')) {
+      final parts = rest.split('百');
+      final hundreds = parts.first.isEmpty ? 1 : digits[parts.first];
+      if (hundreds == null) return null;
+      total += hundreds * 100;
+      rest = parts.length > 1 ? parts[1] : '';
+      if (rest.startsWith('零')) rest = rest.substring(1);
+    }
+    if (rest.contains('十')) {
+      final parts = rest.split('十');
       final tens = parts.first.isEmpty ? 1 : digits[parts.first];
       final ones = parts.length > 1 && parts[1].isNotEmpty ? digits[parts[1]] : 0;
       if (tens == null || ones == null) return null;
-      return tens * 10 + ones;
+      return total + tens * 10 + ones;
     }
-    return digits[s];
+    if (rest.isEmpty) return total == 0 ? null : total;
+    final ones = digits[rest];
+    return ones == null ? null : total + ones;
   }
 
   static String _cnSeason(int season) {
@@ -2451,16 +2481,19 @@ class AiTools {
   }
 
   /// 从文本拆季数/集数：第3季/第三季/Season 3/S03、第4集/第4话/E04。
+  /// 英文 s/e 必须不在英文单词内部（前一字符非英文字母），
+  /// 否则 Se7en→第7集、Cars3→第3季、Step2→第2集误伤片名；
+  /// 「第1部」的部是作品部数不算季，只认季。
   static ({int? season, int? episode}) _parseSeasonEpisode(String text) {
     int? season;
     int? episode;
     final seasonMatch =
-        RegExp(r'第\s*([0-9]+|[一二两三四五六七八九十]+)\s*[季部]').firstMatch(text) ??
-        RegExp(r'(?:season\s*|s)(\d{1,2})(?!\d)', caseSensitive: false).firstMatch(text);
+        RegExp(r'第\s*([0-9]+|[一二两三四五六七八九十百零]+)\s*季').firstMatch(text) ??
+        RegExp(r'(?:^|[^A-Za-z])(?:season\s*|s)(\d{1,2})(?!\d)', caseSensitive: false).firstMatch(text);
     if (seasonMatch != null) season = _cnNumber(seasonMatch.group(1)!);
     final episodeMatch =
-        RegExp(r'第\s*([0-9]+|[一二两三四五六七八九十]+)\s*[集话期]').firstMatch(text) ??
-        RegExp(r'(?:episode\s*|ep\s*|e)(\d{1,3})(?!\d)', caseSensitive: false).firstMatch(text);
+        RegExp(r'第\s*([0-9]+|[一二两三四五六七八九十百零]+)\s*[集话期]').firstMatch(text) ??
+        RegExp(r'(?:^|[^A-Za-z])(?:episode\s*|ep\s*|e)(\d{1,3})(?!\d)', caseSensitive: false).firstMatch(text);
     if (episodeMatch != null) episode = _cnNumber(episodeMatch.group(1)!);
     return (season: season, episode: episode);
   }
@@ -2468,9 +2501,13 @@ class AiTools {
   /// 去掉集数约束，保留片名/版本/年份/季数等作品级信息。
   /// 集数只记录在搜索状态里待播放，绝不进搜索词与选源排序。
   static String _stripEpisodeConstraint(String text) {
-    var result = text.replaceAll(RegExp(r'\s*(?:更新至|更至|已更至|共|全)\s*第?\s*[0-9一二两三四五六七八九十]+\s*[集话期]\s*'), ' ');
-    result = result.replaceAll(RegExp(r'\s*第\s*[0-9一二两三四五六七八九十]+\s*[集话期]\s*'), ' ');
-    result = result.replaceAll(RegExp(r'\s*(?:episode|ep|e)\s*\d{1,3}(?!\d)\s*', caseSensitive: false), ' ');
+    var result = text.replaceAll(RegExp(r'\s*(?:更新至|更至|已更至|共|全)\s*第?\s*[0-9一二两三四五六七八九十百零]+\s*[集话期]\s*'), ' ');
+    result = result.replaceAll(RegExp(r'\s*第\s*[0-9一二两三四五六七八九十百零]+\s*[集话期]\s*'), ' ');
+    // 英文集数标记同样要求不在单词内部，Se7en/Step2 不剥。
+    result = result.replaceAllMapped(
+      RegExp(r'(^|[^A-Za-z])(?:episode|ep|e)\s*\d{1,3}(?!\d)\s*', caseSensitive: false),
+      (m) => '${m.group(1)} ',
+    );
     return result.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
@@ -2479,9 +2516,14 @@ class AiTools {
     var core = _stripEpisodeConstraint(query);
     core = core.replaceAll(RegExp(r'[（(][^）)]*[）)]'), ' ');
     core = core.replaceAll(RegExp(r'\s*(?:19|20)\d{2}\s*(?:年)?\s*$'), '');
-    core = core.replaceAll(RegExp(r'\s*第\s*[0-9一二两三四五六七八九十]+\s*[季部集话期]\s*$'), '');
-    core = core.replaceAll(RegExp(r'\s*第\s*[0-9一二两三四五六七八九十]+\s*[季部集话期]\s*$'), '');
-    core = core.replaceAll(RegExp(r'\s*(?:season\s*\d+|s\d{1,2}|episode\s*\d+|ep\s*\d+|e\d{1,3})\s*$', caseSensitive: false), '');
+    core = core.replaceAll(RegExp(r'\s*第\s*[0-9一二两三四五六七八九十百零]+\s*[季部集话期]\s*$'), '');
+    core = core.replaceAll(RegExp(r'\s*第\s*[0-9一二两三四五六七八九十百零]+\s*[季部集话期]\s*$'), '');
+    // 英文季集后缀须独立成词（前面是空白或串首），Cars3 的
+    // s3 是片名一部分不剥；S03E02 组合形态整体剥。
+    core = core.replaceAll(
+      RegExp(r'(?:^|\s)(?:s\d{1,2}e\d{1,3}|season\s*\d+|s\d{1,2}|episode\s*\d+|ep\s*\d+|e\d{1,3})\s*$', caseSensitive: false),
+      '',
+    );
     core = core.replaceAll(RegExp(r'\s*(?:完整版|高清版|修复版|导演剪辑版|特别篇|特别版|番外篇|全集|更新至.*|完结)\s*$'), '');
     core = core.split(RegExp(r'[:：\-—–]')).first;
     return core.replaceAll(RegExp(r'\s+'), ' ').trim().replaceAll(RegExp(r'^[《「『“"]+|[》」』”"]+$'), '').trim();
@@ -2585,8 +2627,8 @@ class AiTools {
     if (e.episodeNumber != null && e.episodeNumber! > 0) return e.episodeNumber!.round();
     for (final text in [e.label, e.title]) {
       final m =
-          RegExp(r'第\s*([0-9]+|[一二两三四五六七八九十]+)\s*[集话期]').firstMatch(text) ??
-          RegExp(r'(?:episode\s*|ep\s*|e)(\d{1,4})(?!\d)', caseSensitive: false).firstMatch(text);
+          RegExp(r'第\s*([0-9]+|[一二两三四五六七八九十百零]+)\s*[集话期]').firstMatch(text) ??
+          RegExp(r'(?:^|[^A-Za-z])(?:episode\s*|ep\s*|e)(\d{1,4})(?!\d)', caseSensitive: false).firstMatch(text);
       if (m != null) return _cnNumber(m.group(1)!);
       if (RegExp(r'^\d{1,4}$').hasMatch(text.trim())) return int.parse(text.trim());
     }
@@ -2639,7 +2681,7 @@ class AiTools {
     if (wanted == null && search?.episode != null && card.groupId != 0 && card.groupId == search!.displayedGroupId) {
       wanted = search.episode;
     }
-    final play = _PlayFlowContext(card: card, session: session, item: item, wantedEpisode: wanted);
+    final play = _PlayFlowContext(card: card, session: session, item: item, wantedEpisode: wanted, generation: _searchGeneration);
     var graph = await VzaiFlow.load();
     // 编排 JSON 是旧图（没有判断节点，或 started 还指向已
     // 移除的监听节点）时用内置图跑播放链，旧编排不影响
@@ -2659,6 +2701,9 @@ class AiTools {
     );
     final runner = FlowRunner<_PlayFlowContext, Map<String, dynamic>>(
       graph: graph,
+      // 打断/结束对话自增代次：判断节点返回后、进播放节点前
+      // 在此拦下，不推播放页。
+      isCancelled: () => play.generation != _searchGeneration,
       handlers: {
         'play.decide': (p) => _decidePlay(p, onStatus),
         'play.media': (p) => _executePlay(ctx, p, onStatus),
@@ -2668,6 +2713,9 @@ class AiTools {
       },
     );
     final outcome = await runner.run('play.decide', play);
+    if (outcome.event == 'cancelled') {
+      return {'ok': true, 'count': 0, 'cancelled': true, 'message': '播放已停止，不要自动继续；用户再要求时按其新指令处理。'};
+    }
     return outcome.result ?? play.result ?? _playFail(card, '「${card.title}」这个源打开失败');
   }
 
@@ -2825,6 +2873,12 @@ class AiTools {
       if (!ctx.mounted) {
         play.result = {'ok': false, 'error': '页面已关闭'};
         return FlowOutcome('failed', result: play.result, detail: '页面已关闭');
+      }
+      // 推页前最后一查：激活订阅/挂起直播期间被打断就停下，
+      // 不推播放页。
+      if (play.generation != _searchGeneration) {
+        play.result = {'ok': true, 'count': 0, 'cancelled': true, 'message': '播放已停止，不要自动继续；用户再要求时按其新指令处理。'};
+        return FlowOutcome('failed', result: play.result, detail: '打断取消播放');
       }
       final navigator = Navigator.of(ctx);
       final route = VodPageRoute(
@@ -3379,6 +3433,14 @@ class AiTools {
   /// 频道的直接丢弃，继续找，目标 5 个、不足有几个算几个，
   /// 检测合格的全部添加订阅，再把最合适的设为使用中切首页播放。
   Future<Map<String, dynamic>> _playLive(BuildContext ctx, String name, void Function(String) onStatus) async {
+    // 播放动作代次：找频道/联网找源期间被打断就停下不切台。
+    final generation = _searchGeneration;
+    Map<String, dynamic> cancelledResult() => {
+      'ok': true,
+      'count': 0,
+      'cancelled': true,
+      'message': '播放已停止，不要自动继续；用户再要求时按其新指令处理。',
+    };
     // 跨 await 只用先取好的导航器/主题，不再回头用 ctx。
     final navigator = Navigator.of(ctx);
     ThemeProvider? theme;
@@ -3393,6 +3455,7 @@ class AiTools {
     if (local.isNotEmpty) {
       if (query.isEmpty) {
         final target = local.where((e) => e.selected == true).firstOrNull ?? local.first;
+        if (generation != _searchGeneration) return cancelledResult();
         return _activateAndPlayLive(
           navigator,
           theme,
@@ -3406,6 +3469,7 @@ class AiTools {
       onStatus('正在本地直播源里找「$query」…');
       final hit = await _findChannelInLocal(local, variants);
       if (hit != null) {
+        if (generation != _searchGeneration) return cancelledResult();
         return _activateAndPlayLive(
           navigator,
           theme,
@@ -3436,7 +3500,9 @@ class AiTools {
         'message': query.isEmpty ? '联网没找到检测合格的直播源，稍后再试或手动添加直播订阅' : '联网找的直播源里都没有「$query」或检测没通过，换个频道名或稍后再试',
       };
     }
+    if (generation != _searchGeneration) return cancelledResult();
     final added = await _addLiveSubscriptions(qualified);
+    if (generation != _searchGeneration) return cancelledResult();
     // 播放源选探活延迟最低的；都没探到延迟时用发现顺序第一个。
     final best = [...qualified]..sort((a, b) => (a.latencyMs ?? 1 << 30).compareTo(b.latencyMs ?? 1 << 30));
     return _activateAndPlayLive(
@@ -3935,7 +4001,7 @@ class AiTools {
       var session = sessionsBySourceId[entry.sourceId];
       if (session == null) {
         try {
-          session = await VodSourceSession.open(lookup.info).timeout(_searchTimeout);
+          session = await VodSourceSession.open(lookup.info);
         } catch (e) {
           LogUtil.v('AI 打开源 ${lookup.info.name} 失败: $e');
           continue;
@@ -4275,7 +4341,7 @@ class AiTools {
   Future<_TempCandidate?> _validateCandidate(AiWebSearch web, String url, {int maxDeclaredSources = 6}) async {
     if (isCmsApiUrl(url)) {
       final parse = singleCmsSubscription(url);
-      final categories = await CmsCollectionClient(parse.sources.first).categories().timeout(_searchTimeout);
+      final categories = await CmsCollectionClient(parse.sources.first).categories();
       if (categories.isEmpty) return null;
       return _TempCandidate(index: -1, url: url, name: parse.name, kind: 'cmsApi', sources: _cmsSources(parse));
     }

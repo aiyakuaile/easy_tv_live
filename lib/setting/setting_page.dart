@@ -702,6 +702,7 @@ class _SettingPageState extends State<SettingPage> {
             ),
             onTap: () async {
               await CheckVersionUtil.checkVersion(context);
+              if (!mounted) return;
               setState(() {
                 _latestVersionEntity = CheckVersionUtil.latestVersionEntity;
               });
