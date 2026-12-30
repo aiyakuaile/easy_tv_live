@@ -7,7 +7,6 @@ import 'package:sp_util/sp_util.dart';
 
 import '../setting/phone_assist_service.dart';
 import '../util/env_util.dart';
-import '../util/log_util.dart';
 import '../widget/app_toast.dart';
 
 /// 播放同步的形态分工（一处守卫，各页面不靠自觉）：
@@ -48,10 +47,10 @@ abstract final class PlaySyncForm {
 
 /// 手机端与接收端的连接状态。
 class PlaySyncState {
-  /// 心跳确认可达才为 true；存了地址但探不通时为 false（自动重连中）。
+  /// 扫码连接成功且心跳可达才为 true；断开即清，不自动重连。
   final bool connected;
 
-  /// 接收端地址，如 http://192.168.1.8:18828；未连接过为 null。
+  /// 接收端地址，如 http://192.168.1.8:18828；未连接为 null。
   final String? address;
 
   /// 接收端设备名（/ping 返回）。
@@ -66,21 +65,12 @@ class PlaySyncState {
     this.deviceName,
     this.form,
   });
-
-  PlaySyncState copyWith({bool? connected, String? deviceName, String? form}) {
-    return PlaySyncState(
-      connected: connected ?? this.connected,
-      address: address,
-      deviceName: deviceName ?? this.deviceName,
-      form: form ?? this.form,
-    );
-  }
 }
 
 /// 手机端播放同步连接控制器（全局单例，连接不绑任何页面）：
-/// 扫码连接后地址持久化，心跳每 10 秒探活，连续 2 次失败判断开；
-/// 断开后只要地址还在就继续探，接收端回来自动重连；
-/// 手动断开清地址。退出同步页面、切路由都不影响连接。
+/// 只由用户主动扫码连接，不自动连接、不持久化地址；
+/// 心跳每 10 秒探活，连续 2 次失败即彻底断开，重新连接须再扫码；
+/// 手动断开同样彻底清。退出同步页面、切路由都不影响连接。
 class PlaySyncController {
   PlaySyncController._();
   static final PlaySyncController instance = PlaySyncController._();
@@ -102,18 +92,17 @@ class PlaySyncController {
   /// 后续批次播放拦截守卫：互联且手机形态才同步过去。
   bool get shouldSync => connected && PlaySyncForm.isPhone;
 
-  /// 应用启动时调用（仅手机）：恢复上次连接并开始心跳自动重连。
+  /// 应用启动时调用（仅手机）：不恢复上次连接，未连接状态启动；
+  /// 清掉旧版本持久化的地址/设备名/形态残留。
   void init() {
     if (!PlaySyncForm.isPhone) return;
-    final address = SpUtil.getString(_addressKey, defValue: '') ?? '';
-    if (address.isEmpty) return;
-    state.value = PlaySyncState(
-      address: address,
-      deviceName: SpUtil.getString(_deviceNameKey, defValue: ''),
-      form: SpUtil.getString(_formKey, defValue: ''),
-    );
-    _startHeartbeat();
-    unawaited(_probe());
+    unawaited(_clearPersisted());
+  }
+
+  Future<void> _clearPersisted() async {
+    await SpUtil.putString(_addressKey, '');
+    await SpUtil.putString(_deviceNameKey, '');
+    await SpUtil.putString(_formKey, '');
   }
 
   /// 扫码内容是否为播放同步二维码（?tab=sync）。
@@ -131,16 +120,14 @@ class PlaySyncController {
     return 'http://${uri.host}:$port';
   }
 
-  /// 连接接收端：先 /ping 确认是极简TV 服务，再持久化并开始心跳。
+  /// 连接接收端（仅用户主动扫码触发）：先 /ping 确认是极简TV 服务，
+  /// 再开始心跳。地址不持久化，断开后不自动重连。
   Future<bool> connect(String address) async {
     final info = await _ping(address);
     if (info == null) {
       AppToast.error('连接失败，请确认电视/桌面与手机在同一网络');
       return false;
     }
-    await SpUtil.putString(_addressKey, address);
-    await SpUtil.putString(_deviceNameKey, info.deviceName);
-    await SpUtil.putString(_formKey, info.form);
     _failCount = 0;
     state.value = PlaySyncState(
       connected: true,
@@ -160,9 +147,7 @@ class PlaySyncController {
     _heartbeat = null;
     _failCount = 0;
     state.value = const PlaySyncState();
-    await SpUtil.putString(_addressKey, '');
-    await SpUtil.putString(_deviceNameKey, '');
-    await SpUtil.putString(_formKey, '');
+    await _clearPersisted();
     if (address != null && address.isNotEmpty) {
       try {
         await http
@@ -192,19 +177,17 @@ class PlaySyncController {
       if (state.value.address != address) return;
       if (info != null) {
         _failCount = 0;
-        if (!state.value.connected) {
-          state.value = state.value.copyWith(
-            connected: true,
-            deviceName: info.deviceName,
-            form: info.form,
-          );
-          LogUtil.v('播放同步已重连: $address');
-        }
       } else {
         _failCount++;
-        if (_failCount >= 2 && state.value.connected) {
-          state.value = state.value.copyWith(connected: false);
-          AppToast.show(state.value.form == 'desktop' ? '与桌面连接已断开，恢复本机播放' : '与电视连接已断开，恢复本机播放');
+        if (_failCount >= 2) {
+          // 彻底断开：停心跳、清状态，不自动重连，重新连接须再扫码。
+          final form = state.value.form;
+          _heartbeat?.cancel();
+          _heartbeat = null;
+          _failCount = 0;
+          state.value = const PlaySyncState();
+          unawaited(_clearPersisted());
+          AppToast.show(form == 'desktop' ? '与桌面连接已断开，重新扫码连接' : '与电视连接已断开，重新扫码连接');
         }
       }
     } finally {

@@ -56,7 +56,6 @@ class PlaySyncPage extends StatelessWidget {
         valueListenable: PlaySyncController.instance.state,
         builder: (context, state, _) {
           final connected = state.connected;
-          final hasTarget = state.address != null && state.address!.isNotEmpty;
           return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 36),
             child: Center(
@@ -79,13 +78,9 @@ class PlaySyncPage extends StatelessWidget {
                                 : Icons.tv_off_outlined,
                             title: connected
                                 ? '已连接${state.deviceName ?? '电视'}'
-                                : hasTarget
-                                ? '正在重连${state.deviceName ?? '电视'}'
                                 : '未连接电视/桌面',
                             subtitle: connected
                                 ? '手机触发的播放将在电视/桌面播放'
-                                : hasTarget
-                                ? '连接恢复后自动同步播放'
                                 : '扫码连接后，播放同步到电视/桌面',
                             trailing: connected
                                 ? Container(
@@ -98,7 +93,7 @@ class PlaySyncPage extends StatelessWidget {
                                   )
                                 : null,
                           ),
-                          if (hasTarget) ...[
+                          if (connected) ...[
                             const SettingPaneDivider(),
                             SettingPaneRow(
                               icon: Icons.lan_outlined,
@@ -125,7 +120,7 @@ class PlaySyncPage extends StatelessWidget {
                       icon: const Icon(Icons.qr_code_scanner_outlined),
                       label: Text(connected ? '扫码连接其他设备' : '扫码连接'),
                     ),
-                    if (hasTarget) ...[
+                    if (connected) ...[
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
