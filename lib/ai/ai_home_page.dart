@@ -286,6 +286,12 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 打字或点卡开始下一步时清掉。
   bool _completedWhileMinimized = false;
 
+  /// AI 返回 auto_listen=false 且 keep_open=true 后结束会话、
+  /// 保留全屏供用户自己看：此状态下点卡收尾、展开自动开听
+  /// 都不得自动开麦复活会话；用户点麦克风或提交新一句话
+  /// 才清掉重新开始。
+  bool _sessionEndedKeepOpen = false;
+
   /// AI 任务执行中（思考/工具/播报/点卡动作）：界面收起/展开
   /// 都不中断它，只有红色打断按钮/结束对话才取消。
   bool get _taskRunning =>
@@ -498,7 +504,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         _enterTypingMode();
         return;
       }
-      if (_typing) return;
+      if (_typing || _sessionEndedKeepOpen) return;
       _startCall();
     });
   }
@@ -760,6 +766,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   void _startCall() {
     if (!_ready || _phase == _Phase.thinking || _phase == _Phase.speaking || _phase == _Phase.listening) return;
     _completedWhileMinimized = false;
+    _sessionEndedKeepOpen = false;
     // 没配语音识别点语音按钮：改开打字输入，不报错。
     if (!_speechReady) {
       _enterTypingMode();
@@ -865,6 +872,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     final client = _client;
     if (text.isEmpty || client == null) return;
     _completedWhileMinimized = false;
+    _sessionEndedKeepOpen = false;
     // 卡组不自动下屏：提交新一句话（含语音「播第几个」、订阅
     // 「都加上」）旧卡组都留在屏幕上；本轮若产生新卡组由
     // _showCards 替换，没有新组就一直显示，编号指代始终有效。
@@ -913,24 +921,23 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
       );
       if (!mounted || seq != _turnSeq) return;
-      // 模型每轮判断是否继续监听：隐藏标记只做状态裁决，
-      // 不进历史、不朗读、不上字幕。
-      bool? modelWantsListen;
-      var cleanAnswer = answer;
-      if (cleanAnswer.contains('[[continue_listening]]')) modelWantsListen = true;
-      if (cleanAnswer.contains('[[end_session]]')) modelWantsListen = false;
-      cleanAnswer = cleanAnswer.replaceAll('[[continue_listening]]', '').replaceAll('[[end_session]]', '').trim();
+      // AI 每轮回答必须返回监听参数
+      // [[auto_listen:true|false,keep_open:true|false]]：
+      // 参数是是否自动启动监听的唯一裁决依据（见 _afterTurn），
+      // 只做状态裁决，不进历史、不朗读、不上字幕。
+      final listenDecision = _parseListenDecision(answer);
+      final cleanAnswer = _stripListenDecision(answer);
       if (cleanAnswer.isNotEmpty) {
         reply.text = cleanAnswer;
       } else {
-        reply.text = reply.text.replaceAll('[[continue_listening]]', '').replaceAll('[[end_session]]', '').trim();
+        reply.text = _stripListenDecision(reply.text);
       }
       if (_cards.isEmpty && !_cardsExiting && _pendingCards == null && _tools.lastResults.isNotEmpty) {
         _showCards(_tools.lastResults);
       }
       final speakText = reply.text.trim();
       if (speakText.isEmpty) {
-        _afterTurn(seq, replyText: speakText, userText: text, modelWantsListen: modelWantsListen);
+        _afterTurn(seq, replyText: speakText, userText: text, listenDecision: listenDecision);
         return;
       }
       setState(() {
@@ -948,7 +955,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
         onDone: () {
           if (mounted && seq == _turnSeq && _phase == _Phase.speaking) {
-            _afterTurn(seq, replyText: speakText, userText: text, modelWantsListen: modelWantsListen);
+            _afterTurn(seq, replyText: speakText, userText: text, listenDecision: listenDecision);
           }
         },
       );
@@ -985,8 +992,37 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 别管了、任务完成无需回复时直接结束会话退悬浮。
   /// 用户明确表示自己来/别管了/结束：最高优先级，直接结束
   /// 会话，不被工具等待状态或模型判断覆盖。
-  static bool _userWantsEndSession(String text) =>
-      RegExp(r'我自己来|我自己做|我来就行|我自己就行|你先别管|别管了|不用管了|不用你管|不用了|没事了|先这样吧|就这样吧|结束吧|结束对话|不用帮我|我自己操作').hasMatch(text);
+  /// 解析 AI 回答末尾的监听参数。标准形式
+  /// [[auto_listen:false,keep_open:true]]；容忍空格、大小写、
+  /// 省略 keep_open、JSON 写法与旧标记，取最后一个为准。
+  /// 无参数返回 null，走关键词/工具等待/问号兜底。
+  static ({bool autoListen, bool keepOpen})? _parseListenDecision(String text) {
+    final param = RegExp(
+      r'\[\[\s*auto_listen\s*:\s*(true|false)(?:\s*,\s*keep_open\s*:\s*(true|false))?\s*\]\]',
+      caseSensitive: false,
+    ).allMatches(text).lastOrNull;
+    if (param != null) {
+      return (autoListen: param.group(1)!.toLowerCase() == 'true', keepOpen: param.group(2)?.toLowerCase() == 'true');
+    }
+    final json = RegExp(
+      r'\{\s*"auto_listen"\s*:\s*(true|false)(?:\s*,\s*"keep_open"\s*:\s*(true|false))?\s*\}',
+      caseSensitive: false,
+    ).allMatches(text).lastOrNull;
+    if (json != null) {
+      return (autoListen: json.group(1)!.toLowerCase() == 'true', keepOpen: json.group(2)?.toLowerCase() == 'true');
+    }
+    if (text.contains('[[end_session]]')) return (autoListen: false, keepOpen: false);
+    if (text.contains('[[continue_listening]]')) return (autoListen: true, keepOpen: false);
+    return null;
+  }
+
+  /// 剥掉监听参数与旧标记：参数不进字幕/朗读/历史。
+  static String _stripListenDecision(String text) => text
+      .replaceAll(RegExp(r'\[\[\s*auto_listen\s*:\s*(?:true|false)(?:\s*,\s*keep_open\s*:\s*(?:true|false))?\s*\]\]', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\{\s*"auto_listen"\s*:\s*(?:true|false)(?:\s*,\s*"keep_open"\s*:\s*(?:true|false))?\s*\}', caseSensitive: false), '')
+      .replaceAll('[[continue_listening]]', '')
+      .replaceAll('[[end_session]]', '')
+      .trim();
 
   /// 结束会话：不开麦、不等 30 秒倒计时，卡组与结果保留；
   /// 清掉待确认/待续批等待状态。用户说自己来/别管了时
@@ -995,6 +1031,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   /// 结束后点麦克风/打字/点卡可再开始。
   void _finishSessionAndMinimize({bool minimize = true}) {
     _completedWhileMinimized = false;
+    _sessionEndedKeepOpen = !minimize;
     _cancelAutoStart();
     _cancelNoSpeechCountdown();
     _autoListenRound = false;
@@ -1009,7 +1046,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     if (minimize) AiAssistantOverlay.instance.minimize();
   }
 
-  void _afterTurn(int seq, {String replyText = '', String userText = '', bool? modelWantsListen, bool allowAutoMinimize = true}) {
+  void _afterTurn(int seq, {String replyText = '', String userText = '', ({bool autoListen, bool keepOpen})? listenDecision, bool allowAutoMinimize = true}) {
     if (!mounted || seq != _turnSeq) return;
     if (!AiAssistantOverlay.instance.isOpen) {
       // 任务在悬浮期间完成：直接结束会话，不等倒计时续聊；
@@ -1019,17 +1056,19 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     }
     final trimmed = replyText.trim();
     final asksQuestion = trimmed.endsWith('？') || trimmed.endsWith('?');
-    // 自动监听裁决优先级：用户明确结束 > 工具等待状态
-    // （版本确认/分批询问/出卡等选/询问联网）> 模型判断
-    // 标记 > 回复是否在提问。都不等用户时直接结束会话，
-    // 不开麦、不等倒计时；打字模式同理。
-    if (_userWantsEndSession(userText)) {
-      // 用户自己来：结束会话不开麦，但保留全屏内容自己看，
-      // 不退悬浮。
-      _finishSessionAndMinimize(minimize: false);
+    // 自动监听裁决：AI 回答返回的 auto_listen 参数是唯一
+    // 依据——参数为 false 时即使工具挂着分批待续/版本确认/
+    // 出卡等选/询问联网，也停监听结束会话（keep_open=true
+    // 或用户明确自己看时保留全屏不退悬浮）；参数为 true
+    // 才开麦。工具等待状态、回复问号只在参数
+    // 缺失时兜底，不能压过参数。代码不做关键词意图判断：
+    // 停不停由 AI 对本轮话题/用户意图的语义判断返回的参数
+    // 决定，代码只解析执行。
+    if (listenDecision != null && !listenDecision.autoListen) {
+      _finishSessionAndMinimize(minimize: !listenDecision.keepOpen);
       return;
     }
-    final shouldListen = _tools.awaitingUserDecision || (modelWantsListen ?? asksQuestion);
+    final shouldListen = listenDecision?.autoListen ?? (_tools.awaitingUserDecision || asksQuestion);
     if (!shouldListen) {
       _finishSessionAndMinimize();
       return;
@@ -1037,7 +1076,8 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     // 卡组常驻不挡命令类缩回：缩回悬浮只是收起对话，卡组状态
     // 保留，重新展开还在。出卡等选的轮次由 turnIsOneShotCommand
     // 本身排除（needsDialogue），不会误缩回。
-    if (allowAutoMinimize &&
+    if (listenDecision == null &&
+        allowAutoMinimize &&
         !asksQuestion &&
         _tools.turnIsOneShotCommand &&
         !_cardsExiting &&
@@ -1453,7 +1493,17 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         // 结果保留等展开看，不清字幕与执行行。
         _endSessionAfterMinimizedCompletion();
       } else if (mounted) {
-        if (AiAssistantOverlay.instance.isOpen && !_speechReady) {
+        if (_sessionEndedKeepOpen) {
+          // 用户已结束会话自己看：点卡收尾不自动开麦复活，
+          // 卡组保留全屏；点麦克风/提交新一句话再开始。
+          _inCall = false;
+          setState(() {
+            _phase = _Phase.idle;
+            _clearExecLines();
+            _subtitleFromUser = false;
+            _subtitle = _speechReady ? _t('点麦克风继续聊', 'Tap the mic to keep talking') : _t('打字告诉我', 'Type to keep talking');
+          });
+        } else if (AiAssistantOverlay.instance.isOpen && !_speechReady) {
           // 没配语音识别：点卡执行完回打字输入，不自动开听。
           _inCall = false;
           setState(() {

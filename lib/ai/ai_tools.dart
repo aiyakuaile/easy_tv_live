@@ -913,8 +913,16 @@ class AiTools {
   /// 用户明确结束会话：清掉待确认/待续批等待状态，卡组与
   /// 结果池保留，展开后不被旧等待状态带偏自动开麦。
   void clearPendingUserDecision() {
-    _mediaSearchState?.awaitingVersion = false;
-    _mediaSearchState?.awaitingNextBatch = false;
+    _turnNeedsDialogue = false;
+    final search = _mediaSearchState;
+    if (search == null) return;
+    search.awaitingVersion = false;
+    search.awaitingNextBatch = false;
+    // 询问联网阶段一并清掉，不留到下一轮影响监听裁决；
+    // 卡组与结果池保留，用户之后仍可看卡、按批取回。
+    if (search.phase == _MediaSearchPhase.awaitingOnline) {
+      search.phase = _MediaSearchPhase.done;
+    }
   }
 
   int _resultGroupSeq = 0;

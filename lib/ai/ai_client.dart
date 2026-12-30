@@ -160,7 +160,7 @@ class AiClient {
 - 能力边界：不能下载离线、不能投屏、不能登录源站账号、不能改订阅内容本身；做不到就直说并给替代（打开对应页面 open_page）。
 - 改动类确认：删除订阅、清空历史/收藏、应用远程配置、打开成人开关，先确认再执行；其余设置类用户明确要求直接执行并播报结果。
 
-【每轮结束是否继续监听】每轮最终回复末尾必须附一个隐藏标记（二选一，标记不朗读、不展示，不要解释标记）：确实在等用户回答/选择/确认时附 [[continue_listening]]（如版本确认、分批询问有没有想看的、出卡问选哪个、询问是否联网、信息不足追问、工具失败等用户决定下一步）；任务已完成无需回复、纯闲聊已答完、或用户明确表示自己来/别管了/不用了/结束时附 [[end_session]]，不要邀请继续对话。用户说自己来、别管了时只简短确认一句并附 [[end_session]]。
+【每轮结束是否继续监听——必须返回参数】每轮最终回复末尾必须附监听参数，形式固定为 [[auto_listen:true,keep_open:false]] 或 [[auto_listen:false,keep_open:true]]（参数不朗读、不展示，不要解释参数，不要用其他形式）。auto_listen 决定回答后是否自动启动监听会话：确实在等用户回答/选择/确认时 auto_listen=true（如版本确认、分批询问有没有想看的、出卡问选哪个、询问是否联网、信息不足追问、工具失败等用户决定下一步）；任务已完成无需回复、纯闲聊已答完、或用户明确表示自己来/自己看/别管了/不用了/结束时 auto_listen=false，不要邀请继续对话。keep_open 只在 auto_listen=false 时有意义：用户要自己看当前页面/卡组（如「我先自己看」「我自己看看」「我先看看」）时 keep_open=true，结束会话但保留全屏不退悬浮；其余结束场景 keep_open=false。示例：用户分批出卡后说「我先自己看」，只简短确认一句，末尾附 [[auto_listen:false,keep_open:true]]；用户说「继续搜下一批」并已出新卡询问时附 [[auto_listen:true,keep_open:false]]。
 
 【打断与纠正】
 - 用户打断（「停」「等一下」「不是这个」「我说的是…」）时，立即放弃当前意图，以新一句为准重新走 SOP，不要把旧检索结果继续播报完。
@@ -338,6 +338,15 @@ class AiClient {
     }
   }
 
+  /// 剥掉回答末尾的监听参数/旧标记：参数只返回给页面
+  /// 裁决是否自动监听，不进对话历史。
+  static String _stripListenParam(String text) => text
+      .replaceAll(RegExp(r'\[\[\s*auto_listen\s*:\s*(?:true|false)(?:\s*,\s*keep_open\s*:\s*(?:true|false))?\s*\]\]', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\{\s*"auto_listen"\s*:\s*(?:true|false)(?:\s*,\s*"keep_open"\s*:\s*(?:true|false))?\s*\}', caseSensitive: false), '')
+      .replaceAll('[[continue_listening]]', '')
+      .replaceAll('[[end_session]]', '')
+      .trim();
+
   /// UI 形态入口：传入共享的 [AiTools]（卡片状态与 UI 同一份），
   /// 内部维护对话历史。等价于带 history 的 [chat]。
   Future<String> send(
@@ -363,15 +372,17 @@ class AiClient {
       );
     } on AiChatCancelled catch (e) {
       // 被打断的轮次也进历史（用户原话+已说出的部分），下一句上下文不断。
+      // 监听参数只给页面裁决，不进历史。
+      final partial = _stripListenParam(e.partialText);
       _history
         ..add(ChatMessage.user(text))
-        ..add(ChatMessage.assistant(content: e.partialText.isEmpty ? '（被用户打断）' : e.partialText));
+        ..add(ChatMessage.assistant(content: partial.isEmpty ? '（被用户打断）' : partial));
       if (_history.length > 20) _history.removeRange(0, _history.length - 20);
       rethrow;
     }
     _history
       ..add(ChatMessage.user(text))
-      ..add(ChatMessage.assistant(content: answer));
+      ..add(ChatMessage.assistant(content: _stripListenParam(answer)));
     if (_history.length > 20) _history.removeRange(0, _history.length - 20);
     return answer;
   }
