@@ -2,15 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../generated/l10n.dart';
 import '../util/app_theme.dart';
+import '../sync/play_sync.dart';
 import 'phone_assist_service.dart';
 
-/// TV 全局「协助已连接」固定标识：连接期间一直显示，不受路由影响。
+/// 接收端（TV/桌面互联）全局「协助已连接」固定标识：连接期间一直显示，
+/// 不受路由影响。手机是连接控制端，不显示此标识（有自己的悬浮按钮）。
 class PhoneAssistOverlay extends StatelessWidget {
   final Widget child;
   const PhoneAssistOverlay({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
+    if (PlaySyncForm.isPhone) return child;
     PhoneAssistService.instance.attachContext(context);
     return Stack(
       children: [

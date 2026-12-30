@@ -29,6 +29,9 @@ import '../generated/l10n.dart';
 import '../widget/app_toast.dart';
 import '../widget/adaptive_sub_page.dart';
 import '../provider/theme_provider.dart';
+import '../sync/play_sync.dart';
+import '../sync/play_sync_page.dart';
+import '../sync/play_sync_receiver_page.dart';
 
 /// 通用设置页（全端唯一设置页）：按功能分组，一份分组定义三端共用。
 ///
@@ -383,13 +386,21 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  /// 扫一扫（仅手机，设置页右上角入口）：扫码结果为局域网推送地址时
-  /// 外部打开，其余作为订阅地址进入订阅管理页。
+  /// 扫一扫（仅手机，设置页右上角入口）：播放同步码（?tab=sync）走连接
+  /// 流程进同步页；旧协助码走原订阅管理页流程不变。
   Future<void> _openScan(BuildContext context) async {
     final navigator = Navigator.of(context);
     final res = await navigator.pushNamed(RouterKeys.settingQrScan);
     if (!context.mounted || res == null || res == '') return;
-    final uri = Uri.parse(res.toString());
+    final content = res.toString();
+    if (PlaySyncController.isSyncQr(content)) {
+      final address = PlaySyncController.addressFromQr(content);
+      if (address != null && await PlaySyncController.instance.connect(address) && context.mounted) {
+        await PlaySyncPage.open(context);
+      }
+      return;
+    }
+    final uri = Uri.parse(content);
     await navigator.push(
       MaterialPageRoute(
         settings: const RouteSettings(name: RouterKeys.setting),
@@ -596,6 +607,32 @@ class _SettingPageState extends State<SettingPage> {
               title: S.current.setPhoneAssist,
               onTap: () {
                 Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdaptiveSubPage(child: const PhoneAssistPage())));
+              },
+            ),
+          // 播放同步仅手机：连接电视/桌面，状态在行尾实时显示。
+          if (PlaySyncForm.isPhone)
+            _SettingRow(
+              icon: Icons.connected_tv_outlined,
+              title: '播放同步',
+              subtitle: '连接电视/桌面，播放同步过去',
+              trailing: ValueListenableBuilder<PlaySyncState>(
+                valueListenable: PlaySyncController.instance.state,
+                builder: (context, state, _) => _ValueTrailing(
+                  label: state.connected ? '已连接' : '未连接',
+                ),
+              ),
+              onTap: () => PlaySyncPage.open(context),
+            ),
+          // 桌面互联单列入口：双栏时在左栏内嵌（见 _SidePage.playSync）。
+          if (!twoPane && PlaySyncForm.isDesktop)
+            _SettingRow(
+              icon: Icons.hub_outlined,
+              title: '互联',
+              subtitle: '开启后手机可扫码连接，播放同步到本机',
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => AdaptiveSubPage(child: const PlaySyncReceiverPage())),
+                );
               },
             ),
           _SettingRow(
@@ -908,6 +945,7 @@ class _SettingPageState extends State<SettingPage> {
       _SidePage.subscription => SubScribePage(isTV: EnvUtil.isTV(), embedded: true),
       _SidePage.remote => const SettingRemote(embedded: true),
       _SidePage.phoneAssist => const PhoneAssistPage(embedded: true),
+      _SidePage.playSync => const PlaySyncReceiverPage(embedded: true),
     };
   }
 
@@ -1009,6 +1047,20 @@ class _SettingPageState extends State<SettingPage> {
                     onFocus: focusable ? () => _previewSide(_SidePage.phoneAssist) : null,
                     focusNode: _navFocusNode('side-phoneAssist'),
                     onSelect: () => _selectSidePage(_SidePage.phoneAssist),
+                  ),
+                ],
+                // 播放同步接收端：TV 出二维码，桌面互联开关+二维码。
+                // 手机双栏（横屏）不出现，手机入口在播放与网络组行。
+                if (PlaySyncForm.isReceiver) ...[
+                  const SizedBox(height: 6),
+                  _SideNavItem(
+                    icon: Icons.connected_tv_outlined,
+                    title: PlaySyncForm.isDesktop ? '互联' : '播放同步',
+                    compact: compact,
+                    selected: _previewGroupIndex == null && (_previewSidePage ?? _sidePage) == _SidePage.playSync,
+                    onFocus: focusable ? () => _previewSide(_SidePage.playSync) : null,
+                    focusNode: _navFocusNode('side-playSync'),
+                    onSelect: () => _selectSidePage(_SidePage.playSync),
                   ),
                 ],
                 const SizedBox(height: 6),
@@ -1519,7 +1571,7 @@ class _SettingPageState extends State<SettingPage> {
 }
 
 /// 双栏右栏可内嵌的左栏入口页。
-enum _SidePage { donate, subscription, remote, phoneAssist }
+enum _SidePage { donate, subscription, remote, phoneAssist, playSync }
 
 /// 一个分组的定义（纯数据）：竖屏渲染成卡片，双栏左栏导航 + 右栏内容共用。
 class _SettingGroupDef {

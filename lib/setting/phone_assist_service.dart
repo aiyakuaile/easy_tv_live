@@ -10,6 +10,8 @@ import '../generated/l10n.dart';
 import '../plugin/plugin_host.dart';
 import '../plugin/plugin_store.dart';
 import '../provider/theme_provider.dart';
+import '../sync/play_sync.dart';
+import '../util/app_version.dart';
 import '../util/device_sync_util.dart';
 import '../util/log_util.dart';
 import '../util/m3u_util.dart';
@@ -32,6 +34,7 @@ import '../widget/app_toast.dart';
 /// - GET /subscriptions 订阅列表（除默认源外直播+影视）；
 ///   POST /edit-subscription {oldLink,newLink,type} 编辑；POST /delete-subscription {link,type} 删除
 /// - POST /sync、/ip、/exit 手机端互联同步
+/// - GET /ping 播放同步心跳（设备名/形态/版本）
 
 /// 手机协助网页 Tab：二维码带 ?tab=name，扫码打开自动定位。
 enum PhoneAssistTab {
@@ -71,6 +74,13 @@ class PhoneAssistService {
   final List<ValueChanged<String>> _fillHandlers = [];
 
   String? get address => _address;
+
+  /// 服务是否已在运行（启动时开启成功）。
+  bool get isRunning => _server != null;
+
+  /// 是否已请求启动（TV 启动常开 / 桌面互联开且已重启）；
+  /// 桌面刚拨开关未重启时为 false，页面不临时起服务。
+  bool get startRequested => _starting != null;
 
   /// 绑定一个可用于同步/远程配置的 context（页面打开时调用）。
   void attachContext(BuildContext context) => _context = context;
@@ -130,6 +140,17 @@ class PhoneAssistService {
         ..headers.set(HttpHeaders.cacheControlHeader, 'public, max-age=86400')
         ..add(data.buffer.asUint8List())
         ..close();
+      return;
+    }
+    if (request.method == 'GET' && request.uri.path == '/ping') {
+      // 播放同步心跳：手机探活并拿设备名/形态展示。
+      connectedIp.value = request.connectionInfo?.remoteAddress.address;
+      _respondJson(request, HttpStatus.ok, {
+        'ok': true,
+        'deviceName': Platform.localHostname,
+        'form': PlaySyncForm.formName,
+        'version': AppVersion.version,
+      });
       return;
     }
     if (request.method == 'GET' && request.uri.path == '/subscriptions') {

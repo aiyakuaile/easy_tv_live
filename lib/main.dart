@@ -33,6 +33,8 @@ import 'generated/l10n.dart';
 import 'home_page.dart';
 import 'provider/download_provider.dart';
 import 'router_keys.dart';
+import 'sync/play_sync.dart';
+import 'sync/play_sync_floating.dart';
 import 'widget/adaptive_sub_page.dart';
 import 'widget/app_toast.dart';
 import 'setting/setting_page.dart';
@@ -67,7 +69,10 @@ Future<void> main() async {
   unawaited(WakelockPlus.enable());
   // 双内核：桌面 fvp，安卓/iOS 默认原生，播放时按源协议动态切换（见 PlayerKernelUtil）
   PlayerKernelUtil.registerInitial();
-  if (EnvUtil.isTV()) unawaited(PhoneAssistService.instance.start());
+  // 播放同步接收端服务：TV 启动常开；桌面互联开关开（重启生效）才开；
+  // 手机永不启动服务，只做连接控制端并恢复上次连接心跳。
+  if (PlaySyncForm.shouldStartService) unawaited(PhoneAssistService.instance.start());
+  PlaySyncController.instance.init();
   // V仔全屏对话的系统返回前置拦截：runApp 前注册，排在
   // WidgetsApp 的 Navigator 返回处理之前，先收悬浮窗再走路由。
   AiAssistantOverlay.instance.installBackInterceptor();
@@ -229,7 +234,11 @@ class MyApp extends StatelessWidget {
                       )
                     : DpadTheme(
                         data: dpadTheme,
-                        child: AiFloatingOverlay(child: content),
+                        // 播放同步已连接悬浮按钮在最顶层（仅手机已连接时显示），
+                        // 其下是接收端已连接标识（桌面互联时）与 V仔悬浮层。
+                        child: PlaySyncFloatingOverlay(
+                          child: PhoneAssistOverlay(child: AiFloatingOverlay(child: content)),
+                        ),
                       ),
               ),
             );
