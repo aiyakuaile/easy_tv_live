@@ -62,7 +62,7 @@ class AiConfig {
 
   /// 语音识别引擎：tinyasr 本地离线 / whisper 本地离线 /
   /// bailian 阿里百炼云端流式。展示顺序 TinyASR 在 Whisper 前，
-  /// 默认仍 whisper（不改已选用户的选择）。
+  /// 默认 tinyasr；已保存的选择优先，不覆盖。
   final String speechEngine;
 
   /// 本地 Whisper 模型：base / small（下载后可用）。
@@ -114,7 +114,7 @@ class AiConfig {
     this.bailianApiKey = '',
     this.bailianWorkspaceId = '',
     this.bailianModel = defaultSpeechModel,
-    this.speechEngine = 'whisper',
+    this.speechEngine = 'tinyasr',
     this.whisperModel = 'base',
     this.tinyasrLanguage = '',
     this.webSearchEnabled = true,
@@ -262,11 +262,11 @@ class AiConfig {
     _ => '阿里百炼',
   };
 
-  /// 引擎值归一：只认 tinyasr / bailian，其余一律 whisper（默认）。
+  /// 引擎值归一：只认 whisper / bailian，其余一律 tinyasr（默认）。
   static String normalizeSpeechEngine(String? id) => switch (id) {
-    'tinyasr' => 'tinyasr',
+    'whisper' => 'whisper',
     'bailian' => 'bailian',
-    _ => 'whisper',
+    _ => 'tinyasr',
   };
 
   AiConfig copyWith({
@@ -358,7 +358,7 @@ class AiConfig {
       bailianApiKey: SpUtil.getString(_bailianApiKeyKey, defValue: '') ?? '',
       bailianWorkspaceId: SpUtil.getString(_bailianWorkspaceIdKey, defValue: '') ?? '',
       bailianModel: normalizeSpeechModel(SpUtil.getString(_bailianModelKey, defValue: defaultSpeechModel)),
-      speechEngine: normalizeSpeechEngine(SpUtil.getString(_speechEngineKey, defValue: 'whisper')),
+      speechEngine: normalizeSpeechEngine(SpUtil.getString(_speechEngineKey, defValue: 'tinyasr')),
       whisperModel: SpUtil.getString(_whisperModelKey, defValue: 'base') == 'small' ? 'small' : 'base',
       tinyasrLanguage: AiTinyAsr.normalizeLanguage(SpUtil.getString(_tinyasrLanguageKey, defValue: '')),
       webSearchEnabled: SpUtil.getBool(_webSearchKey, defValue: true) ?? true,
