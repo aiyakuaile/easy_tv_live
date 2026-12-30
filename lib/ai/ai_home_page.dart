@@ -913,13 +913,24 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
       );
       if (!mounted || seq != _turnSeq) return;
-      if (answer.trim().isNotEmpty) reply.text = answer;
+      // 模型每轮判断是否继续监听：隐藏标记只做状态裁决，
+      // 不进历史、不朗读、不上字幕。
+      bool? modelWantsListen;
+      var cleanAnswer = answer;
+      if (cleanAnswer.contains('[[continue_listening]]')) modelWantsListen = true;
+      if (cleanAnswer.contains('[[end_session]]')) modelWantsListen = false;
+      cleanAnswer = cleanAnswer.replaceAll('[[continue_listening]]', '').replaceAll('[[end_session]]', '').trim();
+      if (cleanAnswer.isNotEmpty) {
+        reply.text = cleanAnswer;
+      } else {
+        reply.text = reply.text.replaceAll('[[continue_listening]]', '').replaceAll('[[end_session]]', '').trim();
+      }
       if (_cards.isEmpty && !_cardsExiting && _pendingCards == null && _tools.lastResults.isNotEmpty) {
         _showCards(_tools.lastResults);
       }
       final speakText = reply.text.trim();
       if (speakText.isEmpty) {
-        _afterTurn(seq, replyText: speakText);
+        _afterTurn(seq, replyText: speakText, userText: text, modelWantsListen: modelWantsListen);
         return;
       }
       setState(() {
@@ -937,7 +948,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
         onDone: () {
           if (mounted && seq == _turnSeq && _phase == _Phase.speaking) {
-            _afterTurn(seq, replyText: speakText);
+            _afterTurn(seq, replyText: speakText, userText: text, modelWantsListen: modelWantsListen);
           }
         },
       );
@@ -962,18 +973,43 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
         },
         onDone: () {
           if (mounted && seq == _turnSeq && _phase == _Phase.speaking) {
-            _afterTurn(seq, allowAutoMinimize: false);
+            _afterTurn(seq, allowAutoMinimize: false, userText: text);
           }
         },
       );
     }
   }
 
-  /// 一轮结束：命令类指令（播放控制/打开页面/改设置等）执行完
-  /// 播报确认后自动缩回悬浮按钮；找片选卡等长任务、纯聊天、
-  /// 工具失败、回复在提问等确认的，保留对话并自动触发聆听，
-  /// 30 秒没回答停止对话回悬浮。打字输入打开时不抢麦。
-  void _afterTurn(int seq, {String replyText = '', bool allowAutoMinimize = true}) {
+  /// 一轮结束先裁决是否需要自动监听：只有确实等用户回答/
+  /// 选择/确认时才开麦（或留打字输入）；用户明确自己来/
+  /// 别管了、任务完成无需回复时直接结束会话退悬浮。
+  /// 用户明确表示自己来/别管了/结束：最高优先级，直接结束
+  /// 会话，不被工具等待状态或模型判断覆盖。
+  static bool _userWantsEndSession(String text) =>
+      RegExp(r'我自己来|我自己做|我来就行|我自己就行|你先别管|别管了|不用管了|不用你管|不用了|没事了|先这样吧|就这样吧|结束吧|结束对话|不用帮我|我自己操作').hasMatch(text);
+
+  /// 结束会话：不开麦、不等 30 秒倒计时，卡组与结果保留；
+  /// 清掉待确认/待续批等待状态。用户说自己来/别管了时
+  /// [minimize] 为 false——保留当前全屏页面供用户自己看，
+  /// 不退悬浮；任务完成无需回复等既有场景才退悬浮。
+  /// 结束后点麦克风/打字/点卡可再开始。
+  void _finishSessionAndMinimize({bool minimize = true}) {
+    _completedWhileMinimized = false;
+    _cancelAutoStart();
+    _cancelNoSpeechCountdown();
+    _autoListenRound = false;
+    _tools.clearPendingUserDecision();
+    unawaited(_cancelListenSession());
+    setState(() {
+      _inCall = false;
+      _typing = false;
+      _phase = _Phase.idle;
+      _clearExecLines();
+    });
+    if (minimize) AiAssistantOverlay.instance.minimize();
+  }
+
+  void _afterTurn(int seq, {String replyText = '', String userText = '', bool? modelWantsListen, bool allowAutoMinimize = true}) {
     if (!mounted || seq != _turnSeq) return;
     if (!AiAssistantOverlay.instance.isOpen) {
       // 任务在悬浮期间完成：直接结束会话，不等倒计时续聊；
@@ -983,6 +1019,21 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
     }
     final trimmed = replyText.trim();
     final asksQuestion = trimmed.endsWith('？') || trimmed.endsWith('?');
+    // 自动监听裁决优先级：用户明确结束 > 工具等待状态
+    // （版本确认/分批询问/出卡等选/询问联网）> 模型判断
+    // 标记 > 回复是否在提问。都不等用户时直接结束会话，
+    // 不开麦、不等倒计时；打字模式同理。
+    if (_userWantsEndSession(userText)) {
+      // 用户自己来：结束会话不开麦，但保留全屏内容自己看，
+      // 不退悬浮。
+      _finishSessionAndMinimize(minimize: false);
+      return;
+    }
+    final shouldListen = _tools.awaitingUserDecision || (modelWantsListen ?? asksQuestion);
+    if (!shouldListen) {
+      _finishSessionAndMinimize();
+      return;
+    }
     // 卡组常驻不挡命令类缩回：缩回悬浮只是收起对话，卡组状态
     // 保留，重新展开还在。出卡等选的轮次由 turnIsOneShotCommand
     // 本身排除（needsDialogue），不会误缩回。
@@ -1799,6 +1850,11 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
                                   ? _t(
                                       '近期热门 ${_cards.length} 部，点一部我去找播放源，或说「第几个」',
                                       '${_cards.length} trending picks — tap one and I will find a source',
+                                    )
+                                  : _cards.first.searchRound > 0
+                                  ? _t(
+                                      '第${_cards.first.searchRound}轮找到 ${_cards.length} 个，点一个播放，或说「播第几个」，没有就说继续',
+                                      'Round ${_cards.first.searchRound}: ${_cards.length} results — tap one, or say continue',
                                     )
                                   : _t('找到 ${_cards.length} 个，点一个播放，或说「播第几个」', '${_cards.length} results — tap one, or say which'),
                               textAlign: TextAlign.center,
