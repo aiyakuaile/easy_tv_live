@@ -14,6 +14,7 @@ import 'ai_bailian_asr.dart';
 import 'ai_config.dart';
 import 'ai_edge_tts.dart';
 import 'ai_voice.dart';
+import 'ai_tinyasr_asr.dart';
 import 'ai_whisper_asr.dart';
 
 /// 模型配置页（非 TV）：选服务商模板回填接口地址/模型，
@@ -50,6 +51,9 @@ class _AiSettingPageState extends State<AiSettingPage> {
   late String _whisperModel;
   bool _whisperInstalled = false;
   double? _whisperProgress;
+  late String _tinyasrLanguage;
+  bool _tinyasrInstalled = false;
+  double? _tinyasrProgress;
   bool _obscureSpeechKey = true;
   bool _testingSpeech = false;
   String? _speechTestMessage;
@@ -118,7 +122,9 @@ class _AiSettingPageState extends State<AiSettingPage> {
     _bailianModel = config.bailianModel;
     _speechEngine = config.speechEngine;
     _whisperModel = config.whisperModel;
+    _tinyasrLanguage = AiTinyAsr.normalizeLanguage(config.tinyasrLanguage);
     unawaited(_refreshWhisperState());
+    unawaited(_refreshTinyAsrState());
     _scheduleFetchModels(immediate: true);
     unawaited(
       AiVoice.listVoices().then((voices) {
@@ -155,6 +161,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
     bailianModel: _bailianModel,
     speechEngine: _speechEngine,
     whisperModel: _whisperModel,
+    tinyasrLanguage: _tinyasrLanguage,
     webSearchEnabled: _webSearchEnabled,
     floatingEnabled: AiConfig.loadSync().floatingEnabled,
     wakeEnabled: AiConfig.loadSync().wakeEnabled,
@@ -524,9 +531,11 @@ class _AiSettingPageState extends State<AiSettingPage> {
         SettingPaneRow(
           icon: Icons.mic_outlined,
           title: _t('语音识别（可选）', 'Speech Recognition (optional)'),
-          subtitle: _speechEngine == 'whisper'
-              ? _t('本地 Whisper 离线识别，免 Key 免额度；不配置就打字输入', 'Local Whisper offline, no key or quota; type instead if not set up')
-              : _t('阿里百炼实时流式识别；不配置就打字输入', 'Alibaba Bailian realtime streaming; type instead if not set up'),
+          subtitle: switch (_speechEngine) {
+            'tinyasr' => _t('本地 TinyASR 离线识别，免 Key 免额度；不配置就打字输入', 'Local TinyASR offline, no key or quota; type instead if not set up'),
+            'whisper' => _t('本地 Whisper 离线识别，免 Key 免额度；不配置就打字输入', 'Local Whisper offline, no key or quota; type instead if not set up'),
+            _ => _t('阿里百炼实时流式识别；不配置就打字输入', 'Alibaba Bailian realtime streaming; type instead if not set up'),
+          },
         ),
         const SettingPaneDivider(),
         Padding(
@@ -534,10 +543,16 @@ class _AiSettingPageState extends State<AiSettingPage> {
           child: Wrap(
             spacing: 10,
             runSpacing: 10,
-            children: [_speechChip('whisper', _t('本地 Whisper', 'Local Whisper')), _speechChip('bailian', _t('阿里百炼', 'Bailian'))],
+            children: [
+              _speechChip('tinyasr', _t('本地 TinyASR', 'Local TinyASR')),
+              _speechChip('whisper', _t('本地 Whisper', 'Local Whisper')),
+              _speechChip('bailian', _t('阿里百炼', 'Bailian')),
+            ],
           ),
         ),
-        if (_speechEngine == 'whisper')
+        if (_speechEngine == 'tinyasr')
+          _tinyAsrPanel()
+        else if (_speechEngine == 'whisper')
           _whisperPanel()
         else ...[
           _speechModelDropdown(),
@@ -649,6 +664,139 @@ class _AiSettingPageState extends State<AiSettingPage> {
     } finally {
       if (mounted) setState(() => _whisperProgress = null);
     }
+  }
+
+  Future<void> _refreshTinyAsrState() async {
+    final installed = await AiTinyAsr.isInstalled(_tinyasrLanguage);
+    if (mounted) setState(() => _tinyasrInstalled = installed);
+  }
+
+  Future<void> _downloadTinyAsr() async {
+    if (_tinyasrProgress != null) return;
+    setState(() {
+      _tinyasrProgress = 0;
+      _speechTestMessage = null;
+    });
+    try {
+      await AiTinyAsr.download(
+        _tinyasrLanguage,
+        onProgress: (progress) {
+          if (mounted) setState(() => _tinyasrProgress = progress);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _tinyasrInstalled = true;
+        _speechTestOk = true;
+        _speechTestMessage = _t('模型下载完成，保存后即可用', 'Model downloaded — save to use it');
+      });
+    } on AiTinyAsrException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _speechTestOk = false;
+        _speechTestMessage = e.message;
+      });
+    } finally {
+      if (mounted) setState(() => _tinyasrProgress = null);
+    }
+  }
+
+  /// 本地 TinyASR：语言包下拉（默认跟设备语言）+ 下载状态。
+  Widget _tinyAsrPanel() {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _t('识别语言', 'Recognition Language'),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54, letterSpacing: 0.6),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            key: ValueKey('tinyasr-language-$_tinyasrLanguage'),
+            initialValue: _tinyasrLanguage,
+            isExpanded: true,
+            dropdownColor: const Color(0xFF1C2029),
+            menuMaxHeight: _dropdownMenuMaxHeight,
+            iconEnabledColor: Colors.white54,
+            style: const TextStyle(fontSize: 15, color: Colors.white),
+            decoration: InputDecoration(
+              prefixIcon: Icon(Icons.language_outlined, size: 20, color: AppTheme.accent),
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.04),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+              border: border,
+              enabledBorder: border,
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(13),
+                borderSide: BorderSide(color: AppTheme.accent, width: 1.6),
+              ),
+            ),
+            items: [
+              for (final language in AiTinyAsr.languages)
+                DropdownMenuItem(
+                  value: language.code,
+                  child: Text(
+                    '${language.nativeName} · ${language.name} · ${AiTinyAsr.sizeLabel(language.code)}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: _tinyasrProgress != null
+                ? null
+                : (code) {
+                    if (code == null) return;
+                    setState(() {
+                      _tinyasrLanguage = code;
+                      _tinyasrInstalled = AiTinyAsr.installedFlag(code);
+                      _speechTestMessage = null;
+                    });
+                    unawaited(_refreshTinyAsrState());
+                  },
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: (_tinyasrInstalled || _tinyasrProgress != null) ? null : () => unawaited(_downloadTinyAsr()),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                  minimumSize: const Size(0, 50),
+                  side: BorderSide(color: AppTheme.accent.withValues(alpha: 0.45)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                ),
+                icon: _tinyasrProgress != null
+                    ? const AppLoadingIndicator(size: 18, strokeWidth: 2.2, color: Colors.white)
+                    : Icon(_tinyasrInstalled ? Icons.check_circle_outline : Icons.download_outlined, size: 20),
+                label: Text(
+                  _tinyasrInstalled
+                      ? _t('模型已下载', 'Model downloaded')
+                      : _tinyasrProgress != null
+                      ? _t('下载中 ${(_tinyasrProgress! * 100).round()}%', 'Downloading ${(_tinyasrProgress! * 100).round()}%')
+                      : _t('下载模型 ${AiTinyAsr.sizeLabel(_tinyasrLanguage)}', 'Download model ${AiTinyAsr.sizeLabel(_tinyasrLanguage)}'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _t('离线可用，模型按语言下载', 'Works offline; model downloads per language'),
+                  style: const TextStyle(fontSize: 13.5, height: 1.45, color: Colors.white54),
+                ),
+              ),
+            ],
+          ),
+          if (_tinyasrProgress != null) ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(value: _tinyasrProgress, color: AppTheme.accent, backgroundColor: Colors.white12),
+          ],
+        ],
+      ),
+    );
   }
 
   /// 本地 Whisper：模型下拉 + 下载状态。base 快但中文弱，
@@ -812,8 +960,8 @@ class _AiSettingPageState extends State<AiSettingPage> {
     final config = _formConfig;
     if (!config.speechReady) {
       AppToast.show(
-        config.useWhisper
-            ? _t('先下载本地 Whisper 模型', 'Download the Whisper model first')
+        config.useLocalSpeech
+            ? _t('先下载${config.speechProviderName}模型', 'Download the ${config.speechProviderName} model first')
             : _t('先填阿里百炼 API Key', 'Fill in the Bailian API key first'),
       );
       return;
@@ -823,7 +971,9 @@ class _AiSettingPageState extends State<AiSettingPage> {
       _speechTestMessage = null;
     });
     try {
-      if (config.useWhisper) {
+      if (config.useTinyAsr) {
+        await AiTinyAsr.instance.ensureLoaded(config.tinyasrLanguage);
+      } else if (config.useWhisper) {
         await AiWhisperAsr.instance.ensureLoaded(config.whisperModel, AiVoice.systemLanguageCode == 'zh' ? 'zh' : 'en');
       } else {
         await AiBailianAsr(config).testConnection();
@@ -840,6 +990,12 @@ class _AiSettingPageState extends State<AiSettingPage> {
         _speechTestMessage = e.message;
       });
     } on AiWhisperException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _speechTestOk = false;
+        _speechTestMessage = e.message;
+      });
+    } on AiTinyAsrException catch (e) {
       if (!mounted) return;
       setState(() {
         _speechTestOk = false;

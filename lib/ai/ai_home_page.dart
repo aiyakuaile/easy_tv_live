@@ -1457,7 +1457,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
               ),
       ),
       AiVoiceFailure.cloudFailed => (
-        title: (_config?.useWhisper ?? false)
+        title: (_config?.useLocalSpeech ?? false)
             ? _t('本地语音识别失败', 'Local speech recognition failed')
             : _t('云端语音识别失败', 'Cloud speech recognition failed'),
         body: _voice.lastErrorDetail.isEmpty
@@ -1548,7 +1548,7 @@ class _AiHomePageState extends State<AiHomePage> with TickerProviderStateMixin {
   Widget _buildPhasePill(_AiLayout layout) {
     final (label, color) = switch (_phase) {
       _Phase.listening => (
-        '${_t('聆听中', 'Listening')} · ${(_config?.useWhisper ?? false) ? _t('本地识别', 'Local') : _t('云端识别', 'Cloud')}${_noSpeechCounting ? ' · ${_noSpeechRemaining}s' : ''}',
+        '${_t('聆听中', 'Listening')} · ${(_config?.useLocalSpeech ?? false) ? _t('本地识别', 'Local') : _t('云端识别', 'Cloud')}${_noSpeechCounting ? ' · ${_noSpeechRemaining}s' : ''}',
         const Color(0xFF3DDC84),
       ),
       _Phase.thinking => (_t('思考中', 'Thinking'), AppTheme.bright),

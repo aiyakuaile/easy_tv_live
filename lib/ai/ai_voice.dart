@@ -13,6 +13,7 @@ import 'ai_bailian_asr.dart';
 import 'ai_edge_tts.dart';
 import 'ai_config.dart';
 import 'ai_audio_hub.dart';
+import 'ai_tinyasr_asr.dart';
 import 'ai_vad_gate.dart';
 import 'ai_whisper_asr.dart';
 
@@ -214,10 +215,13 @@ class AiVoice {
   bool _transcribing = false;
   AiBailianAsrSession? _asr;
 
-  /// 本地 Whisper 档：整段样本攒齐，静默后离线转写；
-  /// 说话中每约 4 秒分段转写一次作 partial 滚动修正。
-  bool _useWhisper = false;
+  /// 本地档（TinyASR / Whisper）：整段样本攒齐，静默后离线
+  /// 转写；说话中每约 4 秒分段转写一次作 partial 滚动修正。
+  bool _useLocal = false;
+  bool _useTinyAsr = false;
   String _whisperModel = 'base';
+  String _tinyasrLanguage = '';
+  List<String> _contextPhrases = const [];
   final List<Float32List> _localChunks = [];
   DateTime? _lastPartialAt;
   bool _partialInFlight = false;
@@ -266,8 +270,8 @@ class AiVoice {
     /// 没开口多久判定本轮结束；开口后的断句由 VAD 静默判定。
     Duration pauseFor = const Duration(seconds: 32),
 
-    /// 当前上下文短语（卡片片名/频道/正在播放等），保留入参
-    /// 兼容页面调用；百炼热词需预建词表，暂不逐轮下发。
+    /// 当前上下文短语（卡片片名/频道/正在播放等）：TinyASR
+    /// 经上下文偏置下发；百炼热词需预建词表，暂不逐轮下发。
     List<String> contextPhrases = const [],
   }) async {
     final gen = ++_sessionGen;
@@ -298,6 +302,7 @@ class AiVoice {
     _localChunks.clear();
     _lastPartialAt = null;
     _partialInFlight = false;
+    _contextPhrases = contextPhrases;
     _sessionStartedAt = DateTime.now();
     vadGate.markSessionStart();
     await stopSpeak();
@@ -305,15 +310,23 @@ class AiVoice {
 
     final config = AiConfig.loadSync();
     if (!config.speechReady) {
-      _fail(AiVoiceFailure.speechConfigMissing, config.useWhisper ? '本地 Whisper 模型还没下载，先到模型配置里下载' : '${config.speechProviderName}语音识别还没配置');
+      _fail(
+        AiVoiceFailure.speechConfigMissing,
+        config.useLocalSpeech ? '${config.speechProviderName}模型还没下载，先到模型配置里下载' : '${config.speechProviderName}语音识别还没配置',
+      );
       return false;
     }
-    _useWhisper = config.useWhisper;
+    _useLocal = config.useLocalSpeech;
+    _useTinyAsr = config.useTinyAsr;
     _whisperModel = config.whisperModel;
-    if (_useWhisper) {
+    _tinyasrLanguage = config.tinyasrLanguage;
+    if (_useLocal) {
       // 本地档开听即预加载模型，首句不用等加载。
       unawaited(
-        AiWhisperAsr.instance.ensureLoaded(_whisperModel, _whisperLanguage).catchError((Object e) {
+        (_useTinyAsr
+                ? AiTinyAsr.instance.ensureLoaded(_tinyasrLanguage)
+                : AiWhisperAsr.instance.ensureLoaded(_whisperModel, _whisperLanguage))
+            .catchError((Object e) {
           if (gen == _sessionGen) {
             _fail(AiVoiceFailure.cloudFailed, '$e');
             _onSessionError?.call(lastFailure, lastErrorDetail);
@@ -344,7 +357,7 @@ class AiVoice {
     lastFailure = AiVoiceFailure.none;
     lastErrorDetail = '';
     _armSilenceTimer(gen);
-    LogUtil.v(_useWhisper ? 'AI 本地 Whisper 开始聆听' : 'AI 百炼实时识别开始聆听', tag: 'AiVoice');
+    LogUtil.v(_useLocal ? 'AI ${config.speechProviderName} 开始聆听' : 'AI 百炼实时识别开始聆听', tag: 'AiVoice');
     return true;
   }
 
@@ -392,7 +405,7 @@ class AiVoice {
         _speechSeen = true;
         // 开口：预滚先补送，再流式送后续帧，句首不丢。
         for (final chunk in _preRoll) {
-          if (_useWhisper) {
+          if (_useLocal) {
             _localChunks.add(chunk);
           } else {
             _asr?.addSamples(chunk);
@@ -413,9 +426,9 @@ class AiVoice {
       }
       return;
     }
-    if (_useWhisper) {
+    if (_useLocal) {
       _localChunks.add(frame.samples);
-      _maybeWhisperPartial(gen, now);
+      _maybeLocalPartial(gen, now);
     } else {
       _asr?.addSamples(frame.samples);
     }
@@ -443,9 +456,9 @@ class AiVoice {
     final tgen = _transcribeGen;
     try {
       final String text;
-      if (_useWhisper) {
+      if (_useLocal) {
         final samples = _concatLocal();
-        text = await AiWhisperAsr.instance.transcribe(_whisperModel, _whisperLanguage, samples) ?? '';
+        text = await _transcribeLocal(samples) ?? '';
       } else {
         final session = _asr;
         if (session == null) throw const AiBailianAsrException('语音识别连接失败，检查网络后再试');
@@ -475,6 +488,11 @@ class AiVoice {
       _fail(AiVoiceFailure.cloudFailed, e.message);
       _onSessionError?.call(lastFailure, lastErrorDetail);
       await _teardownSession(fireDone: true, gen: gen);
+    } on AiTinyAsrException catch (e) {
+      if (gen != _sessionGen || tgen != _transcribeGen) return;
+      _fail(AiVoiceFailure.cloudFailed, e.message);
+      _onSessionError?.call(lastFailure, lastErrorDetail);
+      await _teardownSession(fireDone: true, gen: gen);
     }
   }
 
@@ -489,9 +507,14 @@ class AiVoice {
     return out;
   }
 
+  /// 本地整段转写分发：TinyASR 带上下文偏置，Whisper 原路。
+  Future<String?> _transcribeLocal(Float32List samples, {bool dropIfBusy = false}) => _useTinyAsr
+      ? AiTinyAsr.instance.transcribe(_tinyasrLanguage, samples, dropIfBusy: dropIfBusy, contextPhrases: _contextPhrases)
+      : AiWhisperAsr.instance.transcribe(_whisperModel, _whisperLanguage, samples, dropIfBusy: dropIfBusy);
+
   /// 本地档 partial：说话满约 4 秒分段转写上屏，忙时丢弃
   /// 不排队，final 整段覆盖。
-  void _maybeWhisperPartial(int gen, DateTime now) {
+  void _maybeLocalPartial(int gen, DateTime now) {
     if (_partialInFlight || _transcribing) return;
     final last = _lastPartialAt ?? _sessionStartedAt;
     if (now.difference(last) < const Duration(seconds: 4)) return;
@@ -500,7 +523,7 @@ class AiVoice {
     final samples = _concatLocal();
     unawaited(() async {
       try {
-        final text = await AiWhisperAsr.instance.transcribe(_whisperModel, _whisperLanguage, samples, dropIfBusy: true);
+        final text = await _transcribeLocal(samples, dropIfBusy: true);
         if (gen == _sessionGen && _speechSeen && !_transcribing && text != null && text.isNotEmpty && !isNoiseFragment(text)) {
           _resultCb?.call(text, false);
         }
@@ -526,7 +549,7 @@ class AiVoice {
     _lastPartialAt = null;
     _sessionStartedAt = DateTime.now();
     vadGate.markSessionStart();
-    if (!_useWhisper) _startAsrSession(_sessionGen, AiConfig.loadSync());
+    if (!_useLocal) _startAsrSession(_sessionGen, AiConfig.loadSync());
     _armSilenceTimer(_sessionGen);
     _listenResetCb?.call();
   }

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sp_util/sp_util.dart';
 
+import 'ai_tinyasr_asr.dart';
 import 'ai_whisper_asr.dart';
 
 /// AI 服务商模板：主流服务商内置（OpenRouter / NVIDIA / DeepSeek /
@@ -59,11 +60,16 @@ class AiConfig {
   /// 语音识别模型（下拉自选，见 [speechModels]），持久化保存。
   final String bailianModel;
 
-  /// 语音识别引擎：whisper 本地离线（默认优先）/ bailian 阿里百炼云端流式。
+  /// 语音识别引擎：tinyasr 本地离线 / whisper 本地离线 /
+  /// bailian 阿里百炼云端流式。展示顺序 TinyASR 在 Whisper 前，
+  /// 默认仍 whisper（不改已选用户的选择）。
   final String speechEngine;
 
   /// 本地 Whisper 模型：base / small（下载后可用）。
   final String whisperModel;
+
+  /// 本地 TinyASR 识别语言码（语言包随语言下载，默认跟设备语言）。
+  final String tinyasrLanguage;
 
   /// 是否允许联网找源（find_sources_online）。默认开，用户可关。全局共享。
   final bool webSearchEnabled;
@@ -110,6 +116,7 @@ class AiConfig {
     this.bailianModel = defaultSpeechModel,
     this.speechEngine = 'whisper',
     this.whisperModel = 'base',
+    this.tinyasrLanguage = '',
     this.webSearchEnabled = true,
     this.floatingEnabled = false,
     this.wakeEnabled = false,
@@ -237,11 +244,30 @@ class AiConfig {
   bool get isReady => baseUrl.trim().startsWith('http') && apiKey.trim().isNotEmpty && model.trim().isNotEmpty;
 
   bool get useWhisper => speechEngine == 'whisper';
+  bool get useTinyAsr => speechEngine == 'tinyasr';
 
-  /// 语音识别是否就绪：百炼填了 Key，或本地 Whisper 模型已下载。
-  bool get speechReady => useWhisper ? AiWhisperAsr.installedFlag(whisperModel) : bailianApiKey.trim().isNotEmpty;
+  /// 本地识别档（TinyASR / Whisper），与云端百炼相对。
+  bool get useLocalSpeech => useWhisper || useTinyAsr;
 
-  String get speechProviderName => useWhisper ? '本地 Whisper' : '阿里百炼';
+  /// 语音识别是否就绪：百炼填了 Key，或本地模型已下载。
+  bool get speechReady => switch (speechEngine) {
+    'tinyasr' => AiTinyAsr.installedFlag(tinyasrLanguage),
+    'whisper' => AiWhisperAsr.installedFlag(whisperModel),
+    _ => bailianApiKey.trim().isNotEmpty,
+  };
+
+  String get speechProviderName => switch (speechEngine) {
+    'tinyasr' => '本地 TinyASR',
+    'whisper' => '本地 Whisper',
+    _ => '阿里百炼',
+  };
+
+  /// 引擎值归一：只认 tinyasr / bailian，其余一律 whisper（默认）。
+  static String normalizeSpeechEngine(String? id) => switch (id) {
+    'tinyasr' => 'tinyasr',
+    'bailian' => 'bailian',
+    _ => 'whisper',
+  };
 
   AiConfig copyWith({
     String? providerId,
@@ -256,6 +282,7 @@ class AiConfig {
     String? bailianModel,
     String? speechEngine,
     String? whisperModel,
+    String? tinyasrLanguage,
     bool? webSearchEnabled,
     bool? floatingEnabled,
     bool? wakeEnabled,
@@ -271,8 +298,9 @@ class AiConfig {
     bailianApiKey: bailianApiKey ?? this.bailianApiKey,
     bailianWorkspaceId: bailianWorkspaceId ?? this.bailianWorkspaceId,
     bailianModel: normalizeSpeechModel(bailianModel ?? this.bailianModel),
-    speechEngine: (speechEngine ?? this.speechEngine) == 'whisper' ? 'whisper' : 'bailian',
+    speechEngine: normalizeSpeechEngine(speechEngine ?? this.speechEngine),
     whisperModel: (whisperModel ?? this.whisperModel) == 'small' ? 'small' : 'base',
+    tinyasrLanguage: AiTinyAsr.normalizeLanguage(tinyasrLanguage ?? this.tinyasrLanguage),
     webSearchEnabled: webSearchEnabled ?? this.webSearchEnabled,
     floatingEnabled: floatingEnabled ?? this.floatingEnabled,
     wakeEnabled: wakeEnabled ?? this.wakeEnabled,
@@ -290,6 +318,7 @@ class AiConfig {
   static const _bailianModelKey = 'ai_speech_bailian_model';
   static const _speechEngineKey = 'ai_speech_engine';
   static const _whisperModelKey = 'ai_speech_whisper_model';
+  static const _tinyasrLanguageKey = 'ai_speech_tinyasr_language';
   static const _webSearchKey = 'ai_web_search_enabled';
   static const _floatingKey = 'ai_floating_enabled';
   static const _wakeKey = 'ai_wake_enabled';
@@ -329,8 +358,9 @@ class AiConfig {
       bailianApiKey: SpUtil.getString(_bailianApiKeyKey, defValue: '') ?? '',
       bailianWorkspaceId: SpUtil.getString(_bailianWorkspaceIdKey, defValue: '') ?? '',
       bailianModel: normalizeSpeechModel(SpUtil.getString(_bailianModelKey, defValue: defaultSpeechModel)),
-      speechEngine: SpUtil.getString(_speechEngineKey, defValue: 'whisper') == 'bailian' ? 'bailian' : 'whisper',
+      speechEngine: normalizeSpeechEngine(SpUtil.getString(_speechEngineKey, defValue: 'whisper')),
       whisperModel: SpUtil.getString(_whisperModelKey, defValue: 'base') == 'small' ? 'small' : 'base',
+      tinyasrLanguage: AiTinyAsr.normalizeLanguage(SpUtil.getString(_tinyasrLanguageKey, defValue: '')),
       webSearchEnabled: SpUtil.getBool(_webSearchKey, defValue: true) ?? true,
       floatingEnabled: SpUtil.getBool(_floatingKey, defValue: false) ?? false,
       wakeEnabled: SpUtil.getBool(_wakeKey, defValue: false) ?? false,
@@ -408,8 +438,9 @@ class AiConfig {
     await SpUtil.putString(_bailianApiKeyKey, bailianApiKey.trim());
     await SpUtil.putString(_bailianWorkspaceIdKey, bailianWorkspaceId.trim());
     await SpUtil.putString(_bailianModelKey, normalizeSpeechModel(bailianModel));
-    await SpUtil.putString(_speechEngineKey, useWhisper ? 'whisper' : 'bailian');
+    await SpUtil.putString(_speechEngineKey, normalizeSpeechEngine(speechEngine));
     await SpUtil.putString(_whisperModelKey, whisperModel);
+    await SpUtil.putString(_tinyasrLanguageKey, AiTinyAsr.normalizeLanguage(tinyasrLanguage));
   }
 
   Future<void> _saveSlot() async {
