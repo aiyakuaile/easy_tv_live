@@ -259,6 +259,24 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  flutter_mili_tts:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: "v0.1.1"
+      resolved-ref: "95ee34583a7d7fd229e9e58b32e8e4834ee1d04c"
+      url: "https://github.com/aiyakuaile/flutter_mili_tts.git"
+    source: git
+    version: "0.1.1"
+  flutter_neutts:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: "v0.3.0"
+      resolved-ref: "855b32277600bd913d8cd635fc71868ef8e5a129"
+      url: "https://github.com/aiyakuaile/flutter_neutts.git"
+    source: git
+    version: "0.3.0"
   flutter_plugin_android_lifecycle:
     dependency: transitive
     description:

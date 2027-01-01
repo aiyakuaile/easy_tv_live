@@ -65,6 +65,14 @@ dependencies:
   record: ^7.2.0
   sherpa_onnx: ^2.0.4
   flutter_tinyasr: 0.1.0
+  flutter_mili_tts:
+    git:
+      url: https://github.com/aiyakuaile/flutter_mili_tts.git
+      ref: v0.1.1
+  flutter_neutts:
+    git:
+      url: https://github.com/aiyakuaile/flutter_neutts.git
+      ref: v0.3.0
   webview_flutter: ^4.14.1
 
 dev_dependencies:

@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 import '../util/log_util.dart';
 import 'ai_bailian_asr.dart';
 import 'ai_edge_tts.dart';
+import 'ai_local_tts.dart';
 import 'ai_config.dart';
 import 'ai_audio_hub.dart';
 import 'ai_tinyasr_asr.dart';
@@ -60,11 +61,18 @@ class AiVoice {
   static String get selectedVoiceId => SpUtil.getString(_voiceKey, defValue: '') ?? '';
   static Future<void> setSelectedVoiceId(String id) async => SpUtil.putString(_voiceKey, id);
 
-  /// 播报引擎：system 系统 TTS（默认）/ edge Edge TTS 神经音色。
+  /// 播报引擎：system 系统 TTS（默认）/ edge Edge 神经音色 /
+  /// mili 本地中文音色 / neutts 本地多语言+克隆音色。
+  /// 本地引擎模型未下载时播报回落系统音色，绝不卡启用。
   static const _ttsEngineKey = 'aiTtsEngine';
   static const _edgeVoiceKey = 'aiEdgeVoiceId';
-  static String get ttsEngine => SpUtil.getString(_ttsEngineKey, defValue: 'system') == 'edge' ? 'edge' : 'system';
-  static Future<void> setTtsEngine(String engine) async => SpUtil.putString(_ttsEngineKey, engine == 'edge' ? 'edge' : 'system');
+  static String get ttsEngine {
+    final v = SpUtil.getString(_ttsEngineKey, defValue: 'system') ?? 'system';
+    return const ['edge', 'mili', 'neutts'].contains(v) ? v : 'system';
+  }
+
+  static Future<void> setTtsEngine(String engine) async =>
+      SpUtil.putString(_ttsEngineKey, const ['edge', 'mili', 'neutts'].contains(engine) ? engine : 'system');
 
   /// Edge 音色 id（空 = 按系统语言默认）。
   static String get edgeVoiceId => SpUtil.getString(_edgeVoiceKey, defValue: '') ?? '';
@@ -327,11 +335,11 @@ class AiVoice {
                 ? AiTinyAsr.instance.ensureLoaded(_tinyasrLanguage)
                 : AiWhisperAsr.instance.ensureLoaded(_whisperModel, _whisperLanguage))
             .catchError((Object e) {
-          if (gen == _sessionGen) {
-            _fail(AiVoiceFailure.cloudFailed, '$e');
-            _onSessionError?.call(lastFailure, lastErrorDetail);
-          }
-        }),
+              if (gen == _sessionGen) {
+                _fail(AiVoiceFailure.cloudFailed, '$e');
+                _onSessionError?.call(lastFailure, lastErrorDetail);
+              }
+            }),
       );
     } else {
       // 百炼流式会话与 VAD 同帧启动，不阻塞开听；建连失败
@@ -792,6 +800,8 @@ class AiVoice {
     try {
       if (ttsEngine == 'edge') {
         await _speakEdge(shortenForSpeech(text), segments, lang, gen, onSegment);
+      } else if (ttsEngine == 'mili' || ttsEngine == 'neutts') {
+        await _speakLocal(ttsEngine, shortenForSpeech(text), segments, lang, gen, onSegment);
       } else {
         for (final segment in segments) {
           if (gen != _speakGen || !_speaking) return;
@@ -848,7 +858,7 @@ class AiVoice {
         }),
       );
     }
-    final played = await _playMp3(bytes, gen);
+    final played = await _playAudio(bytes, gen, ext: 'mp3', estimatedMs: (bytes.length * 8 / 48).round());
     for (final timer in timers) {
       timer.cancel();
     }
@@ -862,19 +872,73 @@ class AiVoice {
     }
   }
 
+  /// 本地引擎播报：与 Edge 同一条管线——整段一次合成、
+  /// 一条音频连续播完，字幕按段字数占比定时推进。
+  /// 模型未下载/合成失败整轮回落系统 TTS 逐段念。
+  Future<void> _speakLocal(
+    String engine,
+    String wholeText,
+    List<String> segments,
+    String lang,
+    int gen,
+    void Function(String segment)? onSegment,
+  ) async {
+    Uint8List? bytes;
+    try {
+      bytes = await LocalTtsEngine.instance.synthesize(engine, wholeText, languageCode: systemLanguageCode);
+    } catch (e) {
+      LogUtil.v('本地 TTS($engine) 回落系统播报: $e', tag: 'AiVoice');
+    }
+    if (gen != _speakGen || !_speaking) return;
+    if (bytes == null) {
+      for (final segment in segments) {
+        if (gen != _speakGen || !_speaking) return;
+        onSegment?.call(segment);
+        await _speakOne(segment, lang, gen);
+      }
+      return;
+    }
+    final estimatedMs = LocalTtsEngine.wavDurationMs(bytes);
+    final totalChars = segments.fold<int>(0, (sum, s) => sum + s.length);
+    final timers = <Timer>[];
+    onSegment?.call(segments.first);
+    var elapsedChars = 0;
+    for (var i = 1; i < segments.length; i++) {
+      elapsedChars += segments[i - 1].length;
+      final atMs = totalChars == 0 ? 0 : (estimatedMs * elapsedChars / totalChars).round();
+      final segment = segments[i];
+      timers.add(
+        Timer(Duration(milliseconds: atMs), () {
+          if (gen == _speakGen && _speaking) onSegment?.call(segment);
+        }),
+      );
+    }
+    final played = await _playAudio(bytes, gen, ext: 'wav', estimatedMs: estimatedMs);
+    for (final timer in timers) {
+      timer.cancel();
+    }
+    if (!played && gen == _speakGen && _speaking) {
+      for (final segment in segments) {
+        if (gen != _speakGen || !_speaking) return;
+        onSegment?.call(segment);
+        await _speakOne(segment, lang, gen);
+      }
+    }
+  }
+
   VideoPlayerController? _edgePlayer;
   Completer<void>? _edgePlayDone;
 
-  /// 播一段 Edge mp3（落临时文件走现有 video_player 内核，
-  /// 不新增音频依赖）。播完返回 true；起播失败返回 false
-  /// 供回落；被 stopSpeak 打断也返回 false 且 gen 已变，
-  /// 调用方不会误回落。
-  Future<bool> _playMp3(Uint8List bytes, int gen) async {
+  /// 播一段合成音频（Edge mp3 / 本地 wav，落临时文件走现有
+  /// video_player 内核，不新增音频依赖）。播完返回 true；
+  /// 起播失败返回 false 供回落；被 stopSpeak 打断也返回
+  /// false 且 gen 已变，调用方不会误回落。
+  Future<bool> _playAudio(Uint8List bytes, int gen, {required String ext, required int estimatedMs}) async {
     File? file;
     VideoPlayerController? controller;
     try {
       final dir = await getTemporaryDirectory();
-      file = File('${dir.path}/ai_edge_tts_${DateTime.now().microsecondsSinceEpoch}.mp3');
+      file = File('${dir.path}/ai_tts_${DateTime.now().microsecondsSinceEpoch}.$ext');
       await file.writeAsBytes(bytes, flush: true);
       if (gen != _speakGen || !_speaking) return false;
       controller = VideoPlayerController.file(file);
@@ -883,16 +947,12 @@ class AiVoice {
       if (gen != _speakGen || !_speaking) return false;
       final done = Completer<void>();
       _edgePlayDone = done;
-      // 输出格式固定 48kbps CBR，按字节数算的时长是精确值
-      // （实测与 ffprobe 时长一致，含约 0.55 秒尾部静音）；
-      // 播放器报的 duration 对无 Xing 头的 mp3 常偏小，
-      // isCompleted 随之误报。上一版用「墙钟满估算 80% 才认
-      // 完成」挡误报，误报的 isCompleted 一直挂着，80% 一到
-      // 立刻 dispose——听感就是每句念到八成突然断。完成判定
-      // 改为以估算全程为准，播放器信号只作旁证，绝不提前收尾。
-      final estimated = Duration(milliseconds: (bytes.length * 8 / 48).round());
+      // 完成判定以估算全程为准（Edge 48kbps CBR 按字节算准，
+      // 本地 wav 按采样数算准），播放器信号只作旁证，
+      // 绝不提前收尾掐最后一个音节。
+      final estimated = Duration(milliseconds: estimatedMs);
       await controller.play();
-      LogUtil.v('Edge TTS 播放 bytes=${bytes.length} estimated=$estimated reported=${controller.value.duration}', tag: 'AiVoice');
+      LogUtil.v('合成音频播放 bytes=${bytes.length} estimated=$estimated reported=${controller.value.duration}', tag: 'AiVoice');
       final playCalledAt = DateTime.now();
       DateTime? startedAt;
       DateTime? stalledSince;
@@ -939,7 +999,7 @@ class AiVoice {
             if (now.difference(stalledSince) > const Duration(milliseconds: 700) && resumeTries < 3) {
               resumeTries++;
               stalledSince = null;
-              LogUtil.v('Edge TTS 中途暂停，恢复播放 try=$resumeTries position=${value.position}', tag: 'AiVoice');
+              LogUtil.v('合成音频中途暂停，恢复播放 try=$resumeTries position=${value.position}', tag: 'AiVoice');
               unawaited(controller.play().catchError((_) {}));
             }
           } else {
@@ -950,7 +1010,7 @@ class AiVoice {
         await Future.any([Future<void>.delayed(const Duration(milliseconds: 100)), done.future]);
       }
       LogUtil.v(
-        'Edge TTS 播放结束 reason=$finishReason estimated=$estimated '
+        '合成音频播放结束 reason=$finishReason estimated=$estimated '
         'position=${controller.value.position} duration=${controller.value.duration} '
         'isPlaying=${controller.value.isPlaying} isCompleted=${controller.value.isCompleted}',
         tag: 'AiVoice',
@@ -958,7 +1018,7 @@ class AiVoice {
       if (finishReason == 'never-started' || finishReason == 'error') return false;
       return !controller.value.hasError;
     } catch (e) {
-      LogUtil.v('Edge TTS 播放失败: $e', tag: 'AiVoice');
+      LogUtil.v('合成音频播放失败: $e', tag: 'AiVoice');
       return false;
     } finally {
       if (identical(_edgePlayer, controller)) _edgePlayer = null;
@@ -1059,6 +1119,8 @@ class AiVoice {
     if (edgeDone != null && !edgeDone.isCompleted) edgeDone.complete();
     _ttsProcess?.kill();
     _ttsProcess = null;
+    // 本地引擎合成中打断：取消合成，不留半截任务占状态。
+    unawaited(LocalTtsEngine.instance.cancel());
     if (Platform.isAndroid || Platform.isIOS) {
       try {
         await _ttsChannel.invokeMethod('stop');

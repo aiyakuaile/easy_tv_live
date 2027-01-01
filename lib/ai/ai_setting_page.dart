@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:record/record.dart';
 
 import '../setting/setting_pane_style.dart';
 import '../util/app_theme.dart';
@@ -13,6 +15,7 @@ import 'ai_client.dart';
 import 'ai_bailian_asr.dart';
 import 'ai_config.dart';
 import 'ai_edge_tts.dart';
+import 'ai_local_tts.dart';
 import 'ai_voice.dart';
 import 'ai_tinyasr_asr.dart';
 import 'ai_whisper_asr.dart';
@@ -69,6 +72,18 @@ class _AiSettingPageState extends State<AiSettingPage> {
   /// 播报引擎：system 系统音色 / edge Edge 神经音色，各自音色独立存。
   String _ttsEngine = AiVoice.ttsEngine;
   String _edgeVoiceId = AiVoice.edgeVoiceId;
+  String _miliVoiceId = LocalTtsEngine.miliVoiceId;
+  String _neuttsVoiceId = LocalTtsEngine.neuttsVoiceId;
+  final _cloneNameController = TextEditingController();
+  final _cloneTranscriptController = TextEditingController(text: '你好，我是V仔，今天想看点什么节目呢。');
+  final _cloneRecorder = AudioRecorder();
+  bool _cloneRecording = false;
+  int _cloneSeconds = 0;
+  Timer? _cloneTimer;
+  StreamSubscription<Uint8List>? _cloneSub;
+  final BytesBuilder _clonePcm = BytesBuilder();
+  bool _cloning = false;
+  String? _cloneMessage;
   final _previewVoice = AiVoice();
   bool _previewing = false;
   bool _saving = false;
@@ -125,6 +140,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
     _tinyasrLanguage = AiTinyAsr.normalizeLanguage(config.tinyasrLanguage);
     unawaited(_refreshWhisperState());
     unawaited(_refreshTinyAsrState());
+    unawaited(LocalTtsStore.instance.init());
     _scheduleFetchModels(immediate: true);
     unawaited(
       AiVoice.listVoices().then((voices) {
@@ -142,6 +158,11 @@ class _AiSettingPageState extends State<AiSettingPage> {
     _langsearchKeyController.dispose();
     _bailianApiKeyController.dispose();
     _bailianWorkspaceController.dispose();
+    _cloneNameController.dispose();
+    _cloneTranscriptController.dispose();
+    _cloneTimer?.cancel();
+    unawaited(_cloneSub?.cancel());
+    unawaited(_cloneRecorder.dispose());
     _fetchDebounce?.cancel();
     _previewVoice.dispose();
     super.dispose();
@@ -435,9 +456,12 @@ class _AiSettingPageState extends State<AiSettingPage> {
                               SettingPaneRow(
                                 icon: Icons.record_voice_over_outlined,
                                 title: _t('播报音色', 'Voice'),
-                                subtitle: _ttsEngine == 'edge'
-                                    ? _t('Edge 神经音色，免费免 Key，失败自动回落系统音色', 'Edge neural voice, free, falls back to system voice')
-                                    : _t('系统语音合成音色，选好可试听', 'System text-to-speech voice'),
+                                subtitle: switch (_ttsEngine) {
+                                  'edge' => _t('Edge 神经音色，免费免 Key，失败自动回落系统音色', 'Edge neural voice, free, falls back to system voice'),
+                                  'mili' => _t('本地中文音色，模型下载后离线播报', 'On-device Mandarin voice, offline after model download'),
+                                  'neutts' => _t('本地多语言音色，可克隆自己的声音', 'On-device multilingual voice with cloning'),
+                                  _ => _t('系统语音合成音色，选好可试听', 'System text-to-speech voice'),
+                                },
                               ),
                               const SettingPaneDivider(),
                               Padding(
@@ -445,14 +469,26 @@ class _AiSettingPageState extends State<AiSettingPage> {
                                 child: Wrap(
                                   spacing: 10,
                                   runSpacing: 10,
-                                  children: [_ttsChip('system', _t('系统音色', 'System')), _ttsChip('edge', 'Edge TTS')],
+                                  children: [
+                                    _ttsChip('system', _t('系统音色', 'System')),
+                                    _ttsChip('edge', 'Edge TTS'),
+                                    _ttsChip('mili', _t('本地中文', 'Local ZH')),
+                                    _ttsChip('neutts', 'NeuTTS'),
+                                  ],
                                 ),
                               ),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
                                 child: Row(
                                   children: [
-                                    Expanded(child: _ttsEngine == 'edge' ? _edgeVoiceDropdown() : _voiceDropdown()),
+                                    Expanded(
+                                      child: switch (_ttsEngine) {
+                                        'edge' => _edgeVoiceDropdown(),
+                                        'mili' => _miliVoiceDropdown(),
+                                        'neutts' => _neuttsVoiceDropdown(),
+                                        _ => _voiceDropdown(),
+                                      },
+                                    ),
                                     const SizedBox(width: 12),
                                     OutlinedButton.icon(
                                       onPressed: _previewing ? null : () => unawaited(_preview()),
@@ -468,6 +504,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
                                   ],
                                 ),
                               ),
+                              if (_ttsEngine == 'mili' || _ttsEngine == 'neutts') _localTtsPanel(_ttsEngine),
                             ],
                           ),
                         ),
@@ -757,6 +794,7 @@ class _AiSettingPageState extends State<AiSettingPage> {
                       _speechTestMessage = null;
                     });
                     unawaited(_refreshTinyAsrState());
+                    unawaited(LocalTtsStore.instance.init());
                   },
           ),
           const SizedBox(height: 12),
@@ -1300,6 +1338,389 @@ class _AiSettingPageState extends State<AiSettingPage> {
         unawaited(AiVoice.setSelectedVoiceId(_voiceId));
       },
     );
+  }
+
+  InputDecoration _dropdownDecoration() {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: BorderSide(color: AppTheme.accent.withValues(alpha: 0.18)),
+    );
+    return InputDecoration(
+      prefixIcon: Icon(Icons.graphic_eq, size: 20, color: AppTheme.accent),
+      filled: true,
+      fillColor: Colors.white.withValues(alpha: 0.04),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      border: border,
+      enabledBorder: border,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(13),
+        borderSide: BorderSide(color: AppTheme.accent, width: 1.6),
+      ),
+    );
+  }
+
+  Widget _miliVoiceDropdown() {
+    return ListenableBuilder(
+      listenable: LocalTtsStore.instance,
+      builder: (context, _) => DropdownButtonFormField<String>(
+        key: ValueKey('mili-voice-$_miliVoiceId'),
+        initialValue: _miliVoiceId,
+        isExpanded: true,
+        dropdownColor: const Color(0xFF1C2029),
+        menuMaxHeight: _dropdownMenuMaxHeight,
+        iconEnabledColor: Colors.white54,
+        style: const TextStyle(fontSize: 15, color: Colors.white),
+        decoration: _dropdownDecoration(),
+        items: [
+          for (final id in miliVoiceIds)
+            DropdownMenuItem(
+              value: id,
+              child: Text(
+                '${miliVoiceNames[id]}${LocalTtsStore.instance.isDownloaded('mili-$id') ? '' : _t('（未下载）', ' (not downloaded)')}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: (id) {
+          setState(() => _miliVoiceId = id ?? 'suqing');
+          unawaited(LocalTtsEngine.setMiliVoiceId(_miliVoiceId));
+        },
+      ),
+    );
+  }
+
+  Widget _neuttsVoiceDropdown() {
+    final cloned = LocalTtsEngine.clonedVoiceNames();
+    final values = [...neuttsVoices.map((v) => v.name), for (final n in cloned) 'clone:$n'];
+    final value = values.contains(_neuttsVoiceId) ? _neuttsVoiceId : 'wei';
+    return ListenableBuilder(
+      listenable: LocalTtsStore.instance,
+      builder: (context, _) => DropdownButtonFormField<String>(
+        key: ValueKey('neutts-voice-$value'),
+        initialValue: value,
+        isExpanded: true,
+        dropdownColor: const Color(0xFF1C2029),
+        menuMaxHeight: _dropdownMenuMaxHeight,
+        iconEnabledColor: Colors.white54,
+        style: const TextStyle(fontSize: 15, color: Colors.white),
+        decoration: _dropdownDecoration(),
+        items: [
+          for (final v in neuttsVoices)
+            DropdownMenuItem(
+              value: v.name,
+              child: Text(
+                '${v.displayName}${LocalTtsStore.instance.isDownloaded('neutts-voice-${v.name}') ? '' : _t('（未下载）', ' (not downloaded)')}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          for (final n in cloned)
+            DropdownMenuItem(
+              value: 'clone:$n',
+              child: Text('${_t('我的声音', 'My voice')} · $n', overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (id) {
+          setState(() => _neuttsVoiceId = id ?? 'wei');
+          unawaited(LocalTtsEngine.setNeuttsVoiceId(_neuttsVoiceId));
+        },
+      ),
+    );
+  }
+
+  /// 本地引擎模型下载区：必需在前、可选在后，每行独立进度/
+  /// 重试，已下载绿勾；状态读 LocalTtsStore 单一来源，
+  /// 下载完成立即翻转。NeuTTS 另带克隆区。
+  Widget _localTtsPanel(String engine) {
+    final files = filesForEngine(engine);
+    final required = files.where((f) => f.required).toList();
+    final optional = files.where((f) => !f.required).toList();
+    String sizeOf(List<LocalTtsFile> list) => (list.fold<int>(0, (sum, f) => sum + f.bytes) / 1024 / 1024).toStringAsFixed(1);
+    return ListenableBuilder(
+      listenable: LocalTtsStore.instance,
+      builder: (context, _) {
+        final store = LocalTtsStore.instance;
+        final voiceId = engine == 'mili' ? _miliVoiceId : _neuttsVoiceId;
+        final ready = store.engineReady(engine, voiceId);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                ready
+                    ? _t('模型已就绪，离线播报可用', 'Models ready — offline voice available')
+                    : _t(
+                        '模型未下载完整，播报会回落系统音色；下载必需模型后即可离线播报',
+                        'Models incomplete — falls back to system voice until required models are downloaded',
+                      ),
+                style: TextStyle(fontSize: 13.5, color: ready ? Colors.greenAccent : Colors.white60),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: store.busy ? null : () => unawaited(_downloadLocalFiles(required)),
+                      style: FilledButton.styleFrom(backgroundColor: AppTheme.accent, minimumSize: const Size(0, 46)),
+                      child: Text(
+                        _t(
+                          '下载必需模型（${required.length} 个，约 ${sizeOf(required)} MiB）',
+                          'Download required (${required.length}, ~${sizeOf(required)} MiB)',
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton(
+                    onPressed: store.busy ? null : () => unawaited(_downloadLocalFiles(files)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, minimumSize: const Size(0, 46)),
+                    child: Text(_t('全部下载（${files.length} 个）', 'Download all (${files.length})')),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _t('必需下载', 'Required'),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54),
+              ),
+              for (final f in required) _localFileRow(f),
+              const SizedBox(height: 10),
+              Text(
+                _t('可选下载（按需）', 'Optional'),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54),
+              ),
+              for (final f in optional) _localFileRow(f),
+              if (engine == 'neutts') _clonePanel(),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _downloadLocalFiles(List<LocalTtsFile> files) async {
+    final failed = await LocalTtsStore.instance.downloadMany(files);
+    if (!mounted) return;
+    if (failed.isNotEmpty) {
+      AppToast.error(_t('下载未完成，失败：${failed.join('、')}，点行内重试', 'Download incomplete: ${failed.join(', ')} — retry per row'));
+    }
+  }
+
+  Widget _localFileRow(LocalTtsFile f) {
+    final state = LocalTtsStore.instance.states[f.id]!;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: f.required ? AppTheme.accent.withValues(alpha: 0.25) : Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    f.required ? _t('必需', 'Required') : _t('可选', 'Optional'),
+                    style: const TextStyle(fontSize: 12, color: Colors.white),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(f.displayName, style: const TextStyle(fontSize: 14.5, color: Colors.white)),
+                ),
+                Text(f.sizeLabel, style: const TextStyle(fontSize: 13, color: Colors.white54)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text('${f.purpose} · ${f.localName}', style: const TextStyle(fontSize: 12.5, color: Colors.white54)),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(
+              value: state.downloaded ? 1 : (state.downloading ? state.progress : 0),
+              minHeight: 4,
+              backgroundColor: Colors.white.withValues(alpha: 0.08),
+              color: AppTheme.accent,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    state.downloaded ? _t('已下载，校验通过', 'Downloaded, verified') : state.error ?? state.note ?? _t('未下载', 'Not downloaded'),
+                    style: TextStyle(fontSize: 13, color: state.error != null ? Colors.redAccent : Colors.white60),
+                  ),
+                ),
+                if (state.downloaded)
+                  const Icon(Icons.check_circle, color: Colors.greenAccent, size: 24)
+                else if (state.downloading)
+                  Text('${(state.progress * 100).toStringAsFixed(0)}%', style: const TextStyle(color: Colors.white70))
+                else
+                  OutlinedButton(
+                    onPressed: () => unawaited(_downloadLocalFiles([f])),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, minimumSize: const Size(0, 38)),
+                    child: Text(state.error != null ? _t('重试', 'Retry') : _t('下载', 'Download')),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// NeuTTS 声音克隆：录 5–8 秒照读文本，保存为自己的音色复用。
+  Widget _clonePanel() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _t('克隆我的声音', 'Clone my voice'),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white54),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _t(
+              '先下载上方克隆编码器，再录 5–8 秒照读下面这句话，克隆出的声音保存后长期可用。',
+              'Download the clone encoder above, then record 5–8 seconds reading the sentence below.',
+            ),
+            style: const TextStyle(fontSize: 13, color: Colors.white60),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _cloneNameController,
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              labelText: _t('声音名字', 'Voice name'),
+              labelStyle: const TextStyle(color: Colors.white54),
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.04),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _cloneTranscriptController,
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              labelText: _t('照读文本', 'Read this aloud'),
+              labelStyle: const TextStyle(color: Colors.white54),
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.04),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _cloning ? null : () => unawaited(_toggleCloneRecord()),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, minimumSize: const Size(0, 46)),
+                  icon: Icon(_cloneRecording ? Icons.stop : Icons.mic, size: 20),
+                  label: Text(_cloneRecording ? _t('停止录音（${_cloneSeconds}s）', 'Stop (${_cloneSeconds}s)') : _t('开始录音', 'Record')),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: (_cloning || _cloneRecording) ? null : () => unawaited(_createClone()),
+                  style: FilledButton.styleFrom(backgroundColor: AppTheme.accent, minimumSize: const Size(0, 46)),
+                  child: Text(_cloning ? _t('克隆中…', 'Cloning…') : _t('生成我的声音', 'Create voice')),
+                ),
+              ),
+            ],
+          ),
+          if (_cloneMessage != null) ...[
+            const SizedBox(height: 10),
+            Text(_cloneMessage!, style: const TextStyle(fontSize: 13, color: Colors.white70)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Float32List? _cloneSamples;
+
+  Future<void> _toggleCloneRecord() async {
+    if (_cloneRecording) {
+      await _cloneSub?.cancel();
+      _cloneSub = null;
+      await _cloneRecorder.stop();
+      _cloneTimer?.cancel();
+      final bytes = _clonePcm.takeBytes();
+      final samples = Float32List(bytes.length ~/ 2);
+      final data = ByteData.sublistView(bytes);
+      for (var i = 0; i < samples.length; i++) {
+        samples[i] = data.getInt16(i * 2, Endian.little) / 32768.0;
+      }
+      setState(() {
+        _cloneRecording = false;
+        _cloneSamples = samples;
+        _cloneMessage = _t('已录 $_cloneSeconds 秒，点「生成我的声音」', 'Recorded ${_cloneSeconds}s — tap Create voice');
+      });
+      return;
+    }
+    if (!await _cloneRecorder.hasPermission()) {
+      if (mounted) setState(() => _cloneMessage = _t('没有麦克风权限，请在系统设置里允许后重试', 'Microphone permission denied'));
+      return;
+    }
+    _clonePcm.clear();
+    _cloneSamples = null;
+    final stream = await _cloneRecorder.startStream(const RecordConfig(encoder: AudioEncoder.pcm16bits, sampleRate: 16000, numChannels: 1));
+    _cloneSub = stream.listen(_clonePcm.add);
+    setState(() {
+      _cloneRecording = true;
+      _cloneSeconds = 0;
+      _cloneMessage = null;
+    });
+    _cloneTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _cloneSeconds++);
+      if (_cloneSeconds >= 15) unawaited(_toggleCloneRecord());
+    });
+  }
+
+  Future<void> _createClone() async {
+    final name = _cloneNameController.text.trim();
+    final transcript = _cloneTranscriptController.text.trim();
+    if (name.isEmpty || transcript.isEmpty || _cloneSamples == null) {
+      setState(() => _cloneMessage = _t('先填名字、照读文本并完成录音', 'Fill name, transcript and record first'));
+      return;
+    }
+    setState(() {
+      _cloning = true;
+      _cloneMessage = null;
+    });
+    try {
+      final warnings = await LocalTtsEngine.instance.cloneVoice(
+        name: name,
+        samples: _cloneSamples!,
+        sampleRate: 16000,
+        transcript: transcript,
+      );
+      await LocalTtsEngine.setNeuttsVoiceId('clone:$name');
+      if (!mounted) return;
+      setState(() {
+        _neuttsVoiceId = 'clone:$name';
+        _cloneMessage = warnings.isEmpty
+            ? _t('克隆完成，已切换为你的声音', 'Clone ready — now using your voice')
+            : _t('克隆完成（提示：${warnings.join('；')}）', 'Clone ready (${warnings.join('; ')})');
+      });
+    } catch (e) {
+      if (mounted) setState(() => _cloneMessage = _t('克隆失败：$e', 'Clone failed: $e'));
+    } finally {
+      if (mounted) setState(() => _cloning = false);
+    }
   }
 
   Future<void> _preview() async {
