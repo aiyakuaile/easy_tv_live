@@ -248,10 +248,14 @@ class _LiveHomePageState extends State<LiveHomePage> {
     // 缓冲状态先同步再处理错误：报错分支 return 不能挡住
     // buffering 结束的同步，否则左上角转圈残留。
     final buffering = value.isInitialized && value.isBuffering;
-    if (isPlaying != value.isPlaying || isBuffering != buffering) {
+    // 比例以控制器实时值为准：初始化时尺寸可能未就绪，
+    // 切台/换线后竖横翻转也要跟随，不能一直用旧比例。
+    final aspect = value.aspectRatio > 0 ? value.aspectRatio : aspectRatio;
+    if (isPlaying != value.isPlaying || isBuffering != buffering || (aspect - aspectRatio).abs() > 0.001) {
       setState(() {
         isPlaying = value.isPlaying;
         isBuffering = buffering;
+        aspectRatio = aspect;
       });
     }
     if (value.hasError && !value.isCompleted) {

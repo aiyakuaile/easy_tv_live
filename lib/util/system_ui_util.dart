@@ -21,6 +21,21 @@ class SystemUiUtil {
   /// 上次已应用的模式，避免每次重建都重复调用平台通道。
   static SystemUiMode? _applied;
 
+  /// 竖屏视频全屏沉浸覆盖：竖屏源全屏仍是竖屏方向，
+  /// 只按方向判会恢复状态栏，故全屏期间强制沉浸，
+  /// 退出全屏/离开页面必须关掉恢复方向规则。
+  static bool _immersiveOverride = false;
+
+  static void setImmersiveOverride(bool value) {
+    if (_immersiveOverride == value) return;
+    _immersiveOverride = value;
+    if (!EnvUtil.isMobile || EnvUtil.isTV()) return;
+    _applied = null;
+    final mode = value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge;
+    _applied = mode;
+    SystemChrome.setEnabledSystemUIMode(mode);
+  }
+
   /// 纯决策函数（可单测）：返回 null 表示不干预系统栏。
   static SystemUiMode? modeFor({required bool isMobile, required bool isTv, required Orientation orientation}) {
     if (!isMobile || isTv) return null;
@@ -33,6 +48,7 @@ class SystemUiUtil {
   /// TV/桌面没有方向概念，不碰。
   static void restoreAutoOrientation() {
     if (!EnvUtil.isMobile || EnvUtil.isTV()) return;
+    setImmersiveOverride(false);
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.landscapeLeft,
@@ -42,6 +58,7 @@ class SystemUiUtil {
 
   /// 按当前方向应用系统栏模式。重复调用同模式无副作用。
   static void applyForOrientation(Orientation orientation) {
+    if (_immersiveOverride) return;
     final mode = modeFor(isMobile: EnvUtil.isMobile, isTv: EnvUtil.isTV(), orientation: orientation);
     if (mode == null || mode == _applied) return;
     _applied = mode;

@@ -33,6 +33,11 @@ class TableVideoWidget extends StatefulWidget {
   final GestureTapCallback onPreviousChannel;
   final GestureTapCallback onNextChannel;
   final GestureTapCallback onSwitchSource;
+
+  /// 竖屏源全屏切换（手机竖屏）：非空时右下按钮走此回调
+  /// 进/出竖屏全屏，不再旋转横屏把竖屏画面塞进横框。
+  final VoidCallback? onToggleFullscreen;
+  final bool isFullscreen;
   const TableVideoWidget({
     super.key,
     required this.controller,
@@ -48,6 +53,8 @@ class TableVideoWidget extends StatefulWidget {
     this.toastString,
     this.changeChannelSources,
     this.isLandscape = true,
+    this.onToggleFullscreen,
+    this.isFullscreen = false,
   });
 
   @override
@@ -68,7 +75,7 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
     super.initState();
     if (!EnvUtil.isMobile) {
       _window = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
-      _window?.aspectRatio = 16 / 9;
+      _window?.aspectRatio = widget.aspectRatio > 0 ? widget.aspectRatio : 16 / 9;
       _isFullScreen = _window?.isFullScreen ?? false;
       _windowListenerId = _window?.addListener((event) {
         switch (event) {
@@ -85,6 +92,15 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
             break;
         }
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(TableVideoWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 桌面窗口比例跟随视频真实比例：竖屏源窗口收窄居中完整显示。
+    if (!EnvUtil.isMobile && widget.aspectRatio > 0 && (widget.aspectRatio - oldWidget.aspectRatio).abs() > 0.001) {
+      _window?.aspectRatio = widget.aspectRatio;
     }
   }
 
@@ -303,12 +319,21 @@ class _TableVideoWidgetState extends State<TableVideoWidget> {
               right: 15,
               bottom: 15,
               child: IconButton(
-                tooltip: S.current.landscape,
-                onPressed: () async {
-                  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
-                },
+                tooltip: widget.onToggleFullscreen != null
+                    ? (widget.isFullscreen ? S.current.vodExitFullScreen : S.current.fullScreen)
+                    : S.current.landscape,
+                onPressed:
+                    widget.onToggleFullscreen ??
+                    () async {
+                      SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+                    },
                 style: IconButton.styleFrom(backgroundColor: Colors.black45, iconSize: 20),
-                icon: const Icon(Icons.screen_rotation, color: Colors.white),
+                icon: Icon(
+                  widget.onToggleFullscreen != null
+                      ? (widget.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen)
+                      : Icons.screen_rotation,
+                  color: Colors.white,
+                ),
               ),
             ),
         ],

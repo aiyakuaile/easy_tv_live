@@ -184,6 +184,7 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
   /// 竖屏点全屏锁横屏并隐藏系统栏，横屏点退出回竖屏并恢复系统栏，
   /// 离开播放页恢复自动方向。安卓 TV 本来就是全屏，不显示按钮。
   bool _fullscreen = false;
+  bool _fullscreenPortrait = false;
   bool get _showFullscreenButton => EnvUtil.isMobile && !EnvUtil.isTV();
 
   /// 桌面端窗口全屏（window_manager）：与手机锁横屏是两套机制，
@@ -624,6 +625,12 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     // 只认当前控制器：已切集/已退出的旧控制器回调一律忽略，
     // 否则旧错误会把新集又切一遍，造成多个播放器叠播。
     if (!_isCurrent(_generation, controller)) return;
+    // 全屏中切集/换线比例翻转（竖↔横）：方向跟随新源，
+    // 画面本身按真实 AspectRatio 适配，不拉伸不裁切。
+    if (_fullscreen && EnvUtil.isMobile && !EnvUtil.isTV() && controller.value.aspectRatio > 0) {
+      final portrait = controller.value.aspectRatio < 1;
+      if (portrait != _fullscreenPortrait) _applyFullscreenOrientation(portrait);
+    }
     // 初始化后才报的播放错误也要处理，不能静默黑屏
     if (controller.value.hasError && _error == null) {
       final desc = controller.value.errorDescription ?? S.current.vodUnknownPlaybackError;
@@ -1188,15 +1195,35 @@ class _VodPlayerPageState extends State<VodPlayerPage> with SingleTickerProvider
     _desktopWindow = null;
   }
 
+  /// 当前视频真实比例：竖屏源（<1）全屏锁竖屏沉浸，
+  /// 横屏/方形/超宽锁横屏；比例未就绪按横屏处理，
+  /// 就绪后切集比例翻转时 _onValue 再同步方向。
+  bool get _videoIsPortrait {
+    final aspect = _controller?.value.aspectRatio ?? 0;
+    return aspect > 0 && aspect < 1;
+  }
+
+  void _applyFullscreenOrientation(bool portrait) {
+    _fullscreenPortrait = portrait;
+    if (portrait) {
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      SystemUiUtil.setImmersiveOverride(true);
+    } else {
+      SystemUiUtil.setImmersiveOverride(false);
+      SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    }
+  }
+
   void _enterFullscreen() {
     setState(() => _fullscreen = true);
-    // 只锁方向：转到横屏后 LandscapeImmersive 自动隐藏系统栏进沉浸式。
-    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    _applyFullscreenOrientation(_videoIsPortrait);
     _pokeControls();
   }
 
   void _exitFullscreen() {
     setState(() => _fullscreen = false);
+    _fullscreenPortrait = false;
+    SystemUiUtil.setImmersiveOverride(false);
     // 退出全屏回竖屏（和直播横屏按钮一致）；自动方向在离开播放页时恢复，
     // 否则手机还横着拿时立刻又转回横屏，退出等于没退。
     // 只锁方向：转回竖屏后系统栏自动恢复，不在这里抢先切（否则横屏画面上先闪出状态栏）。
